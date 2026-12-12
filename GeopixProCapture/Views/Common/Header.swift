@@ -96,6 +96,7 @@ struct BoxBar: View {
                 Button(action: onAdd) {
                     Label("Box", systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
+                        .fixedSize()
                         .padding(.horizontal, 12)
                         .frame(minHeight: 36)
                         .floatingGlass(in: Capsule(), interactive: true)

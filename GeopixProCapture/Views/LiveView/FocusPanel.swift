@@ -10,7 +10,7 @@ struct FocusPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Focus").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                    Text(camera.isDemo ? "Focus" : "Focus steps").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                     Text(camera.focusDistanceText)
                         .font(.system(size: 34, weight: .bold))
                         .monospacedDigit()
@@ -25,7 +25,12 @@ struct FocusPanel: View {
                 .fixedSize()
             }
 
-            FocusScale(position: camera.focusPosition, marks: camera.marks)
+            if camera.isDemo {
+                FocusScale(position: camera.focusPosition, marks: camera.marks)
+            } else {
+                Text("Steps moved since connecting. Marks A and B replay the steps back to a saved point.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
 
             FocusRing(enabled: camera.focusMode == .mf) { delta in camera.nudgeFocus(by: delta) }
 
@@ -105,7 +110,7 @@ struct FocusPanel: View {
         } label: {
             VStack(spacing: 0) {
                 Text(name).font(.headline)
-                Text(saved ? CameraModel.distanceText(camera.marks[name] ?? 0) : "Set").font(.caption2).monospacedDigit()
+                Text(saved ? CameraModel.markText(camera.marks[name] ?? 0, demo: camera.isDemo) : "Set").font(.caption2).monospacedDigit()
             }
             .frame(minWidth: 52, minHeight: 40)
         }

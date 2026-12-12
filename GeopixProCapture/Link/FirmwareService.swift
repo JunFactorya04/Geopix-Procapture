@@ -126,7 +126,7 @@ enum FirmwareService {
 
     /// Raw `.bin` body, no multipart. `200 "OK"` = the box reboots ~1.5 s later.
     static func upload(_ firmware: Data, progress: @escaping @Sendable (Double) -> Void) async throws {
-        var request = URLRequest(url: URL(string: "http://\(BoxStore.host)/update")!)
+        var request = URLRequest(url: URL(string: "http://192.168.4.1/update")!)
         request.httpMethod = "POST"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let delegate = UploadProgress(progress)

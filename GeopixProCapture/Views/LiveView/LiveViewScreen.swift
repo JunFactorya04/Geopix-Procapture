@@ -5,11 +5,18 @@ import SwiftUI
 struct LiveViewScreen: View {
     @Environment(CameraModel.self) private var camera
     @State private var editing: CameraModel.Setting?
+    @State private var showConnect = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                if camera.isDemo { DemoBanner() }
+                if camera.isDemo { DemoBanner { showConnect = true } }
+                if let error = camera.lastError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Viewfinder()
                 FocusPanel()
                 ExposureBar(editing: $editing)
@@ -24,10 +31,23 @@ struct LiveViewScreen: View {
         .sheet(item: $editing) { setting in
             OptionWheelSheet(setting: setting)
         }
+        .sheet(isPresented: $showConnect) { CameraConnectSheet() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showConnect = true
+                } label: {
+                    Label(camera.isDemo ? "Connect camera" : camera.cameraName,
+                          systemImage: camera.connection == .connected ? "camera.fill" : "camera")
+                }
+            }
+        }
     }
 }
 
 private struct DemoBanner: View {
+    let onConnect: () -> Void
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "camera.badge.ellipsis").font(.title3).foregroundStyle(.orange)
@@ -35,6 +55,10 @@ private struct DemoBanner: View {
                 Text("Demo camera").font(.subheadline.weight(.semibold))
                 Text("No camera is linked yet. Everything here works on a simulated lens so you can try the controls.")
                     .font(.footnote).foregroundStyle(.secondary)
+                Button("Connect a camera", action: onConnect)
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -52,7 +76,23 @@ private struct Viewfinder: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
-                DemoSceneView(focus: camera.focusPosition, peaking: camera.peaking, peakingColor: camera.peakingColor.color)
+                Group {
+                    if !camera.isDemo {
+                        if let frame = camera.frame {
+                            Image(uiImage: frame).resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                Color.black
+                                ProgressView("Connecting to \(camera.cameraName.isEmpty ? "camera" : camera.cameraName)…")
+                                    .tint(.white).foregroundStyle(.white)
+                            }
+                        }
+                    } else {
+                        DemoSceneView(focus: camera.focusPosition, peaking: camera.peaking, peakingColor: camera.peakingColor.color)
+                    }
+                }
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
                     .scaleEffect(camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
                     .animation(.smooth, value: camera.magnification)
                 if camera.grid { GridOverlay().allowsHitTesting(false) }
@@ -81,7 +121,7 @@ private struct Viewfinder: View {
     private var overlays: some View {
         VStack {
             HStack {
-                Text(camera.isDemo ? "DEMO" : "LIVE")
+                Text(camera.isDemo ? "DEMO" : (camera.cameraName.isEmpty ? "LIVE" : "LIVE · \(camera.cameraName)"))
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(camera.isDemo ? Color.orange : Color.red, in: Capsule())
@@ -271,6 +311,64 @@ struct DemoSceneView: View {
             p.addRoundedRect(in: CGRect(x: w * 0.76, y: h * 0.16, width: w * 0.1, height: h * 0.32), cornerSize: CGSize(width: w * 0.05, height: w * 0.05),
                              transform: CGAffineTransform(translationX: w * 0.64, y: h * 0.17).rotated(by: 0.6).translatedBy(x: -w * 0.64, y: -h * 0.17))
             return p
+        }
+    }
+}
+
+/// Pick the camera maker and type the camera's IP. Canon first; other makers are listed as coming.
+struct CameraConnectSheet: View {
+    @Environment(CameraModel.self) private var camera
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("camera.brand") private var brandRaw = CameraBrand.canon.rawValue
+    @AppStorage("camera.host") private var host = ""
+
+    var body: some View {
+        let brand = CameraBrand(rawValue: brandRaw) ?? .canon
+        NavigationStack {
+            Form {
+                Section("Camera") {
+                    Picker("Maker", selection: $brandRaw) {
+                        ForEach(CameraBrand.allCases) { b in
+                            Text(b.available ? b.rawValue : "\(b.rawValue) (coming)").tag(b.rawValue)
+                        }
+                    }
+                    TextField("Camera IP address, e.g. 192.168.4.3", text: $host)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Section {
+                    Button {
+                        camera.connect(brand: brand, host: host)
+                        dismiss()
+                    } label: {
+                        Text("Connect").frame(maxWidth: .infinity)
+                    }
+                    .disabled(!brand.available || host.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if !camera.isDemo {
+                        Button("Disconnect and use the demo lens", role: .destructive) {
+                            camera.disconnect()
+                            dismiss()
+                        }
+                    }
+                } footer: {
+                    Text(help(for: brand))
+                }
+            }
+            .navigationTitle("Connect camera")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+    }
+
+    private func help(for brand: CameraBrand) -> String {
+        switch brand {
+        case .canon:
+            return "Canon EOS with Camera Control API (CCAPI) activated. On the camera: Network › Connect to the Geopix box's GEOPIX WiFi (or the same WiFi as this phone), turn on CCAPI, then type the IP the camera shows. Keep the lens switch on AF: the focus buttons drive the lens like manual focus."
+        default:
+            return "\(brand.rawValue) support is planned. The Live View screen stays the same; only the link to the camera is added."
         }
     }
 }

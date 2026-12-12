@@ -219,6 +219,7 @@ struct TwoTapStopButton: View {
             }
         } label: {
             Label(armed ? "Tap to confirm" : title, systemImage: "stop.fill")
+                .foregroundStyle(.red)
                 .contentTransition(.interpolate)
                 .animation(.snappy, value: armed)
                 .font(.headline)

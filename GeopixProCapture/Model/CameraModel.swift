@@ -1,20 +1,30 @@
 import SwiftUI
 import Observation
 
-/// Camera control for the Live View tab.
-///
-/// No camera link exists yet: `CameraModel` runs a built-in demo so the whole UI (live view, manual
-/// focus, exposure) can be designed and tested now. A real transport (Sony remote over WiFi/BLE, or a
-/// relay through the Geopix box) plugs in later by implementing `CameraTransport`.
+/// One camera maker's remote-control link. The Live View UI only talks to `CameraModel`; each brand
+/// plugs in its own transport (Canon CCAPI first, then Sony, Ricoh, …).
+@MainActor
 protocol CameraTransport: AnyObject {
+    func start()
+    func stop()
     func focusStep(_ step: CameraModel.FocusStep)
-    func setFocusPosition(_ position: Double)
+    /// Continuous focus-ring movement (fraction of the full range); the transport turns it into steps.
+    func focusNudge(_ delta: Double)
     func setFocusMode(_ mode: CameraModel.FocusMode)
-    func set(_ setting: CameraModel.Setting, index: Int)
+    func set(_ setting: CameraModel.Setting, value: String)
     func halfPress()
-    func shoot()
+    func shoot(autofocus: Bool)
 }
 
+/// Camera makers. Canon is first (official CCAPI); the others plug in later as their own transport.
+enum CameraBrand: String, CaseIterable, Identifiable {
+    case canon = "Canon", sony = "Sony", ricoh = "Ricoh GR", nikon = "Nikon", fujifilm = "Fujifilm"
+    var id: String { rawValue }
+    var available: Bool { self == .canon }
+}
+
+/// Camera state for the Live View tab. With no camera linked it runs a demo lens, so the UI can be
+/// used and tested without hardware.
 @MainActor
 @Observable
 final class CameraModel {
@@ -44,6 +54,15 @@ final class CameraModel {
             case .farSmall: return "plus"
             case .farMedium: return "chevron.right"
             case .farLarge: return "chevron.right.2"
+            }
+        }
+
+        /// Fine steps each button is worth (for the step counter on a real lens).
+        var weight: Int {
+            switch self {
+            case .nearSmall, .farSmall: return 1
+            case .nearMedium, .farMedium: return 5
+            case .nearLarge, .farLarge: return 20
             }
         }
 
@@ -82,7 +101,7 @@ final class CameraModel {
 
     var connection: Connection = .demo
     var focusMode: FocusMode = .mf
-    /// 0 = closest focus, 1 = infinity.
+    /// Demo lens: 0 = closest focus, 1 = infinity.
     var focusPosition: Double = 0.42
     var focusPoint = CGPoint(x: 0.5, y: 0.55)
     var magnification: Double = 1
@@ -93,32 +112,88 @@ final class CameraModel {
     var settings: [Setting: Int] = [.mode: 0, .shutter: 14, .aperture: 2, .iso: 2, .ev: 9, .wb: 0]
     var shots = 0
     var flash = false
-    @ObservationIgnored weak var transport: CameraTransport?
+    /// Latest live-view frame from a real camera (nil in demo).
+    var frame: UIImage?
+    var cameraName = ""
+    var lastError: String?
+    /// Focus steps sent since connecting (a real lens reports no distance over the network).
+    var focusSteps = 0
+    /// Values the camera says it accepts, per setting (replaces the built-in lists).
+    var remoteOptions: [Setting: [String]] = [:]
+    @ObservationIgnored private var transport: CameraTransport?
 
     var isDemo: Bool { connection == .demo }
 
+    func options(_ s: Setting) -> [String] { remoteOptions[s] ?? s.options }
+
     func value(_ s: Setting) -> String {
-        let opts = s.options
+        let opts = options(s)
         let i = settings[s] ?? 0
         return opts.indices.contains(i) ? opts[i] : "--"
     }
 
     func set(_ s: Setting, index: Int) {
         settings[s] = index
-        transport?.set(s, index: index)
+        let opts = options(s)
+        if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
     }
+
+    /// A transport reports a setting's current value and, optionally, what the camera accepts.
+    func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
+        if let ability, !ability.isEmpty { remoteOptions[s] = ability }
+        if let value, let i = options(s).firstIndex(of: value) { settings[s] = i }
+    }
+
+    // MARK: Connection
+
+    func connect(brand: CameraBrand, host: String) {
+        disconnect()
+        lastError = nil
+        focusSteps = 0
+        marks = [:]
+        let trimmed = host.trimmingCharacters(in: .whitespaces)
+        switch brand {
+        case .canon:
+            connection = .connecting
+            let t = CanonCCAPITransport(host: trimmed, model: self)
+            transport = t
+            t.start()
+        default:
+            lastError = "\(brand.rawValue) is not supported yet"
+        }
+    }
+
+    func disconnect() {
+        transport?.stop()
+        transport = nil
+        connection = .demo
+        frame = nil
+        cameraName = ""
+        remoteOptions = [:]
+    }
+
+    func connectionFailed(_ message: String) {
+        disconnect()
+        lastError = message
+    }
+
+    // MARK: Focus
 
     func step(_ step: FocusStep) {
         guard focusMode == .mf else { return }
-        moveFocus(to: focusPosition + step.delta)
+        if isDemo {
+            moveFocus(to: focusPosition + step.delta)
+        } else {
+            focusSteps += step.delta < 0 ? -step.weight : step.weight
+        }
         transport?.focusStep(step)
     }
 
     /// Continuous drag from the focus ring.
     func nudgeFocus(by delta: Double) {
         guard focusMode == .mf else { return }
-        moveFocus(to: focusPosition + delta)
-        transport?.setFocusPosition(focusPosition)
+        if isDemo { moveFocus(to: focusPosition + delta) }
+        transport?.focusNudge(delta)
     }
 
     func moveFocus(to value: Double) {
@@ -138,22 +213,35 @@ final class CameraModel {
         withAnimation(.smooth(duration: 0.45)) { focusPosition = target }
     }
 
-    func mark(_ name: String) { marks[name] = focusPosition }
+    func mark(_ name: String) { marks[name] = isDemo ? focusPosition : Double(focusSteps) }
 
     func recall(_ name: String) {
         guard let v = marks[name] else { return }
-        withAnimation(.smooth(duration: 0.6)) { focusPosition = v }
-        transport?.setFocusPosition(v)
+        if isDemo {
+            withAnimation(.smooth(duration: 0.6)) { focusPosition = v }
+        } else {
+            // Over the network a lens has no absolute position: replay the step difference.
+            let diff = Int(v) - focusSteps
+            guard diff != 0 else { return }
+            transport?.focusNudge(Double(diff) * CanonCCAPITransport.nudgePerFineStep)
+            focusSteps = Int(v)
+        }
     }
 
     func shoot() {
         shots += 1
         flash.toggle()
-        transport?.shoot()
+        transport?.shoot(autofocus: focusMode != .mf)
     }
 
-    /// Distance shown on the focus scale: 0.3 m … 30 m, then ∞.
-    var focusDistanceText: String { Self.distanceText(focusPosition) }
+    /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.
+    var focusDistanceText: String {
+        isDemo ? Self.distanceText(focusPosition) : (focusSteps == 0 ? "0" : String(format: "%+d", focusSteps))
+    }
+
+    static func markText(_ value: Double, demo: Bool) -> String {
+        demo ? distanceText(value) : String(format: "%+d", Int(value))
+    }
 
     static func distanceText(_ p: Double) -> String {
         if p >= 0.985 { return "∞" }
