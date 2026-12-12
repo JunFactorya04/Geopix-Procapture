@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Boots an iPhone simulator, runs the app in its built-in demo box and screenshots every screen.
+# Usage: scripts/screenshots.sh <path to .app> <output dir>
+set -euo pipefail
+APP="$1"; OUT="$2"
+BUNDLE=tw.geopix.procapture
+mkdir -p "$OUT"
+
+UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["devices"]
+best=None
+for rt,devs in d.items():
+    if "iOS-26" not in rt: continue
+    for x in devs:
+        if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]:
+            best=(rt,x["udid"],x["name"])
+if not best:
+    for rt,devs in d.items():
+        if "iOS" in rt:
+            for x in devs:
+                if x["name"].startswith("iPhone"): best=(rt,x["udid"],x["name"])
+print(best[1]); print(best, file=sys.stderr)
+')
+xcrun simctl boot "$UDID" || true
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+xcrun simctl install "$UDID" "$APP"
+
+shot() { # name appearance tab detail demoMode
+  local name=$1 look=$2 tab=$3 detail=$4 mode=$5
+  xcrun simctl ui "$UDID" appearance "$look"
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+  xcrun simctl launch "$UDID" "$BUNDLE" -demo -place.tab "$tab" -place.detail "$detail" -demoMode "$mode" >/dev/null
+  sleep 7
+  xcrun simctl io "$UDID" screenshot "$OUT/$name.png"
+  echo "shot $name"
+}
+
+shot 01_dashboard        light dashboard ""     "AUTO SHOOT"
+shot 02_control          light control   ""     "AUTO SHOOT"
+shot 03_auto_shoot       light control   as     "AUTO SHOOT"
+shot 04_trail            light control   tl     "TRAIL MODE"
+shot 05_multi_box        light control   mb     "MULTI BOX"
+shot 06_timelapse        light control   tp     "TIMELAPSE"
+shot 07_trigger          light control   tr     "AUTO SHOOT"
+shot 08_sleep_wake       light control   sw     "AUTO SHOOT"
+shot 09_setting          light control   st     "AUTO SHOOT"
+shot 10_update           light control   ota    "AUTO SHOOT"
+shot 11_boxes            light control   _add   "AUTO SHOOT"
+shot 12_live_view        light live      ""     "AUTO SHOOT"
+shot 13_device           light device    ""     "AUTO SHOOT"
+shot 14_dashboard_dark   dark  dashboard ""     "TRAIL MODE"
+shot 15_live_view_dark   dark  live      ""     "AUTO SHOOT"
+shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
