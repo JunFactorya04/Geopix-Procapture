@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -44,6 +47,17 @@ jobs:
 
       - name: Screenshots in the demo box
         run: bash scripts/screenshots.sh build/Debug-iphonesimulator/GeopixProCapture.app screenshots
+
+      - name: Publish screenshots to the ci-screenshots branch (easy to view on GitHub)
+        if: github.event_name == 'push'
+        run: |
+          cp build.log build-device.log screenshots/ 2>/dev/null || true
+          cd screenshots
+          git init -q
+          git checkout -q -b ci-screenshots
+          git add -A
+          git -c user.name="ci" -c user.email="ci@users.noreply.github.com" commit -qm "Screenshots for ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" ci-screenshots
 
       - name: Upload screenshots and logs
         if: always()
