@@ -20,7 +20,7 @@ protocol CameraTransport: AnyObject {
 enum CameraBrand: String, CaseIterable, Identifiable {
     case canon = "Canon", sony = "Sony", ricoh = "Ricoh GR", nikon = "Nikon", fujifilm = "Fujifilm"
     var id: String { rawValue }
-    var available: Bool { self == .canon }
+    var available: Bool { self == .canon || self == .sony }
 }
 
 /// Camera state for the Live View tab. With no camera linked it runs a demo lens, so the UI can be
@@ -156,6 +156,11 @@ final class CameraModel {
         case .canon:
             connection = .connecting
             let t = CanonCCAPITransport(host: trimmed, model: self)
+            transport = t
+            t.start()
+        case .sony:
+            connection = .connecting
+            let t = SonyPTPTransport(host: trimmed, model: self)
             transport = t
             t.start()
         default:

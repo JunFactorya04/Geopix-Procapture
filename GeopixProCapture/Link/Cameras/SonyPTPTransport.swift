@@ -1,0 +1,383 @@
+import UIKit
+
+/// Sony Alpha over WiFi (PTP/IP, port 15740), written from the public PTP standard and openly
+/// documented Sony vendor operations. Experimental: verified per camera model on real hardware.
+///
+/// Camera setup (a7 IV and similar): Menu › Network › Transfer/Remote › PC Remote Function ›
+/// PC Remote On, connection Wi-Fi Direct (phone joins the camera's DIRECT-… WiFi, camera is
+/// 192.168.122.1) or Wi-Fi Access Point (camera and phone on the same router). If the camera has
+/// Access Authen., turn it off, or accept the pairing prompt on the camera screen.
+@MainActor
+final class SonyPTPTransport: CameraTransport {
+    static let defaultHost = "192.168.122.1"
+
+    static let liveViewHandle: UInt32 = 0xFFFF_C002
+
+    private weak var model: CameraModel?
+    private let host: String
+    private let client = PTPIPClient()
+    private var runTask: Task<Void, Never>?
+    private var props: [UInt16: SonyProp] = [:]
+    private var nudgeRemainder = 0.0
+    private var pendingSteps = 0
+    private var focusRunning = false
+
+    init(host: String, model: CameraModel) {
+        self.host = host.isEmpty ? Self.defaultHost : host
+        self.model = model
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        runTask = Task { [weak self] in await self?.run() }
+    }
+
+    func stop() {
+        runTask?.cancel()
+        runTask = nil
+        let client = client
+        Task { await client.close() }
+    }
+
+    private func run() async {
+        do {
+            try await client.connect(host: host, name: "Geopix " + UIDevice.current.name.prefix(20))
+            let name = await client.cameraName
+            model?.cameraName = name.isEmpty ? "Sony" : "Sony \(name)"
+            try await handshake()
+            model?.connection = .connected
+            await refreshProps()
+            var lastProps = Date()
+            while !Task.isCancelled {
+                await liveFrame()
+                if Date().timeIntervalSince(lastProps) > 2 {
+                    lastProps = Date()
+                    await refreshProps()
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            model?.connectionFailed(error.localizedDescription)
+        }
+    }
+
+    /// Sony's "SDIO" connect sequence: phase 1, phase 2, ask for the extended device info, phase 3.
+    private func handshake() async throws {
+        _ = try await client.transaction(SonyOp.sdioConnect, params: [1, 0, 0], name: "SDIOConnect 1")
+        _ = try await client.transaction(SonyOp.sdioConnect, params: [2, 0, 0], name: "SDIOConnect 2")
+        var info = try await client.transaction(SonyOp.getExtDeviceInfo, params: [300], name: "GetExtDeviceInfo")
+        if !info.ok { info = try await client.transaction(SonyOp.getExtDeviceInfo, params: [200], name: "GetExtDeviceInfo") }
+        _ = try await client.transaction(SonyOp.sdioConnect, params: [3, 0, 0], name: "SDIOConnect 3")
+    }
+
+    // MARK: Live view
+
+    private func liveFrame() async {
+        guard let r = try? await client.transaction(PTPIP.Op.getObject, params: [Self.liveViewHandle], name: "LiveView", timeout: 4),
+              r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data), let image = UIImage(data: jpeg) else { return }
+        model?.frame = image
+    }
+
+    // MARK: Settings
+
+    private func refreshProps() async {
+        guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
+        props = SonyPTP.parseAllProps(r.data)
+        guard let model else { return }
+        for setting in CameraModel.Setting.allCases {
+            guard let code = SonyPTP.code(for: setting), let p = props[code] else { continue }
+            let ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
+            model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
+        }
+        if let fm = props[SonyPropCode.focusMode]?.current {
+            model.focusMode = fm == 1 ? .mf : (fm == 0x8004 ? .afc : .afs)
+        }
+    }
+
+    func set(_ setting: CameraModel.Setting, value: String) {
+        guard let code = SonyPTP.code(for: setting), let raw = SonyPTP.parse(setting, value) else { return }
+        let type = props[code]?.dataType ?? SonyPTP.defaultType(for: setting)
+        let payload = SonyPTP.encode(raw, type: type)
+        let client = client
+        Task { _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp") }
+    }
+
+    func setFocusMode(_ mode: CameraModel.FocusMode) {
+        let raw: Int64 = mode == .mf ? 1 : (mode == .afc ? 0x8004 : 2)
+        let client = client
+        Task {
+            _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.focusMode)],
+                                              dataOut: SonyPTP.encode(raw, type: 0x0004), name: "FocusMode")
+        }
+    }
+
+    // MARK: Focus
+
+    func focusStep(_ step: CameraModel.FocusStep) {
+        queueFocus(step.delta < 0 ? -step.weight : step.weight)
+    }
+
+    func focusNudge(_ delta: Double) {
+        nudgeRemainder += delta / CanonCCAPITransport.nudgePerFineStep
+        let whole = Int(nudgeRemainder.rounded(.towardZero))
+        guard whole != 0 else { return }
+        nudgeRemainder -= Double(whole)
+        queueFocus(whole)
+    }
+
+    /// Fine steps are sent as NearFar values of at most ±7 per command, one command at a time.
+    private func queueFocus(_ steps: Int) {
+        pendingSteps = max(-140, min(140, pendingSteps + steps))
+        guard !focusRunning else { return }
+        focusRunning = true
+        Task { [weak self] in
+            while let self, self.pendingSteps != 0 {
+                let chunk = max(-7, min(7, self.pendingSteps))
+                self.pendingSteps -= chunk
+                _ = try? await self.client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.nearFar)],
+                                                       dataOut: SonyPTP.encode(Int64(chunk), type: 0x0003), name: "NearFar")
+            }
+            self?.focusRunning = false
+        }
+    }
+
+    // MARK: Shutter
+
+    func halfPress() {
+        let client = client
+        Task {
+            try? await Self.button(client, SonyPropCode.halfPress, down: true)
+            try? await Task.sleep(for: .milliseconds(600))
+            try? await Self.button(client, SonyPropCode.halfPress, down: false)
+        }
+    }
+
+    func shoot(autofocus: Bool) {
+        let client = client
+        Task {
+            try? await Self.button(client, SonyPropCode.halfPress, down: true)
+            if autofocus { try? await Task.sleep(for: .milliseconds(350)) }
+            try? await Self.button(client, SonyPropCode.shutter, down: true)
+            try? await Task.sleep(for: .milliseconds(120))
+            try? await Self.button(client, SonyPropCode.shutter, down: false)
+            try? await Self.button(client, SonyPropCode.halfPress, down: false)
+        }
+    }
+
+    private nonisolated static func button(_ client: PTPIPClient, _ code: UInt16, down: Bool) async throws {
+        _ = try await client.transaction(SonyOp.controlDevice, params: [UInt32(code)],
+                                         dataOut: SonyPTP.encode(down ? 2 : 1, type: 0x0004), name: "Button")
+    }
+}
+
+// MARK: - Sony codes
+
+enum SonyOp {
+    static let sdioConnect: UInt16 = 0x9201
+    static let getExtDeviceInfo: UInt16 = 0x9202
+    static let setExtDevicePropValue: UInt16 = 0x9205
+    static let controlDevice: UInt16 = 0x9207
+    static let getAllExtDevicePropInfo: UInt16 = 0x9209
+}
+
+enum SonyPropCode {
+    static let whiteBalance: UInt16 = 0x5005
+    static let fNumber: UInt16 = 0x5007
+    static let focusMode: UInt16 = 0x500A
+    static let exposureProgram: UInt16 = 0x500E
+    static let exposureBias: UInt16 = 0x5010
+    static let shutterSpeed: UInt16 = 0xD20D
+    static let iso: UInt16 = 0xD21E
+    static let halfPress: UInt16 = 0xD2C1   // S1: 2 = down, 1 = up
+    static let shutter: UInt16 = 0xD2C2     // S2: 2 = down, 1 = up
+    static let nearFar: UInt16 = 0xD2D1     // MF drive, signed steps (negative = near)
+}
+
+// MARK: - Sony property data
+
+struct SonyProp: Equatable {
+    let code: UInt16
+    let dataType: UInt16
+    let current: Int64
+    let enumeration: [Int64]
+}
+
+/// Pure helpers (unit-tested): property list parsing and value formatting.
+enum SonyPTP {
+    /// Size of an integer PTP data type, nil for strings/arrays.
+    static func size(of type: UInt16) -> Int? {
+        switch type {
+        case 0x0001, 0x0002: return 1
+        case 0x0003, 0x0004: return 2
+        case 0x0005, 0x0006: return 4
+        case 0x0007, 0x0008: return 8
+        default: return nil
+        }
+    }
+
+    static func readValue(_ d: Data, _ o: inout Int, type: UInt16) -> Int64? {
+        if let n = size(of: type) {
+            guard o + n <= d.count else { return nil }
+            let signed = type % 2 == 1
+            var v: Int64
+            switch n {
+            case 1: v = signed ? Int64(Int8(bitPattern: d[d.startIndex + o])) : Int64(d[d.startIndex + o])
+            case 2: let u = d.le(UInt16.self, at: o)!; v = signed ? Int64(Int16(bitPattern: u)) : Int64(u)
+            case 4: let u = d.le(UInt32.self, at: o)!; v = signed ? Int64(Int32(bitPattern: u)) : Int64(u)
+            default: v = Int64(bitPattern: d.le(UInt64.self, at: o)!)
+            }
+            o += n
+            return v
+        }
+        if type == 0xFFFF { // string: u8 length in UTF-16 units, then the units
+            guard o < d.count else { return nil }
+            let n = Int(d[d.startIndex + o])
+            o += 1 + n * 2
+            return o <= d.count ? 0 : nil
+        }
+        if type & 0x4000 != 0, let n = size(of: type & 0x0FFF) { // array: u32 count, then elements
+            guard let c = d.le32(at: o) else { return nil }
+            o += 4 + Int(c) * n
+            return o <= d.count ? 0 : nil
+        }
+        return nil
+    }
+
+    static func plausible(_ d: Data, at o: Int) -> Bool {
+        guard let code = d.le16(at: o), let type = d.le16(at: o + 2) else { return false }
+        let codeOK = (0x5000...0x5FFF).contains(code) || (0xD000...0xDFFF).contains(code)
+        let typeOK = size(of: type) != nil || type == 0xFFFF || (type & 0x4000 != 0 && size(of: type & 0x0FFF) != nil)
+        return codeOK && typeOK
+    }
+
+    /// Reply of GetAllExtDevicePropInfo (0x9209): u64 count, then Sony property descriptors.
+    /// Newer bodies append a second enumeration list; it is detected by checking that the next
+    /// descriptor starts where expected.
+    static func parseAllProps(_ d: Data) -> [UInt16: SonyProp] {
+        guard let count = d.le(UInt64.self, at: 0) else { return [:] }
+        var out: [UInt16: SonyProp] = [:]
+        var o = 8
+        for i in 0..<min(Int(count), 1000) {
+            guard let code = d.le16(at: o), let type = d.le16(at: o + 2) else { break }
+            o += 6 // code, type, get/set, enabled
+            guard readValue(d, &o, type: type) != nil, let current = readValue(d, &o, type: type), o < d.count else { break }
+            let form = d[d.startIndex + o]
+            o += 1
+            var values: [Int64] = []
+            if form == 1 {
+                for _ in 0..<3 { guard readValue(d, &o, type: type) != nil else { return out } }
+            } else if form == 2 {
+                guard let n = d.le16(at: o) else { break }
+                o += 2
+                for _ in 0..<n { guard let v = readValue(d, &o, type: type) else { return out }; values.append(v) }
+                let last = i == Int(count) - 1
+                if !last, !plausible(d, at: o), let n2 = d.le16(at: o) {
+                    var o2 = o + 2
+                    var ok = true
+                    for _ in 0..<n2 { if readValue(d, &o2, type: type) == nil { ok = false; break } }
+                    if ok, plausible(d, at: o2) { o = o2 }
+                }
+            }
+            out[code] = SonyProp(code: code, dataType: type, current: current, enumeration: values)
+        }
+        return out
+    }
+
+    /// The JPEG inside a live-view object: u32 offset, u32 size header, else the first SOI…last EOI.
+    static func liveViewJPEG(_ d: Data) -> Data? {
+        if let off = d.le32(at: 0), let size = d.le32(at: 4), size > 0, Int(off) + Int(size) <= d.count,
+           d.le16(at: Int(off)) == 0xD8FF {
+            return d.subdata(in: (d.startIndex + Int(off))..<(d.startIndex + Int(off) + Int(size)))
+        }
+        guard let soi = d.firstRange(of: Data([0xFF, 0xD8])), let eoi = d.lastRange(of: Data([0xFF, 0xD9])),
+              eoi.upperBound > soi.lowerBound else { return nil }
+        return d.subdata(in: soi.lowerBound..<eoi.upperBound)
+    }
+
+    static func encode(_ v: Int64, type: UInt16) -> Data {
+        var d = Data()
+        switch size(of: type) ?? 4 {
+        case 1: d.append(UInt8(truncatingIfNeeded: v))
+        case 2: d.appendLE(UInt16(truncatingIfNeeded: v))
+        case 8: d.appendLE(UInt64(bitPattern: v))
+        default: d.appendLE(UInt32(truncatingIfNeeded: v))
+        }
+        return d
+    }
+
+    static func code(for s: CameraModel.Setting) -> UInt16? {
+        switch s {
+        case .mode: return SonyPropCode.exposureProgram
+        case .shutter: return SonyPropCode.shutterSpeed
+        case .aperture: return SonyPropCode.fNumber
+        case .iso: return SonyPropCode.iso
+        case .ev: return SonyPropCode.exposureBias
+        case .wb: return SonyPropCode.whiteBalance
+        }
+    }
+
+    static func defaultType(for s: CameraModel.Setting) -> UInt16 {
+        switch s {
+        case .shutter, .iso: return 0x0006
+        case .ev: return 0x0003
+        default: return 0x0004
+        }
+    }
+
+    static let whiteBalance: [(Int64, String)] = [(2, "Auto"), (4, "Daylight"), (0x8011, "Shade"), (0x8010, "Cloudy"),
+                                                  (6, "Tungsten"), (0x8001, "Fluor."), (7, "Flash")]
+    static let programs: [(Int64, String)] = [(1, "M"), (2, "P"), (3, "A"), (4, "S")]
+
+    /// Camera value → the label the Live View screen shows.
+    static func format(_ s: CameraModel.Setting, _ v: Int64) -> String? {
+        switch s {
+        case .shutter:
+            let num = Int(v >> 16 & 0xFFFF), den = Int(v & 0xFFFF)
+            guard v != 0, den > 0 else { return v == 0 ? "Bulb" : nil }
+            if num == 1 { return "1/\(den)" }
+            let sec = Double(num) / Double(den)
+            return sec == sec.rounded() ? "\(Int(sec))\"" : String(format: "%.1f\"", sec)
+        case .aperture:
+            guard v > 0 else { return nil }
+            let f = Double(v) / 100
+            return f == f.rounded() ? "f/\(Int(f))" : String(format: "f/%.1f", f)
+        case .iso:
+            if v == 0x00FF_FFFF { return "Auto" }
+            let iso = v & 0x00FF_FFFF
+            return iso > 0 ? "\(iso)" : nil
+        case .ev:
+            if v == 0 { return "±0" }
+            return String(format: "%+.1f", Double(v) / 1000)
+        case .wb:
+            return whiteBalance.first { $0.0 == v }?.1
+        case .mode:
+            return programs.first { $0.0 == v }?.1
+        }
+    }
+
+    /// Label → camera value (inverse of `format`).
+    static func parse(_ s: CameraModel.Setting, _ text: String) -> Int64? {
+        switch s {
+        case .shutter:
+            if text.hasPrefix("1/"), let den = Int64(text.dropFirst(2)) { return 1 << 16 | den }
+            let t = text.replacingOccurrences(of: "\"", with: "")
+            guard let sec = Double(t) else { return nil }
+            return Int64((sec * 10).rounded()) << 16 | 10
+        case .aperture:
+            guard let f = Double(text.replacingOccurrences(of: "f/", with: "")) else { return nil }
+            return Int64((f * 100).rounded())
+        case .iso:
+            return text == "Auto" ? 0x00FF_FFFF : Int64(text)
+        case .ev:
+            if text == "±0" { return 0 }
+            guard let ev = Double(text) else { return nil }
+            return Int64((ev * 1000).rounded())
+        case .wb:
+            return whiteBalance.first { $0.1 == text }?.0
+        case .mode:
+            return programs.first { $0.1 == text }?.0
+        }
+    }
+}

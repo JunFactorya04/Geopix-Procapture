@@ -332,7 +332,7 @@ struct CameraConnectSheet: View {
                             Text(b.available ? b.rawValue : "\(b.rawValue) (coming)").tag(b.rawValue)
                         }
                     }
-                    TextField("Camera IP address, e.g. 192.168.4.3", text: $host)
+                    TextField(brand == .sony ? "Camera IP (empty = \(SonyPTPTransport.defaultHost))" : "Camera IP address, e.g. 192.168.4.3", text: $host)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -344,7 +344,7 @@ struct CameraConnectSheet: View {
                     } label: {
                         Text("Connect").frame(maxWidth: .infinity)
                     }
-                    .disabled(!brand.available || host.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!brand.available || (brand != .sony && host.trimmingCharacters(in: .whitespaces).isEmpty))
                     if !camera.isDemo {
                         Button("Disconnect and use the demo lens", role: .destructive) {
                             camera.disconnect()
@@ -367,6 +367,8 @@ struct CameraConnectSheet: View {
         switch brand {
         case .canon:
             return "Canon EOS with Camera Control API (CCAPI) activated. On the camera: Network › Connect to the Geopix box's GEOPIX WiFi (or the same WiFi as this phone), turn on CCAPI, then type the IP the camera shows. Keep the lens switch on AF: the focus buttons drive the lens like manual focus."
+        case .sony:
+            return "Sony Alpha over WiFi (beta). On the camera: Network › Transfer/Remote › PC Remote Function › PC Remote On. Wi-Fi Direct: join the camera's DIRECT-… WiFi on this iPhone and leave the IP empty. Access Point: put camera and phone on the same router and type the camera's IP. Turn Access Authen. off, or accept the request on the camera screen. The Geopix box stays connected over Bluetooth meanwhile."
         default:
             return "\(brand.rawValue) support is planned. The Live View screen stays the same; only the link to the camera is added."
         }
