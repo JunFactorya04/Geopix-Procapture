@@ -12,6 +12,7 @@ final class SonyPTPTransport: CameraTransport {
     static let defaultHost = "192.168.122.1"
 
     static let liveViewHandle: UInt32 = 0xFFFF_C002
+    static let shotHandle: UInt32 = 0xFFFF_C001
 
     private weak var model: CameraModel?
     private let host: String
@@ -156,13 +157,37 @@ final class SonyPTPTransport: CameraTransport {
 
     func shoot(autofocus: Bool) {
         let client = client
-        Task {
+        Task { [weak self] in
             try? await Self.button(client, SonyPropCode.halfPress, down: true)
             if autofocus { try? await Task.sleep(for: .milliseconds(350)) }
             try? await Self.button(client, SonyPropCode.shutter, down: true)
             try? await Task.sleep(for: .milliseconds(120))
             try? await Self.button(client, SonyPropCode.shutter, down: false)
             try? await Self.button(client, SonyPropCode.halfPress, down: false)
+            await self?.fetchNewShots()
+        }
+    }
+
+    // MARK: Photos
+
+    /// With Still Img. Save Dest. set to "PC+Camera" the body keeps each new shot for the remote:
+    /// property 0xD215 goes above 0x8000 while images wait, and object 0xFFFFC001 is the oldest one
+    /// (as libgphoto2 does it). Only JPEG results are shown; a RAW-only shot is skipped.
+    private func fetchNewShots() async {
+        var got = 0
+        for _ in 0..<24 where !Task.isCancelled && got < 5 {
+            guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
+            let waiting = SonyPTP.parseAllProps(r.data)[SonyPropCode.objectInMemory]?.current ?? 0
+            if waiting > 0x8000 {
+                if let obj = try? await client.transaction(PTPIP.Op.getObject, params: [Self.shotHandle], name: "GetShot", timeout: 20),
+                   obj.ok, obj.data.le16(at: 0) == 0xD8FF {
+                    got += 1
+                    model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                }
+                continue
+            }
+            if got > 0 { return }
+            try? await Task.sleep(for: .milliseconds(250))
         }
     }
 
@@ -193,6 +218,7 @@ enum SonyPropCode {
     static let halfPress: UInt16 = 0xD2C1   // S1: 2 = down, 1 = up
     static let shutter: UInt16 = 0xD2C2     // S2: 2 = down, 1 = up
     static let nearFar: UInt16 = 0xD2D1     // MF drive, signed steps (negative = near)
+    static let objectInMemory: UInt16 = 0xD215 // > 0x8000 while shots wait for the remote
 }
 
 // MARK: - Sony property data

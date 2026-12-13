@@ -314,6 +314,7 @@ struct ShutterRow: View {
 
     var body: some View {
         HStack {
+            LastShotButton()
             Spacer()
             Button {
                 camera.shoot()
@@ -328,6 +329,7 @@ struct ShutterRow: View {
             .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
             .accessibilityLabel("Take a photo")
             Spacer()
+            Color.clear.frame(width: 52, height: 52)
         }
         .padding(.vertical, 6)
     }

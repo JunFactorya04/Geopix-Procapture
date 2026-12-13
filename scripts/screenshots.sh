@@ -58,3 +58,5 @@ shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
 shot 17_live_view_sony       light live ""  "AUTO SHOOT" -demoCamera sony
 shot 18_focus_assist_sony    light live ""  "AUTO SHOOT" -demoCamera sony -place.anchor assist
 shot 19_live_view_sony_dark  dark  live ""  "AUTO SHOOT" -demoCamera sony
+# Review of the shots pulled from the camera (demo photos).
+shot 20_photo_review         light live ""  "AUTO SHOOT" -demoReview YES
