@@ -54,14 +54,16 @@ struct BatteryPill: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            if box.charging {
-                Image(systemName: "bolt.fill").foregroundStyle(.orange)
-            }
+            // The bolt keeps its slot and the text reserves room for "100%" / "FULL",
+            // so the toolbar does not jump when charging starts or the percentage changes width.
+            Image(systemName: "bolt.fill").foregroundStyle(.orange)
+                .opacity(box.charging ? 1 : 0)
             Image(systemName: batterySymbol)
                 .foregroundStyle(box.batteryLow ? Color.red : Color.green)
             Text(box.chargeState == "F" ? "FULL" : (box.battery.map { "\($0)%" } ?? "--"))
                 .monospacedDigit()
                 .rollingNumber(box.battery)
+                .reservingWidth("100%", "FULL")
         }
         .font(.footnote.weight(.semibold))
         .accessibilityElement(children: .combine)
@@ -116,7 +118,9 @@ struct BoxBar: View {
         return HStack(spacing: 6) {
             Circle().fill(online ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
             Text(label).font(.subheadline.weight(.bold))
-            Text(battery.map { "\($0)%" } ?? "--").font(.footnote).monospacedDigit()
+            Text(battery.map { "\($0)%" } ?? "--").monospacedDigit()
+                .reservingWidth("100%")
+                .font(.footnote)
                 .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
         }
         .foregroundStyle(selected ? Color.white : Color.primary)
@@ -184,6 +188,17 @@ struct BoxHeader: View {
         VStack(spacing: 10) {
             BoxBar(onAdd: onAdd)
             LowBatteryBanner(box: store.box)
+        }
+    }
+}
+
+extension View {
+    /// Lays the view out at least as wide as the widest sample text (same font), trailing-aligned,
+    /// so values like a battery percentage can change length without moving their neighbours.
+    func reservingWidth(_ samples: String...) -> some View {
+        ZStack(alignment: .trailing) {
+            ForEach(samples, id: \.self) { Text($0).monospacedDigit().hidden() }
+            self
         }
     }
 }
