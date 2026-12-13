@@ -257,6 +257,7 @@ final class CameraModel {
         focusSteps = 0
         marks = [:]
         let trimmed = host.trimmingCharacters(in: .whitespaces)
+        CameraLog.add("Connect \(brand.rawValue) host \"\(trimmed)\"")
         switch brand {
         case .canon:
             connection = .connecting

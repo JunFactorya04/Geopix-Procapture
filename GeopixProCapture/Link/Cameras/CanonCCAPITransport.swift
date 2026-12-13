@@ -52,6 +52,7 @@ final class CanonCCAPITransport: CameraTransport {
     }
 
     private func run() async {
+        CameraLog.add("CCAPI connect \(base.absoluteString)")
         do {
             let info = try await getJSON("deviceinformation")
             model?.cameraName = info.str("productname") ?? "Canon"
@@ -76,6 +77,7 @@ final class CanonCCAPITransport: CameraTransport {
             return
         } catch {
             guard !Task.isCancelled else { return }
+            CameraLog.add("CCAPI failed: \(error.localizedDescription)")
             model?.connectionFailed("Could not reach the Canon camera: \(error.localizedDescription)")
         }
     }
@@ -275,6 +277,10 @@ final class CanonCCAPITransport: CameraTransport {
 
     private func check(_ response: URLResponse, _ data: Data) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let path = response.url?.path.replacingOccurrences(of: "/ccapi/ver100/", with: "") ?? "?"
+        let query = response.url?.query.map { "?" + $0 } ?? ""
+        CameraLog.step("CCAPI \(path)\(query)",
+                       (200..<300).contains(status) ? "\(status) OK" : "\(status) \(String(decoding: data.prefix(200), as: UTF8.self))")
         guard (200..<300).contains(status) else {
             let message = ((try? JSONSerialization.jsonObject(with: data)) as? JSONObject)?.str("message")
             throw NSError(domain: "CCAPI", code: status,

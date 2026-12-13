@@ -60,6 +60,7 @@ final class SonyPTPTransport: CameraTransport {
             }
         } catch {
             guard !Task.isCancelled else { return }
+            CameraLog.add("Sony failed: \(error.localizedDescription)")
             model?.connectionFailed(error.localizedDescription)
         }
     }
@@ -86,6 +87,9 @@ final class SonyPTPTransport: CameraTransport {
     private func refreshProps() async {
         guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
         props = SonyPTP.parseAllProps(r.data)
+        let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
+        CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
+                       + known.map(\.rawValue).joined(separator: " "))
         guard let model else { return }
         for setting in CameraModel.Setting.allCases {
             guard let code = SonyPTP.code(for: setting), let p = props[code] else { continue }

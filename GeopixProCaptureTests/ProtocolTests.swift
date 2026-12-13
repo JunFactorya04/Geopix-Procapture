@@ -144,3 +144,15 @@ final class CameraPhotoTests: XCTestCase {
         XCTAssertNotNil(CameraPhoto(data: png, name: "red.png"))
     }
 }
+
+final class CameraLogTests: XCTestCase {
+    @MainActor func testStepLogsOnlyChanges() {
+        CameraLog.clear()
+        CameraLog.step("PTP LiveView", "OK")
+        CameraLog.step("PTP LiveView", "OK")
+        CameraLog.step("PTP LiveView", "0x2019, 0 bytes")
+        let lines = CameraLog.text().split(separator: "\n")
+        XCTAssertEqual(lines.count, 3, "header + 2 changes")
+        XCTAssertTrue(lines.last?.hasSuffix("PTP LiveView: 0x2019, 0 bytes") ?? false)
+    }
+}
