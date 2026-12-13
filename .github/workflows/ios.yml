@@ -48,10 +48,23 @@ jobs:
       - name: Screenshots in the demo box
         run: bash scripts/screenshots.sh build/Debug-iphonesimulator/GeopixProCapture.app screenshots
 
+      - name: Unit and UI tests on the iPhone Simulator
+        id: tests
+        run: |
+          UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for v in d.values() for x in v][0])')
+          set +e
+          xcodebuild test -project GeopixProCapture.xcodeproj -scheme GeopixProCapture \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath dd \
+            -resultBundlePath tests.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1
+          CODE=$?
+          set -e
+          grep -E "Test Case .*(passed|failed)|error:|Executed|TEST (SUCCEEDED|FAILED)" test.log | tee screenshots/tests.txt || true
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
       - name: Publish screenshots to the ci-screenshots branch (easy to view on GitHub)
         if: github.event_name == 'push'
         run: |
-          cp build.log build-device.log screenshots/ 2>/dev/null || true
+          cp build.log build-device.log test.log screenshots/ 2>/dev/null || true
           cd screenshots
           git init -q
           git checkout -q -b ci-screenshots
@@ -68,4 +81,11 @@ jobs:
             screenshots/
             build.log
             build-device.log
+            test.log
           if-no-files-found: warn
+
+      - name: Fail when tests failed
+        if: steps.tests.outputs.code != '0'
+        run: |
+          echo "Tests failed, see test.log / screenshots/tests.txt"
+          exit 1

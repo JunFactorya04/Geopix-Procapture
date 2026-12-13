@@ -18,6 +18,20 @@
 			remoteGlobalIDString = A1C0DE000000000000000021;
 			remoteInfo = GeopixWidgets;
 		};
+		A1C0DE000000000000000042 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1C0DE00000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1C0DE000000000000000006;
+			remoteInfo = GeopixProCapture;
+		};
+		A1C0DE000000000000000052 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1C0DE00000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1C0DE000000000000000006;
+			remoteInfo = GeopixProCapture;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -40,6 +54,8 @@
 		A1C0DE000000000000000034 /* GeopixWidgets-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GeopixWidgets-Info.plist"; sourceTree = "<group>"; };
 		A1C0DE000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1C0DE000000000000000012 /* GeopixProCapture.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GeopixProCapture.entitlements; sourceTree = "<group>"; };
+		A1C0DE000000000000000040 /* GeopixProCaptureTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GeopixProCaptureTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1C0DE000000000000000050 /* GeopixProCaptureUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GeopixProCaptureUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -56,6 +72,16 @@
 		A1C0DE000000000000000023 /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		A1C0DE000000000000000041 /* GeopixProCaptureTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GeopixProCaptureTests;
+			sourceTree = "<group>";
+		};
+		A1C0DE000000000000000051 /* GeopixProCaptureUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = GeopixProCaptureUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +101,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000044 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000054 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -84,6 +124,8 @@
 				A1C0DE000000000000000002 /* GeopixProCapture */,
 				A1C0DE000000000000000022 /* GeopixWidgets */,
 				A1C0DE000000000000000023 /* Shared */,
+				A1C0DE000000000000000041 /* GeopixProCaptureTests */,
+				A1C0DE000000000000000051 /* GeopixProCaptureUITests */,
 				A1C0DE000000000000000010 /* Config */,
 				A1C0DE000000000000000005 /* Products */,
 			);
@@ -94,6 +136,8 @@
 			children = (
 				A1C0DE000000000000000001 /* GeopixProCapture.app */,
 				A1C0DE000000000000000020 /* GeopixWidgets.appex */,
+				A1C0DE000000000000000040 /* GeopixProCaptureTests.xctest */,
+				A1C0DE000000000000000050 /* GeopixProCaptureUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -159,6 +203,52 @@
 			productReference = A1C0DE000000000000000020 /* GeopixWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A1C0DE000000000000000047 /* GeopixProCaptureTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE00000000000000004A /* Build configuration list for PBXNativeTarget "GeopixProCaptureTests" */;
+			buildPhases = (
+				A1C0DE000000000000000045 /* Sources */,
+				A1C0DE000000000000000044 /* Frameworks */,
+				A1C0DE000000000000000046 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1C0DE000000000000000043 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE000000000000000041 /* GeopixProCaptureTests */,
+			);
+			name = GeopixProCaptureTests;
+			packageProductDependencies = (
+			);
+			productName = GeopixProCaptureTests;
+			productReference = A1C0DE000000000000000040 /* GeopixProCaptureTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A1C0DE000000000000000057 /* GeopixProCaptureUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1C0DE00000000000000005A /* Build configuration list for PBXNativeTarget "GeopixProCaptureUITests" */;
+			buildPhases = (
+				A1C0DE000000000000000055 /* Sources */,
+				A1C0DE000000000000000054 /* Frameworks */,
+				A1C0DE000000000000000056 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1C0DE000000000000000053 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A1C0DE000000000000000051 /* GeopixProCaptureUITests */,
+			);
+			name = GeopixProCaptureUITests;
+			packageProductDependencies = (
+			);
+			productName = GeopixProCaptureUITests;
+			productReference = A1C0DE000000000000000050 /* GeopixProCaptureUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -174,6 +264,14 @@
 					};
 					A1C0DE000000000000000021 = {
 						CreatedOnToolsVersion = 26.0;
+					};
+					A1C0DE000000000000000047 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = A1C0DE000000000000000006;
+					};
+					A1C0DE000000000000000057 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = A1C0DE000000000000000006;
 					};
 				};
 			};
@@ -193,6 +291,8 @@
 			targets = (
 				A1C0DE000000000000000006 /* GeopixProCapture */,
 				A1C0DE000000000000000021 /* GeopixWidgets */,
+				A1C0DE000000000000000047 /* GeopixProCaptureTests */,
+				A1C0DE000000000000000057 /* GeopixProCaptureUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -206,6 +306,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1C0DE000000000000000027 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000046 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000056 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -229,6 +343,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1C0DE000000000000000045 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1C0DE000000000000000055 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -236,6 +364,16 @@
 			isa = PBXTargetDependency;
 			target = A1C0DE000000000000000021 /* GeopixWidgets */;
 			targetProxy = A1C0DE000000000000000032 /* PBXContainerItemProxy */;
+		};
+		A1C0DE000000000000000043 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1C0DE000000000000000006 /* GeopixProCapture */;
+			targetProxy = A1C0DE000000000000000042 /* PBXContainerItemProxy */;
+		};
+		A1C0DE000000000000000053 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1C0DE000000000000000006 /* GeopixProCapture */;
+			targetProxy = A1C0DE000000000000000052 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -419,6 +557,84 @@
 			};
 			name = Release;
 		};
+		A1C0DE000000000000000048 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = tw.geopix.procapture.geopixprocapturetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GeopixProCapture.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GeopixProCapture";
+			};
+			name = Debug;
+		};
+		A1C0DE000000000000000049 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = tw.geopix.procapture.geopixprocapturetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/GeopixProCapture.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/GeopixProCapture";
+			};
+			name = Release;
+		};
+		A1C0DE000000000000000058 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = tw.geopix.procapture.geopixprocaptureuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GeopixProCapture;
+			};
+			name = Debug;
+		};
+		A1C0DE000000000000000059 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = tw.geopix.procapture.geopixprocaptureuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = GeopixProCapture;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -445,6 +661,24 @@
 			buildConfigurations = (
 				A1C0DE000000000000000028 /* Debug */,
 				A1C0DE000000000000000029 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1C0DE00000000000000004A /* Build configuration list for PBXNativeTarget "GeopixProCaptureTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000048 /* Debug */,
+				A1C0DE000000000000000049 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1C0DE00000000000000005A /* Build configuration list for PBXNativeTarget "GeopixProCaptureUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1C0DE000000000000000058 /* Debug */,
+				A1C0DE000000000000000059 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

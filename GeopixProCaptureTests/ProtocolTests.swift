@@ -1,0 +1,94 @@
+import XCTest
+@testable import GeopixProCapture
+
+final class JSONTests: XCTestCase {
+    func testNumbersAreWrittenLikeTheBox() {
+        XCTAssertEqual(JSONText.number(3), "3")
+        XCTAssertEqual(JSONText.number(0.1 * 3), "0.3")
+        XCTAssertEqual(JSONText.number(-2.5), "-2.5")
+        XCTAssertEqual(JSONText.number(.nan), "0")
+    }
+
+    func testStringsAreEscaped() {
+        XCTAssertEqual(JSONText.string("a\"b"), "\"a\\\"b\"")
+        XCTAssertEqual(JSONText.string("x\ny"), "\"x\\ny\"")
+    }
+
+    func testAccessorsReadNumbersAndFlags() throws {
+        let obj = try XCTUnwrap(JSONText.parse(#"{"n":4.5,"f":1,"s":"AUTO SHOOT","o":{"a":2}}"#))
+        XCTAssertEqual(obj.num("n"), 4.5)
+        XCTAssertEqual(obj.int("n"), 4)
+        XCTAssertTrue(obj.flag("f"))
+        XCTAssertEqual(obj.str("s"), "AUTO SHOOT")
+        XCTAssertEqual(obj.obj("o")?.int("a"), 2)
+    }
+}
+
+final class SchemaTests: XCTestCase {
+    func testDemoSectionsParse() throws {
+        let raw = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(DemoData.sectionsJSON.utf8)) as? [Any])
+        let sections = raw.compactMap { ($0 as? JSONObject).map(BoxSection.init(json:)) }
+        XCTAssertFalse(sections.isEmpty)
+        XCTAssertTrue(sections.allSatisfy { !$0.title.isEmpty })
+        XCTAssertTrue(sections.contains { $0.mode == "AUTO SHOOT" })
+    }
+}
+
+@MainActor
+final class BoxStoreDemoTests: XCTestCase {
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    func testDemoBoxSendsSnapshot() async {
+        let store = BoxStore()
+        store.startDemo()
+        await waitUntil { store.hub.hasSnapshot }
+        XCTAssertTrue(store.hub.hasSnapshot)
+        XCTAssertTrue(store.isLive)
+        XCTAssertFalse(store.hub.sections.isEmpty)
+        store.stopDemo()
+        XCTAssertFalse(store.isDemo)
+    }
+
+    func testSetIsPessimisticUntilAck() async throws {
+        let store = BoxStore()
+        store.startDemo()
+        await waitUntil { store.hub.hasSnapshot }
+        let key = try XCTUnwrap(store.hub.cfg.keys.sorted().first)
+        let old = store.hub.cfg[key] ?? 0
+        store.set(key, old)
+        XCTAssertTrue(store.isPending(key))
+        await waitUntil { !store.isPending(key) }
+        XCTAssertFalse(store.isPending(key), "demo box should ack within the 2 s window")
+        store.stopDemo()
+    }
+}
+
+final class LiveActivityTests: XCTestCase {
+    @MainActor
+    func testJobActiveOnlyWhileRunningInAJobMode() {
+        var box = BoxState()
+        box.st = ["mode": "AUTO SHOOT", "run": 1, "shots": 7]
+        XCTAssertTrue(LiveActivityController.isJobActive(box))
+        box.st["run"] = 0
+        XCTAssertFalse(LiveActivityController.isJobActive(box))
+        box.st = ["mode": "MENU", "run": 1]
+        XCTAssertFalse(LiveActivityController.isJobActive(box))
+        box.st = ["mode": "TIMELAPSE", "run": 0, "tp": ["run": 0, "pau": 1, "n": 3]]
+        XCTAssertTrue(LiveActivityController.isJobActive(box), "a paused timelapse keeps its activity")
+    }
+
+    @MainActor
+    func testStateCarriesShotsAndBattery() {
+        var box = BoxState()
+        box.st = ["mode": "AUTO SHOOT", "run": 1, "shots": 12, "d": 3.4]
+        box.dev = ["bat": 81]
+        let s = LiveActivityController.state(for: box, linkLive: true)
+        XCTAssertEqual(s.shots, 12)
+        XCTAssertEqual(s.battery, 81)
+        XCTAssertTrue(s.running)
+        XCTAssertEqual(s.detail, "Watching · 3.4 m")
+    }
+}
