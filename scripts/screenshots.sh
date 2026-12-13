@@ -27,11 +27,12 @@ xcrun simctl bootstatus "$UDID" -b
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
 xcrun simctl install "$UDID" "$APP"
 
-shot() { # name appearance tab detail demoMode
+shot() { # name appearance tab detail demoMode [extra launch arguments]
   local name=$1 look=$2 tab=$3 detail=$4 mode=$5
+  shift 5
   xcrun simctl ui "$UDID" appearance "$look"
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
-  xcrun simctl launch "$UDID" "$BUNDLE" -demo -place.tab "$tab" -place.detail "$detail" -demoMode "$mode" >/dev/null
+  xcrun simctl launch "$UDID" "$BUNDLE" -demo -place.tab "$tab" -place.detail "$detail" -demoMode "$mode" ${@+"$@"} >/dev/null
   sleep 7
   xcrun simctl io "$UDID" screenshot "$OUT/$name.png"
   echo "shot $name"
@@ -53,3 +54,7 @@ shot 13_device           light device    ""     "AUTO SHOOT"
 shot 14_dashboard_dark   dark  dashboard ""     "TRAIL MODE"
 shot 15_live_view_dark   dark  live      ""     "AUTO SHOOT"
 shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
+# Sony live view through the real frame pipeline (simulated a7 IV feed): viewfinder, then the assists.
+shot 17_live_view_sony       light live ""  "AUTO SHOOT" -demoCamera sony
+shot 18_focus_assist_sony    light live ""  "AUTO SHOOT" -demoCamera sony -place.anchor assist
+shot 19_live_view_sony_dark  dark  live ""  "AUTO SHOOT" -demoCamera sony

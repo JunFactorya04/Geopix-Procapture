@@ -8,6 +8,7 @@ struct LiveViewScreen: View {
     @State private var showConnect = false
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 14) {
                 if camera.isDemo { DemoBanner { showConnect = true } }
@@ -19,11 +20,19 @@ struct LiveViewScreen: View {
                 }
                 Viewfinder()
                 FocusPanel()
+                FocusAssistCard().id("assist")
                 ExposureBar(editing: $editing)
                 ShutterRow()
             }
             .padding(.horizontal)
             .padding(.bottom, 24)
+        }
+        .onAppear {
+            // Screenshots: `-place.anchor assist` opens the screen scrolled to the focus-assist card.
+            if let anchor = UserDefaults.standard.string(forKey: "place.anchor"), !anchor.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { proxy.scrollTo(anchor, anchor: .top) }
+            }
+        }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Live View")
@@ -88,21 +97,38 @@ private struct Viewfinder: View {
                             }
                         }
                     } else {
-                        DemoSceneView(focus: camera.focusPosition, peaking: camera.peaking, peakingColor: camera.peakingColor.color)
+                        DemoSceneView(focus: camera.focusPosition, peaking: false, peakingColor: .clear)
                     }
                 }
+                    .overlay {
+                        // Peaking and zebra from the analyser, stretched over the picture it came from.
+                        if let overlay = camera.assist.overlay, camera.peaking || camera.zebra {
+                            Image(decorative: overlay, scale: 1)
+                                .resizable()
+                                .interpolation(.medium)
+                                .scaledToFill()
+                                .shadow(color: camera.peakingColor.color.opacity(0.6), radius: 1)
+                        }
+                    }
                     .frame(width: size.width, height: size.height)
                     .clipped()
                     .scaleEffect(camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
                     .animation(.smooth, value: camera.magnification)
                 if camera.grid { GridOverlay().allowsHitTesting(false) }
-                FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf)
+                FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf,
+                           sharp: camera.focusMode == .mf && camera.assist.inFocus)
                     .frame(width: 54, height: 54)
                     .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
                     .animation(.snappy, value: camera.focusPoint)
                     .allowsHitTesting(false)
                 overlays
+                if camera.loupe && camera.magnification == 1 {
+                    LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
+                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: 92)
+                        .allowsHitTesting(false)
+                }
             }
+            .onAppear { camera.scheduleDemoRender() }
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture().onEnded { value in
@@ -140,6 +166,13 @@ private struct Viewfinder: View {
                 .background(.black.opacity(0.45), in: Capsule())
             }
             Spacer()
+            if camera.showHistogram {
+                HStack {
+                    HistogramView(histogram: camera.assist.histogram, compact: true)
+                        .frame(width: 104, height: 52)
+                    Spacer()
+                }
+            }
             HStack(spacing: 12) {
                 ForEach([CameraModel.Setting.mode, .shutter, .aperture, .iso, .ev], id: \.self) { s in
                     Text(camera.value(s))
@@ -188,12 +221,14 @@ private struct GridOverlay: View {
 private struct FocusFrame: View {
     let magnified: Bool
     let afActive: Bool
+    /// MF focus confirmation: the frame turns green at the sharpness peak.
+    var sharp = false
 
     var body: some View {
         ZStack {
             ForEach(0..<4, id: \.self) { corner in
                 CornerShape()
-                    .stroke(afActive ? Color.green : Color.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(afActive || sharp ? Color.green : Color.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .rotationEffect(.degrees(Double(corner) * 90))
             }
             if magnified {

@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// Manual focus: distance readout, focus scale with A/B marks, a draggable focus ring, Sony-style
-/// near/far steps, and the assists (peaking, magnify, grid, AF once).
+/// Manual focus: distance readout, sharpness meter, focus scale with A/B marks, a draggable focus
+/// ring, Sony-style near/far steps and AF once. Peaking, zebra and the rest are in FocusAssistCard.
 struct FocusPanel: View {
     @Environment(CameraModel.self) private var camera
 
     var body: some View {
-        @Bindable var camera = camera
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -24,6 +23,8 @@ struct FocusPanel: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
+
+            FocusMeter()
 
             if camera.isDemo {
                 FocusScale(position: camera.focusPosition, marks: camera.marks)
@@ -65,39 +66,6 @@ struct FocusPanel: View {
                 .secondaryActionStyle()
             }
 
-            Divider()
-
-            HStack(spacing: 10) {
-                Toggle(isOn: $camera.peaking) {
-                    Label("Peaking", systemImage: "sparkles")
-                }
-                .toggleStyle(.button)
-                Menu {
-                    Picker("Peaking colour", selection: $camera.peakingColor) {
-                        ForEach(CameraModel.PeakingColor.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                } label: {
-                    Circle().fill(camera.peakingColor.color)
-                        .overlay(Circle().strokeBorder(Color.secondary.opacity(0.4)))
-                        .frame(width: 22, height: 22)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Peaking colour, \(camera.peakingColor.rawValue)")
-                Spacer(minLength: 0)
-                Button {
-                    camera.magnification = camera.magnification >= 10 ? 1 : (camera.magnification >= 5 ? 10 : 5)
-                } label: {
-                    Label(camera.magnification > 1 ? "×\(Int(camera.magnification))" : "Magnify", systemImage: "plus.magnifyingglass")
-                }
-                .buttonStyle(.bordered)
-                .tint(camera.magnification > 1 ? .accentColor : .secondary)
-                Toggle(isOn: $camera.grid) {
-                    Image(systemName: "grid")
-                }
-                .toggleStyle(.button)
-                .accessibilityLabel("Grid")
-            }
-            .font(.subheadline)
         }
         .padding()
         .card()

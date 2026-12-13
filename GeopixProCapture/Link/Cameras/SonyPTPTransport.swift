@@ -77,7 +77,7 @@ final class SonyPTPTransport: CameraTransport {
     private func liveFrame() async {
         guard let r = try? await client.transaction(PTPIP.Op.getObject, params: [Self.liveViewHandle], name: "LiveView", timeout: 4),
               r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data), let image = UIImage(data: jpeg) else { return }
-        model?.frame = image
+        model?.showFrame(image)
     }
 
     // MARK: Settings
