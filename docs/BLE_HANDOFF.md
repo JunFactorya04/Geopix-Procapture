@@ -163,7 +163,7 @@ Each row opens a small page:
 
 Rules: one status dot per row (green connected, grey off, orange connecting); no new settings logic, only moved screens and status from existing state. Build it after NimBLE step 2 (`app_link`), when PHONE and ROUTER have real state to show. Before that, a first cut can just move Phone Link + QR into CONNECT.
 
-First cut built 2026-12-13 on 01A branch `nimble` (commit 3c4af5e, flashed to box B): CONNECT replaces OTA UPDATE on the launcher with rows Phone Link, Phone Remote, Router (NOT SET), Update, Back. Setting keeps "Box Link" (same Phone Link page). The iOS app's Device tab is now **Connect** to match: This app (Bluetooth / WiFi router / Box WiFi), Box Bluetooth (camera + phone remote), Firmware update, then box facts.
+First cut built 2026-12-13 on 01A branch `nimble` (commit 3c4af5e, flashed to box B): CONNECT replaces OTA UPDATE on the launcher with rows Phone Link, Phone Remote, Router (NOT SET), Update, Back. Setting keeps "Box Link" (same Phone Link page). The iOS app keeps its Device tab (owner, 2026-12-13); its Connection card shows Bluetooth / WiFi router / Box WiFi, and Trigger shows camera + phone remote side by side. The box's web page gets a Connect tab instead.
 
 ## 8. Several Bluetooth peers at once (owner decision 2026-12-13)
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Connect tab card: which path the app uses now, and setup for Bluetooth and the WiFi router.
+/// Device tab card: which path the app uses now, and setup for Bluetooth and the WiFi router.
 struct ConnectionCard: View {
     @Environment(BoxStore.self) private var store
     @State private var showPair = false
@@ -11,7 +11,7 @@ struct ConnectionCard: View {
         let box = store.hub
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("This app").font(.headline)
+                Text("Connection").font(.headline)
                 Spacer()
                 Label(store.isDemo ? "Demo" : store.transport.title, systemImage: store.isDemo ? "play.rectangle" : store.transport.symbol)
                     .font(.subheadline.weight(.semibold))

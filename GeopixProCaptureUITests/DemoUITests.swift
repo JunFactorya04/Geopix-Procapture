@@ -14,7 +14,7 @@ final class DemoUITests: XCTestCase {
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
-        for name in ["Control", "Live View", "Connect", "Dashboard"] {
+        for name in ["Control", "Live View", "Device", "Dashboard"] {
             let button = tabs.buttons[name]
             XCTAssertTrue(button.waitForExistence(timeout: 5), "tab \(name) missing")
             button.tap()
@@ -22,15 +22,13 @@ final class DemoUITests: XCTestCase {
         }
     }
 
-    func testConnectScreenShowsEveryLinkAndLeavingTheDemo() {
-        app.tabBars.buttons["Connect"].tap()
+    func testDeviceScreenOffersLeavingTheDemo() {
+        app.tabBars.buttons["Device"].tap()
         let leave = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Leave demo'")).firstMatch
         XCTAssertTrue(leave.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["WiFi router"].exists, "connection card shows the router row")
         XCTAssertTrue(app.staticTexts["Bluetooth"].exists, "connection card shows the Bluetooth row")
         XCTAssertTrue(app.staticTexts["Box WiFi"].exists, "connection card shows the box WiFi row")
-        XCTAssertTrue(app.staticTexts["Box Bluetooth"].exists, "camera + phone remote card")
-        XCTAssertTrue(app.staticTexts["Sony + Phone"].exists, "demo box links camera and phone remote at once")
     }
 
     /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.

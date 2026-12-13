@@ -1,7 +1,6 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-/// Connect tab: how this app reaches the box, the box's own Bluetooth peers, updates, then box facts.
 struct DeviceView: View {
     @Environment(BoxStore.self) private var store
     @Environment(\.openURL) private var openURL
@@ -14,51 +13,19 @@ struct DeviceView: View {
         let box = store.box
         ScrollView {
             VStack(spacing: 16) {
-                if !box.hasSnapshot {
-                    ContentUnavailableView("No box connected", systemImage: "antenna.radiowaves.left.and.right.slash",
-                                           description: Text("Pair it over Bluetooth below, or join its GEOPIX WiFi."))
-                        .padding()
-                        .card()
-                }
-                ConnectionCard()
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("Box Bluetooth").font(.headline)
-                        Spacer()
-                        Text(box.hasSnapshot ? box.bleSummary : "—")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(box.bleLinked ? Color.green : Color.secondary)
-                    }
-                    BoxBluetoothCards()
-                }
-                .padding()
-                .card()
-                .disabled(!box.hasSnapshot)
-                NavigationLink {
-                    List { UpdateSections() }
-                        .navigationTitle("Update")
-                } label: {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "arrow.down.circle", color: .blue, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Firmware update").font(.subheadline.weight(.semibold))
-                            Text("Installed \(box.firmware ?? "--")").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding()
-                    .card()
-                }
-                .buttonStyle(.plain)
-                .disabled(!box.hasSnapshot)
                 if box.hasSnapshot {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(tiles(box), id: \.0) { tile in
                             StatTile(title: tile.0, value: tile.1)
                         }
                     }
+                } else {
+                    ContentUnavailableView("No box connected", systemImage: "antenna.radiowaves.left.and.right.slash",
+                                           description: Text("Pair it over Bluetooth below, or join its GEOPIX WiFi."))
+                        .padding()
+                        .card()
                 }
+                ConnectionCard()
                 if store.isDemo {
                     Button(role: .destructive) {
                         store.stopDemo()
@@ -73,7 +40,7 @@ struct DeviceView: View {
             .padding()
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("Connect")
+        .navigationTitle("Device")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { StatusCluster() } }
     }
 

@@ -17,7 +17,7 @@ struct ConnectView: View {
                     Text(store.link == .live ? "Loading the box…" : "Connect to your Geopix box")
                         .font(.title2.weight(.bold))
                         .multilineTextAlignment(.center)
-                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Connect tab. Outdoors, the box's own GEOPIX WiFi works too.")
+                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Device tab. Outdoors, the box's own GEOPIX WiFi works too.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
