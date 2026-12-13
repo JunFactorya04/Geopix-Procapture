@@ -164,7 +164,7 @@ final class CameraModel {
             Task { @MainActor [weak self] in self?.startSimulatedCamera(name: "Sony ILCE-7M4") }
         }
         if UserDefaults.standard.bool(forKey: "demoReview") {
-            for (n, f) in [0.30, 0.55, 0.42].enumerated() {
+            for (n, f) in [0.24, DemoScene.middle.depth, DemoScene.foreground.depth].enumerated() {
                 focusPosition = f
                 shots = n + 1
                 addDemoPhoto()
