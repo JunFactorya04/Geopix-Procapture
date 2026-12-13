@@ -181,7 +181,8 @@ Snapshot `st` keys for the app (keep the old ones for older apps):
 | `bs` | Sony link: 0 off, 1 waiting / reconnecting, 2 linked |
 | `bh` | phone remote (HID): 0 off, 1 advertising / waiting, 2 linked |
 | `ble`, `bleUp` | legacy: first active peer (SONY before PHONE), and whether it is linked |
-| `bleT` | seconds left before auto-off of a waiting peer (smallest) |
+| `bsT`, `bhT` | seconds left before auto-off of a waiting Sony / phone remote |
+| `bleT` | legacy: seconds left before auto-off of a waiting peer (smallest) |
 
 Commands (`set`/`act` keys): `bt.sony` pair/connect camera, `bt.phone` pair phone remote, `bt.so` camera off, `bt.po` phone remote off, `bt.off` both off, `bt.fs` / `bt.fp` forget camera / phone bond. The app shows per-peer "Turn off" only when `bs`/`bh` exist; otherwise it falls back to one "Turn Bluetooth off" and warns that pairing one side drops the other.
 

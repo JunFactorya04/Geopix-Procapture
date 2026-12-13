@@ -55,16 +55,16 @@ private struct PeerCard: View {
     var body: some View {
         let box = store.box
         let busy = store.isBusy(pairKey)
+        let isCamera = pairKey == "bt.sony"
         let state: String = {
             switch link {
             case .linked: return "Connected"
             case .waiting:
-                let left = box.bleSecondsLeft
+                let left = isCamera ? box.sonySecondsLeft : box.remoteSecondsLeft
                 return left > 0 ? "Connecting… off in \(left) s" : "Connecting…"
             case .off: return paired ? "Paired" : "Not paired"
             }
         }()
-        let isCamera = pairKey == "bt.sony"
 
         VStack(alignment: .leading, spacing: 10) {
             IconTile(symbol: symbol, color: link == .linked ? .green : (link == .waiting ? .blue : .gray), size: 36)

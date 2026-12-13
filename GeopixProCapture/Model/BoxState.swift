@@ -49,6 +49,9 @@ extension BoxState {
     /// Firmware with NimBLE multi-link reports each Bluetooth peer on its own ("bs" Sony, "bh" phone remote).
     var multiLink: Bool { st.int("bs") != nil || st.int("bh") != nil }
     var sonyLink: PeerLink { peer("bs", legacy: "SONY") }
+    /// Seconds before a waiting peer turns itself off (bsT / bhT on multi-link firmware, else the shared bleT).
+    var sonySecondsLeft: Int { st.int("bsT") ?? bleSecondsLeft }
+    var remoteSecondsLeft: Int { st.int("bhT") ?? bleSecondsLeft }
     var remoteLink: PeerLink { peer("bh", legacy: "PHONE") }
     var bleActive: Bool { sonyLink != .off || remoteLink != .off }
     var bleLinked: Bool { sonyLink == .linked || remoteLink == .linked }

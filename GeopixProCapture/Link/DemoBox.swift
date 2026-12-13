@@ -309,7 +309,7 @@ final class DemoBox {
         let sensor = ["AUTO SHOOT", "TRAIL MODE", "MULTI BOX"].contains(s.mode)
         var st: JSONObject = [
             "mode": s.mode, "run": s.run ? 1 : 0, "shots": s.shots, "ble": s.bleTarget, "bleUp": s.bleUp ? 1 : 0,
-            "bleT": s.sony == 1 || s.remote == 1 ? 42 : 0, "bs": s.sony, "bh": s.remote, "bp": s.bonds, "wifi": i == 0 ? 1 : 0,
+            "bleT": s.sony == 1 || s.remote == 1 ? 42 : 0, "bsT": s.sony == 1 ? 42 : 0, "bhT": s.remote == 1 ? 42 : 0, "bs": s.sony, "bh": s.remote, "bp": s.bonds, "wifi": i == 0 ? 1 : 0,
             "en": (s.mode == "MULTI BOX" || s.mode == "TRAIL MODE") ? 1 : 0, "sum": summaries(s), "me": s.label,
             "join": i == 0 ? 0 : 1, "scanning": scanning ? 1 : 0, "scan": i == 0 ? scanFound : [],
             "boxes": i == 0 ? members() : [],
