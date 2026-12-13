@@ -1,0 +1,406 @@
+import SwiftUI
+import Observation
+
+/// One camera maker's remote-control link. The Live View UI only talks to `CameraModel`; each brand
+/// plugs in its own transport (Canon CCAPI first, then Sony, Ricoh, …).
+@MainActor
+protocol CameraTransport: AnyObject {
+    func start()
+    func stop()
+    func focusStep(_ step: CameraModel.FocusStep)
+    /// Continuous focus-ring movement (fraction of the full range); the transport turns it into steps.
+    func focusNudge(_ delta: Double)
+    func setFocusMode(_ mode: CameraModel.FocusMode)
+    func set(_ setting: CameraModel.Setting, value: String)
+    func halfPress()
+    func shoot(autofocus: Bool)
+}
+
+/// Camera makers. Canon is first (official CCAPI); the others plug in later as their own transport.
+enum CameraBrand: String, CaseIterable, Identifiable {
+    case canon = "Canon", sony = "Sony", ricoh = "Ricoh GR", nikon = "Nikon", fujifilm = "Fujifilm"
+    var id: String { rawValue }
+    var available: Bool { self == .canon || self == .sony }
+}
+
+/// Camera state for the Live View tab. With no camera linked it runs a demo lens, so the UI can be
+/// used and tested without hardware.
+@MainActor
+@Observable
+final class CameraModel {
+    enum Connection: Equatable { case demo, connecting, connected }
+    enum FocusMode: String, CaseIterable { case mf = "MF", afs = "AF-S", afc = "AF-C" }
+
+    /// Sony-style focus drive: three step sizes towards near or far.
+    enum FocusStep: CaseIterable {
+        case nearLarge, nearMedium, nearSmall, farSmall, farMedium, farLarge
+
+        var delta: Double {
+            switch self {
+            case .nearLarge: return -0.06
+            case .nearMedium: return -0.015
+            case .nearSmall: return -0.003
+            case .farSmall: return 0.003
+            case .farMedium: return 0.015
+            case .farLarge: return 0.06
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .nearLarge: return "chevron.left.2"
+            case .nearMedium: return "chevron.left"
+            case .nearSmall: return "minus"
+            case .farSmall: return "plus"
+            case .farMedium: return "chevron.right"
+            case .farLarge: return "chevron.right.2"
+            }
+        }
+
+        /// Fine steps each button is worth (for the step counter on a real lens).
+        var weight: Int {
+            switch self {
+            case .nearSmall, .farSmall: return 1
+            case .nearMedium, .farMedium: return 5
+            case .nearLarge, .farLarge: return 20
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .nearLarge: return "Near, large step"
+            case .nearMedium: return "Near, medium step"
+            case .nearSmall: return "Near, fine step"
+            case .farSmall: return "Far, fine step"
+            case .farMedium: return "Far, medium step"
+            case .farLarge: return "Far, large step"
+            }
+        }
+    }
+
+    enum Setting: String, CaseIterable, Identifiable {
+        case mode = "Mode", shutter = "Shutter", aperture = "Aperture", iso = "ISO", ev = "EV", wb = "WB"
+        var id: String { rawValue }
+
+        var options: [String] {
+            switch self {
+            case .mode: return ["M", "A", "S", "P"]
+            case .shutter: return ["30\"", "15\"", "8\"", "4\"", "2\"", "1\"", "1/2", "1/4", "1/8", "1/15", "1/30", "1/60",
+                                   "1/125", "1/250", "1/500", "1/1000", "1/2000", "1/4000", "1/8000"]
+            case .aperture: return ["f/1.4", "f/2", "f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16", "f/22"]
+            case .iso: return ["Auto", "100", "200", "400", "800", "1600", "3200", "6400", "12800"]
+            case .ev: return stride(from: -9, through: 9, by: 1).map { $0 == 0 ? "±0" : String(format: "%+.1f", Double($0) / 3) }
+            case .wb: return ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluor.", "Flash"]
+            }
+        }
+    }
+
+    enum PeakingColor: String, CaseIterable { case red = "Red", yellow = "Yellow", white = "White", blue = "Blue"
+        var color: Color { Color(red: Double(rgb.0) / 255, green: Double(rgb.1) / 255, blue: Double(rgb.2) / 255) }
+        var rgb: (UInt8, UInt8, UInt8) {
+            switch self {
+            case .red: return (255, 40, 40)
+            case .yellow: return (255, 225, 0)
+            case .white: return (255, 255, 255)
+            case .blue: return (40, 140, 255)
+            }
+        }
+    }
+
+    /// Peaking sensitivity, as on Sony/Canon bodies: how many of the strongest edges get painted.
+    enum PeakingLevel: String, CaseIterable { case low = "Low", mid = "Mid", high = "High"
+        var fraction: Float { self == .low ? 0.04 : (self == .mid ? 0.08 : 0.14) }
+    }
+
+    var connection: Connection = .demo
+    var focusMode: FocusMode = .mf
+    /// Demo lens: 0 = closest focus, 1 = infinity.
+    var focusPosition: Double = 0.42
+    var focusPoint = CGPoint(x: 0.5, y: 0.55) {
+        didSet { assist.resetPeak(); refreshAssist() }
+    }
+    var magnification: Double = 1
+    var peaking = true { didSet { refreshAssist() } }
+    var peakingColor: PeakingColor = .red { didSet { refreshAssist() } }
+    var peakingLevel: PeakingLevel = .mid { didSet { refreshAssist() } }
+    var zebra = false { didSet { refreshAssist() } }
+    /// Zebra threshold in percent of full brightness.
+    var zebraLevel = 95 { didSet { refreshAssist() } }
+    var showHistogram = true
+    /// Picture-in-picture ×4 loupe around the focus point while the full frame stays visible.
+    var loupe = false
+    var grid = true
+    var marks: [String: Double] = [:]
+    var settings: [Setting: Int] = [.mode: 0, .shutter: 14, .aperture: 2, .iso: 2, .ev: 9, .wb: 0]
+    var shots = 0
+    var flash = false
+    /// Latest live-view frame from a real camera (nil in demo).
+    var frame: UIImage?
+    var cameraName = ""
+    var lastError: String?
+    /// Focus steps sent since connecting (a real lens reports no distance over the network).
+    var focusSteps = 0
+    /// Values the camera says it accepts, per setting (replaces the built-in lists).
+    var remoteOptions: [Setting: [String]] = [:]
+    @ObservationIgnored private var transport: CameraTransport?
+    /// Peaking, zebra, histogram and the sharpness meter, computed from the live frames.
+    let assist = FocusAssist()
+    @ObservationIgnored private var demoRenderQueued = false
+
+    init() {
+        // Screenshots and UI tests: `-demoCamera sony` shows a simulated Sony feed through the real
+        // frame pipeline (the analyser sees rendered pixels exactly like camera JPEGs).
+        if UserDefaults.standard.string(forKey: "demoCamera") == "sony" {
+            loupe = true
+            zebra = true
+            Task { @MainActor [weak self] in self?.startSimulatedCamera(name: "Sony ILCE-7M4") }
+        }
+    }
+
+    var analysisOptions: FocusAnalyzer.Options {
+        var o = FocusAnalyzer.Options()
+        o.peaking = peaking
+        o.peakingFraction = peakingLevel.fraction
+        o.peakingRGB = peakingColor.rgb
+        o.zebra = zebra
+        o.zebraLevel = Float(zebraLevel) / 100
+        o.region = CGRect(x: focusPoint.x - 0.075, y: focusPoint.y - 0.11, width: 0.15, height: 0.22)
+        return o
+    }
+
+    /// Transports hand every decoded live-view frame here.
+    func showFrame(_ image: UIImage) {
+        frame = image
+        if let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
+    }
+
+    func refreshAssist() {
+        assist.refresh(options: analysisOptions)
+    }
+
+    /// Demo lens: render the simulated scene to pixels (throttled) so the assists run on a real image.
+    func scheduleDemoRender() {
+        guard isDemo, !demoRenderQueued else { return }
+        demoRenderQueued = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(70))
+            guard let self else { return }
+            self.demoRenderQueued = false
+            guard self.isDemo, let image = Self.renderDemoScene(focus: self.focusPosition, scale: 4 / 3) else { return }
+            self.assist.submit(image, options: self.analysisOptions)
+        }
+    }
+
+    /// The demo scene as pixels: 360 × 240 pt (the on-screen viewfinder size) times `scale`.
+    static func renderDemoScene(focus: Double, scale: CGFloat) -> CGImage? {
+        let renderer = ImageRenderer(content: DemoSceneView(focus: focus, peaking: false, peakingColor: .clear)
+            .frame(width: 360, height: 240))
+        renderer.scale = scale
+        renderer.isOpaque = true
+        return renderer.cgImage
+    }
+
+    func startSimulatedCamera(name: String) {
+        disconnect()
+        let t = SimulatedCameraTransport(model: self)
+        transport = t
+        cameraName = name
+        connection = .connected
+        focusPosition = DemoScene.foreground.depth
+        t.start()
+    }
+
+    var isDemo: Bool { connection == .demo }
+
+    func options(_ s: Setting) -> [String] { remoteOptions[s] ?? s.options }
+
+    func value(_ s: Setting) -> String {
+        let opts = options(s)
+        let i = settings[s] ?? 0
+        return opts.indices.contains(i) ? opts[i] : "--"
+    }
+
+    func set(_ s: Setting, index: Int) {
+        settings[s] = index
+        let opts = options(s)
+        if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
+    }
+
+    /// A transport reports a setting's current value and, optionally, what the camera accepts.
+    func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
+        if let ability, !ability.isEmpty { remoteOptions[s] = ability }
+        if let value, let i = options(s).firstIndex(of: value) { settings[s] = i }
+    }
+
+    // MARK: Connection
+
+    func connect(brand: CameraBrand, host: String) {
+        disconnect()
+        lastError = nil
+        focusSteps = 0
+        marks = [:]
+        let trimmed = host.trimmingCharacters(in: .whitespaces)
+        switch brand {
+        case .canon:
+            connection = .connecting
+            let t = CanonCCAPITransport(host: trimmed, model: self)
+            transport = t
+            t.start()
+        case .sony:
+            connection = .connecting
+            let t = SonyPTPTransport(host: trimmed, model: self)
+            transport = t
+            t.start()
+        default:
+            lastError = "\(brand.rawValue) is not supported yet"
+        }
+    }
+
+    func disconnect() {
+        transport?.stop()
+        transport = nil
+        connection = .demo
+        frame = nil
+        assist.clear()
+        scheduleDemoRender()
+        cameraName = ""
+        remoteOptions = [:]
+    }
+
+    func connectionFailed(_ message: String) {
+        disconnect()
+        lastError = message
+    }
+
+    // MARK: Focus
+
+    func step(_ step: FocusStep) {
+        guard focusMode == .mf else { return }
+        if isDemo {
+            moveFocus(to: focusPosition + step.delta)
+        } else {
+            focusSteps += step.delta < 0 ? -step.weight : step.weight
+        }
+        transport?.focusStep(step)
+    }
+
+    /// Continuous drag from the focus ring.
+    func nudgeFocus(by delta: Double) {
+        guard focusMode == .mf else { return }
+        if isDemo { moveFocus(to: focusPosition + delta) }
+        transport?.focusNudge(delta)
+    }
+
+    func moveFocus(to value: Double) {
+        focusPosition = min(max(value, 0), 1)
+        scheduleDemoRender()
+    }
+
+    func setFocusMode(_ mode: FocusMode) {
+        focusMode = mode
+        transport?.setFocusMode(mode)
+    }
+
+    /// AF once (half press): in the demo the lens snaps to the subject under the focus point.
+    func autofocusOnce() {
+        transport?.halfPress()
+        guard isDemo else { return }
+        let target = DemoScene.depth(at: focusPoint)
+        withAnimation(.smooth(duration: 0.45)) { focusPosition = target }
+        scheduleDemoRender()
+    }
+
+    func mark(_ name: String) { marks[name] = isDemo ? focusPosition : Double(focusSteps) }
+
+    func recall(_ name: String) {
+        guard let v = marks[name] else { return }
+        if isDemo {
+            withAnimation(.smooth(duration: 0.6)) { focusPosition = v }
+            scheduleDemoRender()
+        } else {
+            // Over the network a lens has no absolute position: replay the step difference.
+            let diff = Int(v) - focusSteps
+            guard diff != 0 else { return }
+            transport?.focusNudge(Double(diff) * CanonCCAPITransport.nudgePerFineStep)
+            focusSteps = Int(v)
+        }
+    }
+
+    func shoot() {
+        shots += 1
+        flash.toggle()
+        transport?.shoot(autofocus: focusMode != .mf)
+    }
+
+    /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.
+    var focusDistanceText: String {
+        isDemo ? Self.distanceText(focusPosition) : (focusSteps == 0 ? "0" : String(format: "%+d", focusSteps))
+    }
+
+    static func markText(_ value: Double, demo: Bool) -> String {
+        demo ? distanceText(value) : String(format: "%+d", Int(value))
+    }
+
+    static func distanceText(_ p: Double) -> String {
+        if p >= 0.985 { return "∞" }
+        let m = 0.3 * pow(100, p)
+        return m < 10 ? String(format: "%.2f m", m) : String(format: "%.0f m", m)
+    }
+}
+
+/// The demo viewfinder scene: three layers at different depths so manual focus visibly works.
+enum DemoScene {
+    struct Layer { let depth: Double; let name: String }
+    static let foreground = Layer(depth: 0.32, name: "runner")
+    static let middle = Layer(depth: 0.6, name: "track")
+    static let background = Layer(depth: 0.93, name: "hills")
+
+    static func depth(at point: CGPoint) -> Double {
+        if point.y < 0.42 { return background.depth }
+        if abs(point.x - 0.5) < 0.16 && point.y > 0.35 { return foreground.depth }
+        return middle.depth
+    }
+}
+
+/// Stands in for a camera in screenshots: renders the demo scene at live-view resolution and feeds
+/// it through `showFrame`, and drives the demo lens from the focus buttons, like a real transport.
+@MainActor
+final class SimulatedCameraTransport: CameraTransport {
+    private weak var model: CameraModel?
+    private var queued = false
+
+    init(model: CameraModel) { self.model = model }
+
+    func start() { render() }
+    func stop() {}
+
+    func focusStep(_ step: CameraModel.FocusStep) {
+        move(by: Double(step.delta < 0 ? -step.weight : step.weight) * 0.003)
+    }
+
+    func focusNudge(_ delta: Double) { move(by: delta) }
+    func setFocusMode(_ mode: CameraModel.FocusMode) {}
+    func set(_ setting: CameraModel.Setting, value: String) {}
+    func halfPress() {}
+    func shoot(autofocus: Bool) {}
+
+    private func move(by delta: Double) {
+        guard let model else { return }
+        model.focusPosition = min(max(model.focusPosition + delta, 0), 1)
+        render()
+    }
+
+    /// About the size of a Sony live-view JPEG (1024 × 680), throttled to ~15 fps.
+    private func render() {
+        guard !queued else { return }
+        queued = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self, let model = self.model else { return }
+            self.queued = false
+            if let cg = CameraModel.renderDemoScene(focus: model.focusPosition, scale: 1024 / 360) {
+                model.showFrame(UIImage(cgImage: cg))
+            }
+        }
+    }
+}

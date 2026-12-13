@@ -1,0 +1,91 @@
+name: iOS build and screenshots
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26.x (the owner's Intel Mac cannot run Xcode 27)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Build for iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project GeopixProCapture.xcodeproj -target GeopixProCapture \
+            -sdk iphonesimulator -configuration Debug \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
+          test -d build/Debug-iphonesimulator/GeopixProCapture.app
+
+      - name: Build for device (unsigned, catches device-only API issues)
+        run: |
+          set -o pipefail
+          xcodebuild -project GeopixProCapture.xcodeproj -target GeopixProCapture \
+            -sdk iphoneos -configuration Release \
+            SYMROOT="$PWD/build-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build-device.log | grep -E "error:|BUILD" || true
+          test -d build-device/Release-iphoneos/GeopixProCapture.app
+
+      - name: Screenshots in the demo box
+        run: bash scripts/screenshots.sh build/Debug-iphonesimulator/GeopixProCapture.app screenshots
+
+      - name: Unit and UI tests on the iPhone Simulator
+        id: tests
+        run: |
+          UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for v in d.values() for x in v][0])')
+          set +e
+          xcodebuild test -project GeopixProCapture.xcodeproj -scheme GeopixProCapture \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath dd \
+            -resultBundlePath tests.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1
+          CODE=$?
+          set -e
+          grep -E "Test Case .*(passed|failed)|error:|Executed|TEST (SUCCEEDED|FAILED)" test.log | tee screenshots/tests.txt || true
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish screenshots to the ci-screenshots branch (easy to view on GitHub)
+        if: github.event_name == 'push'
+        run: |
+          cp build.log build-device.log test.log screenshots/ 2>/dev/null || true
+          cd screenshots
+          git init -q
+          git checkout -q -b ci-screenshots
+          git add -A
+          git -c user.name="ci" -c user.email="ci@users.noreply.github.com" commit -qm "Screenshots for ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" ci-screenshots
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: |
+            screenshots/
+            build.log
+            build-device.log
+            test.log
+          if-no-files-found: warn
+
+      - name: Fail when tests failed
+        if: steps.tests.outputs.code != '0'
+        run: |
+          echo "Tests failed, see test.log / screenshots/tests.txt"
+          exit 1
