@@ -143,3 +143,23 @@ Suggested order (each step builds and can be flashed on its own):
 2. `app_link` GATT service + `PL_BLE` in Phone Link (status, set, act, pairing with passkey).
 3. `sc` schema id and `hi` with `k`.
 4. Router STA + `net` frame + mDNS `_geopix._tcp` + channel rule.
+
+## 7. Box UI: CONNECT on the launcher (proposal, owner idea 2026-12-13)
+
+Move Phone Link out of SETTING into its own launcher card **CONNECT**, and gather every link there. DinMeter screen 240 × 135, rotary encoder + button, ASCII text only (gpx_fonts).
+
+```
+CONNECT
+ PHONE    BLE  iPhone-Tuan   *        <- bonded phone, connected
+ ROUTER   Home-5G  192.168.1.42       <- STA state from snap.dev.sta/ip
+ BOX WIFI ON   GEOPIX-B  2 clients    <- SoftAP (Phone Link)
+ CAMERA   BLE  ZV-1M2      *          <- Sony remote target
+```
+
+Each row opens a small page:
+- **PHONE**: Pair new phone (opens the pairing window of §3.7 for 60 s, shows the 6-digit passkey if used), Forget phone, BLE on/off.
+- **ROUTER**: status, IP, signal; Forget router. Joining a router is done from the iPhone app (`net` frame over BLE), because typing an SSID on the encoder is slow; the existing OTA keyboard stays as a fallback.
+- **BOX WIFI**: SoftAP on/off (Phone Link), QR code for the web UI, channel.
+- **CAMERA**: what TRIGGER > Bluetooth does today (Sony connect, forget, status). TRIGGER keeps a shortcut.
+
+Rules: one status dot per row (green connected, grey off, orange connecting); no new settings logic, only moved screens and status from existing state. Build it after NimBLE step 2 (`app_link`), when PHONE and ROUTER have real state to show. Before that, a first cut can just move Phone Link + QR into CONNECT.
