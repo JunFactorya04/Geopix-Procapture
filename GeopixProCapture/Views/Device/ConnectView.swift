@@ -17,14 +17,14 @@ struct ConnectView: View {
                     Text(store.link == .live ? "Loading the box…" : "Connect to your Geopix box")
                         .font(.title2.weight(.bold))
                         .multilineTextAlignment(.center)
-                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Device tab. Outdoors, the box's own GEOPIX WiFi works too.")
+                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Connect tab. Outdoors, the box's own GEOPIX WiFi works too.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    step(1, "Turn the box on and open Setting › Phone Link.")
+                    step(1, "Turn the box on and open CONNECT › Phone Link.")
                     step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
                     step(3, "Later the app connects by itself: on your router, over Bluetooth, or on the box WiFi.")
                 }
@@ -109,7 +109,7 @@ struct JoinWiFiSheet: View {
                             Label("Scan the WiFi QR code", systemImage: "qrcode.viewfinder")
                         }
                     } footer: {
-                        Text("On the box: Setting › Phone Link shows the QR code.")
+                        Text("On the box: CONNECT › Phone Link shows the QR code.")
                     }
                 }
                 Section("Or type it") {
@@ -148,7 +148,7 @@ struct JoinWiFiSheet: View {
                         password = creds.password
                         join(creds)
                     } else {
-                        error = "That QR code is not a WiFi code. On the box, open Setting › Phone Link."
+                        error = "That QR code is not a WiFi code. On the box, open CONNECT › Phone Link."
                     }
                 } onCancel: {
                     scanning = false

@@ -33,6 +33,11 @@ struct BoxState {
 
 // MARK: - Typed views onto `st` and `dev`
 
+/// One Bluetooth peer of the box: off, advertising / reconnecting, or linked.
+enum PeerLink: Int {
+    case off = 0, waiting = 1, linked = 2
+}
+
 extension BoxState {
     var mode: String { st.str("mode") ?? "MENU" }
     var running: Bool { st.flag("run") }
@@ -41,6 +46,24 @@ extension BoxState {
     var bleUp: Bool { st.flag("bleUp") }
     var bleSecondsLeft: Int { st.int("bleT") ?? 0 }
     var bondMask: Int { st.int("bp") ?? 0 }
+    /// Firmware with NimBLE multi-link reports each Bluetooth peer on its own ("bs" Sony, "bh" phone remote).
+    var multiLink: Bool { st.int("bs") != nil || st.int("bh") != nil }
+    var sonyLink: PeerLink { peer("bs", legacy: "SONY") }
+    var remoteLink: PeerLink { peer("bh", legacy: "PHONE") }
+    var bleActive: Bool { sonyLink != .off || remoteLink != .off }
+    var bleLinked: Bool { sonyLink == .linked || remoteLink == .linked }
+    /// "Sony", "Sony + Phone", "Phone…" (… = waiting), or "Off".
+    var bleSummary: String {
+        let parts = [(sonyLink, "Sony"), (remoteLink, "Phone")]
+            .filter { $0.0 != .off }
+            .map { $0.1 + ($0.0 == .linked ? "" : "…") }
+        return parts.isEmpty ? "Off" : parts.joined(separator: " + ")
+    }
+    private func peer(_ key: String, legacy: String) -> PeerLink {
+        if multiLink { return PeerLink(rawValue: st.int(key) ?? 0) ?? .off }
+        guard bleTarget == legacy else { return .off }
+        return bleUp ? .linked : .waiting
+    }
     var wifiClients: Int { st.int("wifi") ?? 0 }
     var espNow: Bool { st.flag("en") }
     var label: String { st.str("me") ?? "" }

@@ -108,7 +108,7 @@ struct OnTheBoxRow: View {
         if let d = box.distance {
             parts.append(String(format: "%.2f m", d) + (box.hz.map { " · \($0) Hz" } ?? ""))
         }
-        if box.bleTarget != "OFF" { parts.append("BLE \(box.bleTarget)" + (box.bleUp ? "" : "…")) }
+        if box.bleActive { parts.append("BLE \(box.bleSummary)") }
         return parts.joined(separator: " · ")
     }
 }

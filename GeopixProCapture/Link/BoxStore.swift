@@ -436,7 +436,7 @@ final class BoxStore {
             switch msg.str("r") {
             case "P": showToast("Box \(n) added")
             case "N": showToast("Box \(n) declined")
-            case "S": showToast("On box \(n): open Setting › Phone Link and stay on that screen, then add again")
+            case "S": showToast("On box \(n): open Setting › Box Link and stay on that screen, then add again")
             case "J": showToast("Turn on Join hub on box \(n) first")
             default: break
             }

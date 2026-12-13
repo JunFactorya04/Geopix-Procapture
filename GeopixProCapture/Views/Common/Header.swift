@@ -40,8 +40,8 @@ struct StatusCluster: View {
                     .foregroundStyle(box.espNow ? Color.blue : Color.secondary.opacity(0.5))
                     .accessibilityLabel(box.espNow ? "ESP-NOW on" : "ESP-NOW off")
                 Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(box.bleUp ? Color.green : (box.bleTarget != "OFF" ? Color.blue : Color.secondary.opacity(0.5)))
-                    .accessibilityLabel(box.bleUp ? "Bluetooth linked" : (box.bleTarget != "OFF" ? "Bluetooth on" : "Bluetooth off"))
+                    .foregroundStyle(box.bleLinked ? Color.green : (box.bleActive ? Color.blue : Color.secondary.opacity(0.5)))
+                    .accessibilityLabel(box.bleActive ? "Bluetooth \(box.bleSummary)" : "Bluetooth off")
             }
             .font(.footnote)
             BatteryPill(box: box)

@@ -12,7 +12,7 @@ enum Fmt {
         return "\(s)s"
     }
 
-    /// Long form used on the Device tab: "1 h 5 min" / "21 min".
+    /// Long form used on the Connect tab: "1 h 5 min" / "21 min".
     static func minutesLong(_ minutes: Int) -> String {
         if minutes >= 60 { return "\(minutes / 60) h \(minutes % 60) min" }
         return "\(minutes) min"

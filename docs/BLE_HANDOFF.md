@@ -162,3 +162,27 @@ Each row opens a small page:
 - Camera links stay in TRIGGER (it already has its own tab); CONNECT is only phone, router and box WiFi.
 
 Rules: one status dot per row (green connected, grey off, orange connecting); no new settings logic, only moved screens and status from existing state. Build it after NimBLE step 2 (`app_link`), when PHONE and ROUTER have real state to show. Before that, a first cut can just move Phone Link + QR into CONNECT.
+
+First cut built 2026-12-13 on 01A branch `nimble` (commit 3c4af5e, flashed to box B): CONNECT replaces OTA UPDATE on the launcher with rows Phone Link, Phone Remote, Router (NOT SET), Update, Back. Setting keeps "Box Link" (same Phone Link page). The iOS app's Device tab is now **Connect** to match: This app (Bluetooth / WiFi router / Box WiFi), Box Bluetooth (camera + phone remote), Firmware update, then box facts.
+
+## 8. Several Bluetooth peers at once (owner decision 2026-12-13)
+
+Until v2.2 the box links one Bluetooth target at a time (`st.ble` = OFF / SONY / PHONE): pairing the phone remote drops the Sony link. With NimBLE the box runs them side by side: central to the Sony camera, HID server for the phone remote, and later the `app_link` service for the iOS app (§3). Max 3 connections (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS`).
+
+Firmware:
+- Sony and phone remote turn on/off independently; pairing one does not drop the other. 60 s auto-off counts per peer.
+- Each shot: Sony first (timing unchanged, camera has priority), then one Volume Up press to the phone. Burst: Sony as now, phone gets one press. Bulb: Sony only.
+- TRIGGER > Bluetooth and CONNECT > Phone Remote show each peer's own state.
+
+Snapshot `st` keys for the app (keep the old ones for older apps):
+
+| key | meaning |
+|---|---|
+| `bs` | Sony link: 0 off, 1 waiting / reconnecting, 2 linked |
+| `bh` | phone remote (HID): 0 off, 1 advertising / waiting, 2 linked |
+| `ble`, `bleUp` | legacy: first active peer (SONY before PHONE), and whether it is linked |
+| `bleT` | seconds left before auto-off of a waiting peer (smallest) |
+
+Commands (`set`/`act` keys): `bt.sony` pair/connect camera, `bt.phone` pair phone remote, `bt.so` camera off, `bt.po` phone remote off, `bt.off` both off, `bt.fs` / `bt.fp` forget camera / phone bond. The app shows per-peer "Turn off" only when `bs`/`bh` exist; otherwise it falls back to one "Turn Bluetooth off" and warns that pairing one side drops the other.
+
+Tests: Sony shutter lag with the phone also linked (compare with Sony alone, Burst 5/10/20 at H), heap with SoftAP + 2 BLE links, Sony auto-reconnect while the phone stays linked.

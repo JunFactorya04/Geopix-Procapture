@@ -132,7 +132,7 @@ private struct RadioCard: View {
                 row("wifi", "Phones", "\(box.wifiClients)", on: box.wifiClients > 0)
                 row("point.3.connected.trianglepath.dotted", "ESP-NOW", box.espNow ? "On" : "Off", on: box.espNow)
                 row("dot.radiowaves.left.and.right", "BLE",
-                    box.bleTarget == "OFF" ? "Off" : box.bleTarget + (box.bleUp ? "" : "…"), on: box.bleUp)
+                    box.bleSummary, on: box.bleLinked)
             }
         }
     }

@@ -12,8 +12,11 @@ final class DemoBox {
         var shots = 0
         var battery = 75
         var cfg: [String: Double] = [:]
-        var bleTarget = "OFF"
-        var bleUp = false
+        // Bluetooth peers, as multi-link firmware reports them: 0 off, 1 waiting, 2 linked.
+        var sony = 0
+        var remote = 0
+        var bleTarget: String { sony > 0 ? "SONY" : (remote > 0 ? "PHONE" : "OFF") }
+        var bleUp: Bool { sony > 0 ? sony == 2 : remote == 2 }
         var bonds = 0
         // sensor
         var distance = 4.2
@@ -49,9 +52,9 @@ final class DemoBox {
         a.mode = "AUTO SHOOT"
         a.run = true
         a.shots = 128
-        a.bleTarget = "SONY"
-        a.bleUp = true
-        a.bonds = 1
+        a.sony = 2
+        a.remote = 2
+        a.bonds = 3
         var b = Sim(label: "B")
         b.cfg = base
         b.mode = "TIMELAPSE"
@@ -136,21 +139,30 @@ final class DemoBox {
             s.phase = 0
             s.shots = 0
             s.history = []
-        case "tr.test", "tr.test1", "time", "beep", "bt.off", "bt.fs", "bt.fp", "bt.phone":
-            if k == "bt.off" { s.bleTarget = "OFF"; s.bleUp = false }
+        case "tr.test", "tr.test1", "time", "beep", "bt.off", "bt.so", "bt.po", "bt.fs", "bt.fp", "bt.phone":
+            if k == "bt.off" { s.sony = 0; s.remote = 0 }
             if k == "bt.fs" { s.bonds &= ~1 }
             if k == "bt.fp" { s.bonds &= ~2 }
-            if k == "bt.phone" { s.bleTarget = "PHONE"; s.bleUp = false }
+            if k == "bt.so" { s.sony = 0 }
+            if k == "bt.po" { s.remote = 0 }
+            if k == "bt.phone" {
+                s.remote = 1
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(4))
+                    guard let self, self.sims[box]?.remote == 1 else { return }
+                    self.sims[box]?.remote = 2
+                    self.sims[box]?.bonds |= 2
+                }
+            }
             sims[box] = s
             return reply(["t": "ack", "k": k], box)
         case "bt.sony":
-            s.bleTarget = "SONY"
-            s.bleUp = false
+            s.sony = 1
             sims[box] = s
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
-                self.sims[box]?.bleUp = true
+                self.sims[box]?.sony = 2
                 self.sims[box]?.bonds |= 1
                 self.reply(["t": "ack", "k": k, "msg": "Sony camera paired"], box)
             }
@@ -297,7 +309,7 @@ final class DemoBox {
         let sensor = ["AUTO SHOOT", "TRAIL MODE", "MULTI BOX"].contains(s.mode)
         var st: JSONObject = [
             "mode": s.mode, "run": s.run ? 1 : 0, "shots": s.shots, "ble": s.bleTarget, "bleUp": s.bleUp ? 1 : 0,
-            "bleT": s.bleTarget != "OFF" && !s.bleUp ? 42 : 0, "bp": s.bonds, "wifi": i == 0 ? 1 : 0,
+            "bleT": s.sony == 1 || s.remote == 1 ? 42 : 0, "bs": s.sony, "bh": s.remote, "bp": s.bonds, "wifi": i == 0 ? 1 : 0,
             "en": (s.mode == "MULTI BOX" || s.mode == "TRAIL MODE") ? 1 : 0, "sum": summaries(s), "me": s.label,
             "join": i == 0 ? 0 : 1, "scanning": scanning ? 1 : 0, "scan": i == 0 ? scanFound : [],
             "boxes": i == 0 ? members() : [],

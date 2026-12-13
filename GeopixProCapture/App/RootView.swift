@@ -62,7 +62,7 @@ struct RootView: View {
             NavigationStack {
                 DeviceView()
             }
-            .tabItem { Label("Device", systemImage: "info.circle") }
+            .tabItem { Label("Connect", systemImage: "antenna.radiowaves.left.and.right") }
             .tag(AppTab.device)
         }
         .environment(nav)

@@ -103,4 +103,26 @@ final class RouterStateTests: XCTestCase {
         XCTAssertEqual(box.routerStateText, "Wrong password")
         XCTAssertNil(box.routerIP)
     }
+
+    func testBluetoothPeersLegacyAndMultiLink() {
+        var box = BoxState()
+        box.st = ["ble": "SONY", "bleUp": 1]
+        XCTAssertFalse(box.multiLink)
+        XCTAssertEqual(box.sonyLink, .linked)
+        XCTAssertEqual(box.remoteLink, .off)
+        XCTAssertEqual(box.bleSummary, "Sony")
+
+        box.st = ["ble": "PHONE", "bleUp": 0]
+        XCTAssertEqual(box.remoteLink, .waiting)
+        XCTAssertEqual(box.bleSummary, "Phone…")
+
+        box.st = ["ble": "SONY", "bleUp": 1, "bs": 2, "bh": 2]
+        XCTAssertTrue(box.multiLink)
+        XCTAssertEqual(box.bleSummary, "Sony + Phone")
+        XCTAssertTrue(box.bleLinked)
+
+        box.st = ["bs": 0, "bh": 0]
+        XCTAssertFalse(box.bleActive)
+        XCTAssertEqual(box.bleSummary, "Off")
+    }
 }

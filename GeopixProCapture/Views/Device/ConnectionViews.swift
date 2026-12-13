@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Device tab card: which path the app uses now, and setup for Bluetooth and the WiFi router.
+/// Connect tab card: which path the app uses now, and setup for Bluetooth and the WiFi router.
 struct ConnectionCard: View {
     @Environment(BoxStore.self) private var store
     @State private var showPair = false
@@ -11,7 +11,7 @@ struct ConnectionCard: View {
         let box = store.hub
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Connection").font(.headline)
+                Text("This app").font(.headline)
                 Spacer()
                 Label(store.isDemo ? "Demo" : store.transport.title, systemImage: store.isDemo ? "play.rectangle" : store.transport.symbol)
                     .font(.subheadline.weight(.semibold))
@@ -46,6 +46,13 @@ struct ConnectionCard: View {
                 }
             }
 
+            Divider()
+
+            row(symbol: "wifi", title: "Box WiFi",
+                detail: boxWiFiText(box), ok: store.transport == .boxWiFi) {
+                EmptyView()
+            }
+
             Text(footnote)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -70,6 +77,14 @@ struct ConnectionCard: View {
         if ble.isOpen { return "Connected · keeps the box live in the background" }
         if ble.connectingID != nil || ble.rememberedID != nil { return "Waiting for the box…" }
         return "Not paired"
+    }
+
+    private func boxWiFiText(_ box: BoxState) -> String {
+        guard box.hasSnapshot else { return "Join GEOPIX-… in the iPhone's WiFi settings" }
+        let name = box.name ?? "GEOPIX"
+        if store.transport == .boxWiFi { return "\(name) · this iPhone is on it" }
+        let n = box.wifiClients
+        return n == 0 ? "\(name) · off or no phones" : "\(name) · \(n) phone\(n == 1 ? "" : "s")"
     }
 
     private var footnote: String {
@@ -105,7 +120,7 @@ struct BluetoothPairSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Label("On the box, open Setting › Phone Link. When iOS asks, type the 6-digit code shown on the box.",
+                    Label("On the box, open CONNECT › Phone Link. When iOS asks, type the 6-digit code shown on the box.",
                           systemImage: "info.circle")
                         .font(.subheadline)
                 }
