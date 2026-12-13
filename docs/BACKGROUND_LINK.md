@@ -42,6 +42,24 @@ Ghi chú:
 - Bảo mật: bật bonding với LE Secure Connections. Box hiện mã 6 số trên màn hình khi ghép lần đầu (giống bước "Phone Link" đang có), lệnh Command chỉ nhận từ thiết bị đã bond.
 - Lệnh nguy hiểm (Stop) vẫn theo quy tắc chạm hai lần ở phía app.
 
+## Chuyển qua lại giữa WiFi và BLE
+
+Nguyên tắc: **BLE là đường luôn giữ, WiFi là đường nhanh khi có.** Cả hai dùng cùng khung JSON (≤ 180 byte), nên `BoxStore` chỉ cần thêm một lớp `BoxLink` có hai bản: WebSocket và BLE.
+
+| Tình huống | App làm gì |
+|---|---|
+| Mở app, box bật WiFi, điện thoại ở WiFi box | Thử WebSocket (timeout 1.5 s). Nối được → WiFi là đường chính, BLE vẫn giữ làm dự phòng |
+| Mở app, điện thoại không ở WiFi box | Chạy ngay bằng BLE (trạng thái + lệnh + đổi cài đặt). Thanh trạng thái ghi "Bluetooth" |
+| App xuống nền | WebSocket chết sau ~30 s; BLE tiếp tục, Dynamic Island vẫn cập nhật |
+| Quay lại app | Thử lại WebSocket ngay; được thì chuyển về WiFi, không thì ở BLE. Không bao giờ để trống kết nối |
+| WiFi trên box đang tắt | Ở BLE. Việc cần WiFi (cập nhật firmware, tải danh sách cài đặt lần đầu) → app gửi qua BLE lệnh `{"t":"act","k":"wifi","v":1}`, box bật SoftAP, app tự vào mạng box bằng NEHotspotConfiguration rồi nối WebSocket |
+| Mất cả hai | Hiện "Đang tìm box", iOS tự nối lại BLE khi box vào tầm |
+
+Chi tiết:
+- Danh sách cài đặt (`sections`) lớn, không gửi qua BLE. App lưu lại theo mã phiên bản `ui` trong `snap`. Qua BLE chỉ cần `st` và `cfg`; nếu `ui` đổi mà chưa có bản lưu thì app xin bật WiFi để tải.
+- Box có thể tự tắt SoftAP khi không có ai nối WiFi trong N phút để tiết kiệm pin; BLE vẫn quảng bá.
+- Lệnh và ack có `id` tăng dần, để khi chuyển đường giữa chừng không bị chạy lệnh hai lần.
+
 ## Phía app (sẽ làm khi firmware sẵn sàng)
 
 - `UIBackgroundModes: bluetooth-central`, `NSBluetoothAlwaysUsageDescription`.
