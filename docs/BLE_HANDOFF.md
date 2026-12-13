@@ -83,6 +83,7 @@ Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1
 - `st` over BLE: **1 per second while a job runs**, otherwise only on change (mode, run/stop, shots, battery step of 5 %, sensor detect). WebSocket keeps its current rate.
 - `pong` for every `ping` (the app pings every 4 s and treats 10 s of silence as a dead link).
 - While the shutter fires or a bulb opens/closes, hold BLE `st` for up to 300 ms so the camera link gets the air time.
+- During a burst or continuous shooting (shutter held), send BLE `st` at most every 2 s and only after a shot's press/release has gone out; the camera link always goes first. Shutter commands themselves are a few bytes (press, release), so even 10 shots/s is far below what one link carries.
 
 ### 3.5 Connection parameters
 
