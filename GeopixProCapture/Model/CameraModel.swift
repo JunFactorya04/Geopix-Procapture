@@ -120,6 +120,8 @@ final class CameraModel {
         didSet { assist.resetPeak(); refreshAssist() }
     }
     var magnification: Double = 1
+    /// Sum of Near/Far step-button moves, so the on-screen focus ring can roll with them.
+    var ringKick: Double = 0
     var peaking = true { didSet { refreshAssist() } }
     var peakingColor: PeakingColor = .red { didSet { refreshAssist() } }
     var peakingLevel: PeakingLevel = .mid { didSet { refreshAssist() } }
@@ -276,6 +278,7 @@ final class CameraModel {
 
     func step(_ step: FocusStep) {
         guard focusMode == .mf else { return }
+        ringKick += step.delta
         if isDemo {
             moveFocus(to: focusPosition + step.delta)
         } else {
