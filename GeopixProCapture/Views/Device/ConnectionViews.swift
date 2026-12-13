@@ -13,7 +13,7 @@ struct ConnectionCard: View {
             HStack {
                 Text("Connection").font(.headline)
                 Spacer()
-                Label(store.isDemo ? "Demo" : store.transport.title, systemImage: store.transport.symbol)
+                Label(store.isDemo ? "Demo" : store.transport.title, systemImage: store.isDemo ? "play.rectangle" : store.transport.symbol)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(store.transport == .none ? Color.secondary : Color.green)
             }
