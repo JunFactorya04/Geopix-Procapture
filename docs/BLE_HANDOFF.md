@@ -48,7 +48,7 @@ Frame size: keep **app → box ≤ 180 bytes** on BLE (app enforces it); box →
 
 ### 3.1 Stack setup (ESP32-S3)
 
-- Use **NimBLE** (NimBLE-Arduino `h2zero/NimBLE-Arduino@^2` on Arduino/PlatformIO, or the ESP-IDF `nimble` host). Do not use Bluedroid: StampS3 has no PSRAM and needs the RAM for WiFi + web.
+- Use **NimBLE** (NimBLE-Arduino `h2zero/NimBLE-Arduino@^1.4.3` on Arduino core 2.0.x / `espressif32@6.3.1`, the 2.x line needs Arduino core 3; or the ESP-IDF `nimble` host). Do not use Bluedroid: StampS3 has no PSRAM and needs the RAM for WiFi + web.
 - Enable both roles so the existing camera link (central → Sony camera) keeps working:
   - `CONFIG_BT_NIMBLE_ROLE_CENTRAL=y`, `CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y`, `CONFIG_BT_NIMBLE_ROLE_OBSERVER=y`, `CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y`
   - `CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3` (camera + up to 2 phones)
@@ -71,7 +71,7 @@ NimBLE-Arduino flags: `NIMBLE_PROPERTY::WRITE | WRITE_NR | WRITE_ENC` for RX, `N
 
 ### 3.3 Chunking box → app
 
-Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1) bytes (use `conn.getMTU()` per client):
+Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1) bytes (per client: `pServer->getPeerMTU(connHandle)` in 1.4.x, `connInfo.getMTU()` in 2.x):
 
 - header `0x01` = more pieces follow, `0x00` = last (or only) piece.
 - The app appends payloads until a `0x00` piece, then handles the joined text as one frame.
