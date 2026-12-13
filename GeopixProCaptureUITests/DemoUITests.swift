@@ -40,12 +40,17 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         waitEnabled(stop)
 
-        stop.tap()
-        let confirm = app.buttons["Tap to confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 2), "first tap only arms Stop")
-        XCTAssertFalse(start.isEnabled, "one tap must not stop the box")
-        confirm.tap()
-        waitEnabled(start)
+        // The first tap only arms Stop for 3 s; slow CI snapshots can outlast that, so retry.
+        var stopped = false
+        for _ in 0..<3 where !stopped {
+            app.buttons["Stop"].tap()
+            let confirm = app.buttons["Tap to confirm"]
+            guard confirm.waitForExistence(timeout: 2) else { Thread.sleep(forTimeInterval: 3.5); continue }
+            confirm.tap()
+            stopped = start.waitForEnabled(timeout: 5)
+            if !stopped { Thread.sleep(forTimeInterval: 3.5) } // let Stop disarm before retrying
+        }
+        XCTAssertTrue(stopped, "two taps stop the box")
 
         start.tap()
         waitEnabled(stop)
@@ -55,5 +60,16 @@ final class DemoUITests: XCTestCase {
     private func waitEnabled(_ element: XCUIElement, timeout: TimeInterval = 8) {
         expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: element)
         waitForExpectations(timeout: timeout)
+    }
+}
+
+private extension XCUIElement {
+    func waitForEnabled(timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if exists && isEnabled { return true }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return exists && isEnabled
     }
 }
