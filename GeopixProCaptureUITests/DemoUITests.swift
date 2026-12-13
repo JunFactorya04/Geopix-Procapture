@@ -26,6 +26,8 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Device"].tap()
         let leave = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Leave demo'")).firstMatch
         XCTAssertTrue(leave.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["WiFi router"].exists, "connection card shows the router row")
+        XCTAssertTrue(app.staticTexts["Bluetooth"].exists, "connection card shows the Bluetooth row")
     }
 
     /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.

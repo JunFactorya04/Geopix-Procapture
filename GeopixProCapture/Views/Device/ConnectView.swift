@@ -5,6 +5,7 @@ import VisionKit
 struct ConnectView: View {
     @Environment(BoxStore.self) private var store
     @State private var showJoin = false
+    @State private var showPair = false
 
     var body: some View {
         ScrollView {
@@ -16,28 +17,35 @@ struct ConnectView: View {
                     Text(store.link == .live ? "Loading the box…" : "Connect to your Geopix box")
                         .font(.title2.weight(.bold))
                         .multilineTextAlignment(.center)
-                    Text("The box makes its own WiFi network called GEOPIX-A, GEOPIX-B … Its password is on the box screen under Setting › Phone Link.")
+                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Device tab. Outdoors, the box's own GEOPIX WiFi works too.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    step(1, "Turn the box on. Its WiFi starts 5 s later and waits 3 minutes for a phone.")
-                    step(2, "Join the GEOPIX WiFi: scan the QR code on the box screen, or type the password.")
-                    step(3, "Come back here. The app connects by itself.")
+                    step(1, "Turn the box on and open Setting › Phone Link.")
+                    step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
+                    step(3, "Later the app connects by itself: on your router, over Bluetooth, or on the box WiFi.")
                 }
                 .padding()
                 .card()
 
                 Button {
-                    showJoin = true
+                    showPair = true
                 } label: {
-                    Label("Join box WiFi", systemImage: "wifi")
+                    Label("Pair over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .primaryActionStyle()
+
+                Button {
+                    showJoin = true
+                } label: {
+                    Label("Join box WiFi", systemImage: "wifi").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .secondaryActionStyle()
 
                 Button {
                     store.reconnectNow()
@@ -66,6 +74,7 @@ struct ConnectView: View {
         .navigationTitle("Geopix")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showJoin) { JoinWiFiSheet() }
+        .sheet(isPresented: $showPair) { BluetoothPairSheet() }
     }
 
     private func step(_ n: Int, _ text: String) -> some View {

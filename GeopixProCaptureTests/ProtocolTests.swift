@@ -92,3 +92,15 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(s.detail, "Watching · 3.4 m")
     }
 }
+
+final class RouterStateTests: XCTestCase {
+    func testRouterStateText() {
+        var box = BoxState()
+        XCTAssertEqual(box.routerStateText, "Not set up")
+        box.dev = ["sta": 2, "ip": "192.168.1.42"]
+        XCTAssertEqual(box.routerStateText, "Connected · 192.168.1.42")
+        box.dev = ["sta": 3, "ip": ""]
+        XCTAssertEqual(box.routerStateText, "Wrong password")
+        XCTAssertNil(box.routerIP)
+    }
+}

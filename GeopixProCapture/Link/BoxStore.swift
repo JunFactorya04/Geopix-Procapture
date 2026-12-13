@@ -11,6 +11,29 @@ final class BoxStore {
         case connecting, live, reconnecting
     }
 
+    /// The path commands take right now (BLE_HANDOFF.md §1): router > box WiFi > Bluetooth.
+    enum Transport: Equatable {
+        case none, router, boxWiFi, bluetooth
+
+        var title: String {
+            switch self {
+            case .none: return "Offline"
+            case .router: return "WiFi router"
+            case .boxWiFi: return "Box WiFi"
+            case .bluetooth: return "Bluetooth"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .none: return "wifi.slash"
+            case .router: return "wifi.router"
+            case .boxWiFi: return "wifi"
+            case .bluetooth: return "dot.radiowaves.left.and.right"
+            }
+        }
+    }
+
     struct Toast: Identifiable, Equatable {
         let id = UUID()
         let text: String
@@ -35,9 +58,15 @@ final class BoxStore {
     private(set) var busyActions: Set<String> = []
     private(set) var sensorHistory: [Int: [SensorSample]] = [:]
     private(set) var isDemo = false
+    private(set) var transport: Transport = .none
+    let ble = BLELink()
+    let lan = LANBrowser()
     var toast: Toast?
 
     @ObservationIgnored private var socket: WebSocketLink?
+    @ObservationIgnored private var socketOpen = false
+    @ObservationIgnored private var socketKind: Transport = .boxWiFi
+    @ObservationIgnored private var seenLANCount = 0
     @ObservationIgnored private var pending: [String: (previous: Double?, deadline: Date)] = [:]
     @ObservationIgnored private var busyDeadline: [String: Date] = [:]
     @ObservationIgnored private var ackToasts: [String: String] = [:]
@@ -87,9 +116,12 @@ final class BoxStore {
     func start() {
         guard !started else { return }
         started = true
+        ble.onEvent = { [weak self] event in self?.onBLE(event) }
         if ProcessInfo.processInfo.arguments.contains("-demo") {
             startDemo()
         } else {
+            lan.start()
+            if ble.isEnabled { ble.start() }
             connect()
         }
         ticker = Task { [weak self] in
@@ -105,7 +137,9 @@ final class BoxStore {
     func appBecameActive() {
         liveActivity.appDidBecomeActive()
         guard started, !isDemo else { return }
-        if link != .live || Date().timeIntervalSince(lastRx) > 3 {
+        lan.start()
+        // Prefer WiFi again in the foreground; Bluetooth stays up either way.
+        if !socketOpen || (transport != .bluetooth && Date().timeIntervalSince(lastRx) > 3) {
             backoff = 1
             connect()
         }
@@ -129,6 +163,8 @@ final class BoxStore {
     func startDemo() {
         socket?.close()
         socket = nil
+        socketOpen = false
+        transport = .none
         reconnectAt = nil
         boxes = [0: BoxState()]
         current = 0
@@ -153,14 +189,22 @@ final class BoxStore {
         sensorHistory = [:]
         everConnected = false
         backoff = 1
+        lan.start()
+        if ble.isEnabled { ble.start() }
         connect()
+        if ble.isOpen { becameActive(.bluetooth) }
     }
 
+    /// Opens the WebSocket: to the box on the router when Bonjour found it, else to the box's own WiFi.
     private func connect() {
         socket?.close()
+        socket = nil
+        socketOpen = false
         reconnectAt = nil
-        link = everConnected ? .reconnecting : .connecting
-        let socket = WebSocketLink(url: Self.socketURL) { [weak self] event in
+        if !ble.isOpen { link = everConnected ? .reconnecting : .connecting }
+        let target = lan.box(label: hub.label.isEmpty ? nil : hub.label)
+        socketKind = target == nil ? .boxWiFi : .router
+        let socket = WebSocketLink(url: target?.url ?? Self.socketURL) { [weak self] event in
             MainActor.assumeIsolated { self?.onLink(event) }
         }
         self.socket = socket
@@ -170,30 +214,136 @@ final class BoxStore {
     private func onLink(_ event: WebSocketLink.Event) {
         switch event {
         case .open:
-            link = .live
-            everConnected = true
-            lastLinkError = nil
-            lastRx = Date()
-            lastPing = Date()
-            // The box sends nothing by itself: ask for the snapshot.
-            sendFrame(t: "hi", box: 0)
-            if current > 0 { requestMemberSnapshot(current) }
+            socketOpen = true
+            becameActive(socketKind)
         case .text(let text):
             lastRx = Date()
-            if text.hasPrefix("#") {
-                handleChunk(text)
-            } else if let msg = JSONText.parse(text) {
-                handle(msg, box: 0)
-            }
+            receive(text)
         case .closed(let reason):
             socket = nil
-            link = .reconnecting
+            socketOpen = false
             lastLinkError = reason
-            busyActions.removeAll()
-            busyDeadline.removeAll()
-            reconnectAt = Date().addingTimeInterval(backoff)
+            // With Bluetooth up, WiFi is retried slowly in the background of the link.
+            reconnectAt = Date().addingTimeInterval(ble.isOpen ? 15 : backoff)
             backoff = min(backoff * 2, 8)
+            if ble.isOpen {
+                becameActive(.bluetooth)
+            } else {
+                lostLink()
+            }
         }
+    }
+
+    private func onBLE(_ event: BLELink.Event) {
+        guard !isDemo else { return }
+        switch event {
+        case .open:
+            if !socketOpen { becameActive(.bluetooth) }
+        case .text(let text):
+            // Always handled: in the background a stale WiFi socket may still look open.
+            if transport == .bluetooth { lastRx = Date() }
+            receive(text)
+        case .closed(let reason):
+            guard !socketOpen else { return }
+            lastLinkError = reason
+            lostLink()
+            reconnectAt = Date()
+        }
+    }
+
+    private func becameActive(_ kind: Transport) {
+        transport = kind
+        link = .live
+        everConnected = true
+        lastLinkError = nil
+        lastRx = Date()
+        lastPing = Date()
+        // The box sends nothing by itself: ask for the snapshot (without sections when cached).
+        sendHi(box: 0)
+        if current > 0 { requestMemberSnapshot(current) }
+    }
+
+    private func lostLink() {
+        transport = .none
+        link = .reconnecting
+        busyActions.removeAll()
+        busyDeadline.removeAll()
+    }
+
+    private func receive(_ text: String) {
+        if text.hasPrefix("#") {
+            handleChunk(text)
+        } else if let msg = JSONText.parse(text) {
+            handle(msg, box: 0)
+        }
+    }
+
+    // MARK: Router and Bluetooth setup
+
+    /// Sends router credentials to the box. Bluetooth only: the link is encrypted (BLE_HANDOFF.md §2).
+    @discardableResult
+    func joinRouter(ssid: String, password: String) -> Bool {
+        guard ble.isOpen else {
+            showToast("Connect the box over Bluetooth first")
+            return false
+        }
+        let frame = "{\"t\":\"net\",\"s\":\(JSONText.string(ssid)),\"p\":\(JSONText.string(password))}"
+        guard ble.send(frame) else {
+            showToast("Network name or password is too long")
+            return false
+        }
+        let id = "0|net"
+        busyActions.insert(id)
+        busyDeadline[id] = Date().addingTimeInterval(Self.busyTimeout)
+        ackToasts[id] = "Saved. The box is joining your WiFi…"
+        return true
+    }
+
+    func forgetRouter() {
+        act("net.forget", box: 0, busy: true, toast: "The box forgot your WiFi")
+    }
+
+    func setBoxWiFi(_ on: Bool) {
+        act("ap", on ? 1 : 0, box: 0, busy: true, toast: on ? "Box WiFi is on" : "Box WiFi is off")
+    }
+
+    func forgetBluetooth() {
+        ble.forget()
+    }
+
+    // MARK: Schema cache
+
+    private static func schemaKey(_ ui: String) -> String { "schema.\(ui)" }
+
+    private func cachedUI(box index: Int) -> String? {
+        guard let ui = UserDefaults.standard.string(forKey: "schema.last.\(index)"),
+              UserDefaults.standard.data(forKey: Self.schemaKey(ui)) != nil else { return nil }
+        return ui
+    }
+
+    private func sendHi(box index: Int) {
+        if index == 0 {
+            sendFrame(t: "hi", k: cachedUI(box: 0), box: 0)
+        } else {
+            requestMemberSnapshot(index)
+        }
+    }
+
+    /// Full snapshots fill the cache; a snapshot without sections (box saw our `ui`) is completed from it.
+    private func withCachedSchema(_ msg: JSONObject, box index: Int) -> JSONObject {
+        guard let ui = msg.str("ui") else { return msg }
+        UserDefaults.standard.set(ui, forKey: "schema.last.\(index)")
+        if let sections = msg.arr("sections") {
+            if let data = try? JSONSerialization.data(withJSONObject: sections) {
+                UserDefaults.standard.set(data, forKey: Self.schemaKey(ui))
+            }
+            return msg
+        }
+        guard let data = UserDefaults.standard.data(forKey: Self.schemaKey(ui)),
+              let sections = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return msg }
+        var full = msg
+        full["sections"] = sections
+        return full
     }
 
     private func tick() {
@@ -208,7 +358,8 @@ final class BoxStore {
                 lastPing = now
                 sendFrame(t: "ping", box: 0)
             }
-            if now.timeIntervalSince(lastRx) > Self.deadAfter {
+            // Bluetooth has its own supervision timeout; only a silent WebSocket is dropped here.
+            if socketOpen, now.timeIntervalSince(lastRx) > Self.deadAfter {
                 socket?.close()
                 onLink(.closed(reason: "No data from the box for 10 s"))
             }
@@ -216,8 +367,14 @@ final class BoxStore {
                now.timeIntervalSince(lastMemberHi[current] ?? .distantPast) >= Self.memberHiInterval {
                 requestMemberSnapshot(current)
             }
-        } else if let at = reconnectAt, now >= at {
-            connect()
+        }
+        if !isDemo, !socketOpen {
+            // A box just showed up on the router: try it now instead of waiting for the backoff.
+            if lan.boxes.count != seenLANCount {
+                seenLANCount = lan.boxes.count
+                if lan.box(label: hub.label.isEmpty ? nil : hub.label) != nil { reconnectAt = now }
+            }
+            if let at = reconnectAt, now >= at { connect() }
         }
 
         for (id, entry) in pending where now >= entry.deadline {
@@ -238,7 +395,7 @@ final class BoxStore {
         switch type {
         case "snap":
             var s = boxes[index] ?? BoxState()
-            s.applySnapshot(msg)
+            s.applySnapshot(withCachedSchema(msg, box: index))
             boxes[index] = s
             if index == 0 { backoff = 1 }
             sendFrame(t: "act", k: "tsync", v: Double(Self.localEpoch), box: index)
@@ -325,7 +482,7 @@ final class BoxStore {
             demoBox?.receive(t: t, k: k, v: v, box: index)
             return true
         }
-        guard link == .live, let socket else {
+        guard link == .live, socketOpen || ble.isOpen else {
             showToast("Not connected")
             return false
         }
@@ -334,12 +491,22 @@ final class BoxStore {
         if let v { parts.append("\"v\":\(JSONText.number(v))") }
         if index > 0 { parts.append("\"b\":\(index)") }
         let frame = "{" + parts.joined(separator: ",") + "}"
-        guard frame.utf8.count <= Self.maxFrameBytes else {
+        guard transmit(frame) else {
             showToast("Not applied")
             return false
         }
-        socket.send(frame)
         return true
+    }
+
+    /// Frames go out on WiFi when its socket is open, otherwise on Bluetooth (≤ 180 bytes there).
+    @discardableResult
+    private func transmit(_ frame: String) -> Bool {
+        if socketOpen, let socket {
+            guard frame.utf8.count <= Self.maxFrameBytes else { return false }
+            socket.send(frame)
+            return true
+        }
+        return ble.send(frame)
     }
 
     /// Pessimistic setting change: the row is marked pending and reverts unless an ack arrives in 2 s.
@@ -391,8 +558,8 @@ final class BoxStore {
             demoBox?.receive(t: "hi", k: nil, v: nil, box: index)
             return
         }
-        guard link == .live, let socket else { return }
-        socket.send("{\"t\":\"hi\",\"b\":\(index)}")
+        guard link == .live else { return }
+        transmit("{\"t\":\"hi\",\"b\":\(index)}")
     }
 
     private func clearPending(_ id: String) {

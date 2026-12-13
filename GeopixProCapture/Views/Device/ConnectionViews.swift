@@ -1,0 +1,197 @@
+import SwiftUI
+
+/// Device tab card: which path the app uses now, and setup for Bluetooth and the WiFi router.
+struct ConnectionCard: View {
+    @Environment(BoxStore.self) private var store
+    @State private var showPair = false
+    @State private var showRouter = false
+    @State private var confirmForgetRouter = false
+
+    var body: some View {
+        let box = store.hub
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Connection").font(.headline)
+                Spacer()
+                Label(store.isDemo ? "Demo" : store.transport.title, systemImage: store.transport.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(store.transport == .none ? Color.secondary : Color.green)
+            }
+
+            row(symbol: "dot.radiowaves.left.and.right", title: "Bluetooth",
+                detail: bluetoothText, ok: store.ble.isOpen) {
+                if store.ble.rememberedID == nil {
+                    Button("Pair") { showPair = true }
+                } else {
+                    Menu("Change") {
+                        Button("Pair another box") { showPair = true }
+                        Button("Forget this box", role: .destructive) { store.forgetBluetooth() }
+                    }
+                }
+            }
+
+            Divider()
+
+            row(symbol: "wifi.router", title: "WiFi router",
+                detail: box.hasSnapshot ? box.routerStateText : "—", ok: box.routerState == 2) {
+                if box.routerState == 0 {
+                    Button("Set up") { showRouter = true }
+                        .disabled(!store.ble.isOpen && !store.isDemo)
+                } else {
+                    Menu("Change") {
+                        Button("Use another network") { showRouter = true }
+                        Button("Forget network", role: .destructive) { confirmForgetRouter = true }
+                    }
+                    .disabled(!store.isLive)
+                }
+            }
+
+            Text(footnote)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .card()
+        .sheet(isPresented: $showPair) { BluetoothPairSheet() }
+        .sheet(isPresented: $showRouter) { RouterSheet() }
+        .confirmationDialog("Forget the WiFi network on the box?", isPresented: $confirmForgetRouter, titleVisibility: .visible) {
+            Button("Forget network", role: .destructive) { store.forgetRouter() }
+        }
+    }
+
+    private var bluetoothText: String {
+        let ble = store.ble
+        switch ble.radio {
+        case .off: return "Bluetooth is off on this iPhone"
+        case .unauthorized: return "Allow Bluetooth in Settings › Geopix"
+        case .unsupported: return "Not available on this device"
+        default: break
+        }
+        if ble.isOpen { return "Connected · keeps the box live in the background" }
+        if ble.connectingID != nil || ble.rememberedID != nil { return "Waiting for the box…" }
+        return "Not paired"
+    }
+
+    private var footnote: String {
+        "On the router the app reaches the box anywhere your WiFi reaches, and the phone keeps its internet. Bluetooth keeps it connected nearby and with the screen locked. The box's own WiFi is the fallback outdoors."
+    }
+
+    private func row<Action: View>(symbol: String, title: String, detail: String, ok: Bool,
+                                   @ViewBuilder action: () -> Action) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(ok ? Color.green : Color.secondary)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            action()
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+}
+
+/// Lists Geopix boxes advertising over Bluetooth; tapping one pairs (passkey shown on the box).
+struct BluetoothPairSheet: View {
+    @Environment(BoxStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let ble = store.ble
+        NavigationStack {
+            List {
+                Section {
+                    Label("On the box, open Setting › Phone Link. When iOS asks, type the 6-digit code shown on the box.",
+                          systemImage: "info.circle")
+                        .font(.subheadline)
+                }
+                Section {
+                    if ble.found.isEmpty {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(ble.radio == .off ? "Turn on Bluetooth" : "Looking for Geopix boxes…")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(ble.found) { item in
+                        Button {
+                            ble.connect(item.id)
+                        } label: {
+                            HStack {
+                                Label(item.name, systemImage: "shippingbox")
+                                Spacer()
+                                if ble.connectingID == item.id {
+                                    ProgressView()
+                                } else if ble.isOpen, ble.rememberedID == item.id {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                } else {
+                                    SignalBars(rssi: item.rssi)
+                                }
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                } header: {
+                    Text("Nearby boxes")
+                }
+            }
+            .navigationTitle("Pair over Bluetooth")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .onAppear { ble.scan() }
+            .onDisappear { ble.stopScan() }
+            .onChange(of: ble.isOpen) { _, open in if open { dismiss() } }
+        }
+    }
+}
+
+private struct SignalBars: View {
+    let rssi: Int
+
+    var body: some View {
+        let level = rssi > -60 ? 3 : (rssi > -75 ? 2 : 1)
+        Image(systemName: "cellularbars", variableValue: Double(level) / 3)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Signal \(level) of 3")
+    }
+}
+
+/// Sends the router's name and password to the box over Bluetooth.
+struct RouterSheet: View {
+    @Environment(BoxStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var ssid = ""
+    @State private var password = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Network name", text: $ssid)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Password", text: $password)
+                } footer: {
+                    Text("2.4 GHz network. The name and password go to the box over the encrypted Bluetooth link and stay on the box.")
+                }
+            }
+            .navigationTitle("WiFi router")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Join") {
+                        if store.joinRouter(ssid: ssid, password: password) { dismiss() }
+                    }
+                    .disabled(ssid.isEmpty || ssid.utf8.count > 32 || password.utf8.count > 63)
+                }
+            }
+        }
+    }
+}

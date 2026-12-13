@@ -284,6 +284,9 @@ final class DemoBox {
         if full {
             d["name"] = "GEOPIX-\(s.label)"
             d["fw"] = "v2.2"
+            d["sta"] = i == 0 ? 2 : 0
+            d["ip"] = i == 0 ? "192.168.1.42" : ""
+            d["host"] = "geopix-\(s.label.lowercased())"
         }
         return d
     }

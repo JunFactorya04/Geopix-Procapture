@@ -21,10 +21,11 @@ struct DeviceView: View {
                     }
                 } else {
                     ContentUnavailableView("No box connected", systemImage: "antenna.radiowaves.left.and.right.slash",
-                                           description: Text("Join the box's GEOPIX WiFi on the Modes tab."))
+                                           description: Text("Pair it over Bluetooth below, or join its GEOPIX WiFi."))
                         .padding()
                         .card()
                 }
+                ConnectionCard()
                 if store.isDemo {
                     Button(role: .destructive) {
                         store.stopDemo()

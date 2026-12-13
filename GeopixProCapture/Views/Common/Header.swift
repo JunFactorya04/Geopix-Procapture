@@ -8,7 +8,7 @@ struct LinkPill: View {
         let (text, color): (String, Color) = {
             if store.isDemo { return ("Demo", .gray) }
             switch store.link {
-            case .live: return ("Live", .green)
+            case .live: return (store.transport == .none ? "Live" : store.transport.title, .green)
             case .connecting: return ("Connecting", .orange)
             case .reconnecting: return ("Reconnecting", .orange)
             }

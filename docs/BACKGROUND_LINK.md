@@ -1,5 +1,7 @@
 # Kết nối khi app chạy nền: phương án đề xuất
 
+> **Cập nhật 13/12/2026:** đã chốt BLE (NimBLE) + WiFi router + SoftAP dự phòng. Đặc tả chính thức cho firmware là **BLE_HANDOFF.md**; file này giữ phần lý do.
+
 ## Kết luận
 
 Dùng **BLE (Bluetooth Low Energy) làm kênh trạng thái chạy nền**, giữ WiFi/WebSocket làm kênh chính khi app mở.
