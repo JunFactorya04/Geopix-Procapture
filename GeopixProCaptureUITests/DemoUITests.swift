@@ -28,25 +28,30 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(leave.waitForExistence(timeout: 5))
     }
 
-    func testStartThenTwoTapStop() {
+    /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.
+    func testTwoTapStopThenStart() {
         app.terminate()
         app.launchArguments = ["-demo", "-place.tab", "control", "-place.detail", "as", "-demoMode", "AUTO SHOOT"]
         app.launch()
         let start = app.buttons["Start"]
-        let enabled = NSPredicate(format: "isEnabled == true")
-        XCTAssertTrue(start.waitForExistence(timeout: 10))
-        expectation(for: enabled, evaluatedWith: start)
-        waitForExpectations(timeout: 8)
-        start.tap()
-
         let stop = app.buttons["Stop"]
-        expectation(for: enabled, evaluatedWith: stop)
-        waitForExpectations(timeout: 8)
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        waitEnabled(stop)
+
         stop.tap()
         let confirm = app.buttons["Tap to confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 2), "first tap only arms Stop")
+        XCTAssertFalse(start.isEnabled, "one tap must not stop the box")
         confirm.tap()
-        expectation(for: enabled, evaluatedWith: app.buttons["Start"])
-        waitForExpectations(timeout: 8)
+        waitEnabled(start)
+
+        start.tap()
+        waitEnabled(stop)
+        XCTAssertFalse(start.isEnabled)
+    }
+
+    private func waitEnabled(_ element: XCUIElement, timeout: TimeInterval = 8) {
+        expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: element)
+        waitForExpectations(timeout: timeout)
     }
 }
