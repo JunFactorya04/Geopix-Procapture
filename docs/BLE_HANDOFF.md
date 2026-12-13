@@ -153,13 +153,12 @@ CONNECT
  PHONE    BLE  iPhone-Tuan   *        <- bonded phone, connected
  ROUTER   Home-5G  192.168.1.42       <- STA state from snap.dev.sta/ip
  BOX WIFI ON   GEOPIX-B  2 clients    <- SoftAP (Phone Link)
- CAMERA   BLE  ZV-1M2      *          <- Sony remote target
 ```
 
 Each row opens a small page:
 - **PHONE**: Pair new phone (opens the pairing window of §3.7 for 60 s, shows the 6-digit passkey if used), Forget phone, BLE on/off.
 - **ROUTER**: status, IP, signal; Forget router. Joining a router is done from the iPhone app (`net` frame over BLE), because typing an SSID on the encoder is slow; the existing OTA keyboard stays as a fallback.
 - **BOX WIFI**: SoftAP on/off (Phone Link), QR code for the web UI, channel.
-- **CAMERA**: what TRIGGER > Bluetooth does today (Sony connect, forget, status). TRIGGER keeps a shortcut.
+- Camera links stay in TRIGGER (it already has its own tab); CONNECT is only phone, router and box WiFi.
 
 Rules: one status dot per row (green connected, grey off, orange connecting); no new settings logic, only moved screens and status from existing state. Build it after NimBLE step 2 (`app_link`), when PHONE and ROUTER have real state to show. Before that, a first cut can just move Phone Link + QR into CONNECT.
