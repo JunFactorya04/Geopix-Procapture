@@ -11,7 +11,11 @@ struct GeopixProCaptureApp: App {
                 .environment(store)
                 .onAppear { store.start() }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { store.appBecameActive() }
+                    switch phase {
+                    case .active: store.appBecameActive()
+                    case .background: store.appEnteredBackground()
+                    default: break
+                    }
                 }
         }
     }

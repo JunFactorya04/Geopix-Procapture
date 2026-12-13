@@ -52,6 +52,7 @@ final class BoxStore {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var demoBox: DemoBox?
     @ObservationIgnored private var demoTick = 0
+    @ObservationIgnored let liveActivity = LiveActivityController()
 
     // MARK: Accessors
 
@@ -102,11 +103,20 @@ final class BoxStore {
     /// Called when the app comes back to the foreground. iOS freezes sockets while the screen is
     /// locked, so a link that is not clearly alive is rebuilt at once with the backoff reset.
     func appBecameActive() {
+        liveActivity.appDidBecomeActive()
         guard started, !isDemo else { return }
         if link != .live || Date().timeIntervalSince(lastRx) > 3 {
             backoff = 1
             connect()
         }
+    }
+
+    func appEnteredBackground() {
+        liveActivity.appDidEnterBackground()
+    }
+
+    private func refreshLiveActivity() {
+        liveActivity.update(from: hub, name: hub.name ?? "Geopix \(label(of: 0))", linkLive: isLive)
     }
 
     func reconnectNow() {
@@ -136,6 +146,7 @@ final class BoxStore {
     func stopDemo() {
         guard isDemo else { return }
         isDemo = false
+        liveActivity.endNow()
         demoBox = nil
         boxes = [0: BoxState()]
         current = 0
@@ -231,11 +242,13 @@ final class BoxStore {
             boxes[index] = s
             if index == 0 { backoff = 1 }
             sendFrame(t: "act", k: "tsync", v: Double(Self.localEpoch), box: index)
+            if index == 0 { refreshLiveActivity() }
         case "st":
             var s = boxes[index] ?? BoxState()
             s.applyStatus(msg)
             boxes[index] = s
             recordSample(index, s)
+            if index == 0 { refreshLiveActivity() }
         case "cfg":
             guard let k = msg.str("k"), let v = msg.num("v") else { return }
             if pending["\(index)|\(k)"] == nil { boxes[index, default: BoxState()].cfg[k] = v }
