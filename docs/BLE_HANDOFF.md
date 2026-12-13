@@ -33,7 +33,8 @@ void broadcast(const char* text, size_t len);                              // al
 
 | Frame | Direction | Meaning |
 |---|---|---|
-| `{"t":"hi","k":"<ui>"}` | app → box | `k` = the schema id (`ui`) the app has cached. If it equals the box's current `ui`, the `snap` reply **omits `sections`** (saves ~6 KB over BLE). Without `k`, behave as today |
+| `snap.sc` | box → app | Schema id: CRC32 (8 hex) of the `sections` JSON, computed once at boot. Not `ui` (that is the ETag of the embedded HTML and does not change when only the schema changes) |
+| `{"t":"hi","k":"<sc>"}` | app → box | `k` = the schema id the app has cached. If it equals the box's current `sc`, the `snap` reply **omits `sections`** (saves ~6 KB over BLE). Without `k`, behave as today |
 | `snap.dev.ip` | box → app | Box IP on the router, `""` when STA is not connected |
 | `snap.dev.sta` | box → app | STA state: `0` off, `1` connecting, `2` connected, `3` wrong password, `4` SSID not found |
 | `snap.dev.host` | box → app | mDNS host name without `.local`, e.g. `geopix-a` |
@@ -106,7 +107,7 @@ Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1
 
 - WiFi mode `WIFI_AP_STA` when credentials exist and SoftAP is on, otherwise `WIFI_STA`. SoftAP default: on when no credentials are stored, off 5 min after STA connects with no AP clients (re-enable with `act ap 1` or from the box menu).
 - Store `ssid`/`pass` in NVS (namespace `geopix`, keys `sta.s`, `sta.p`). Reconnect with backoff 2→30 s.
-- mDNS: host `geopix-<label lowercase>` (e.g. `geopix-a.local`), service **`_geopix._tcp`** port 80, TXT: `label=A`, `name=Geopix A`, `fw=2.3`, `path=/ws`, `ui=<schema id>`.
+- mDNS: host `geopix-<label lowercase>` (e.g. `geopix-a.local`), service **`_geopix._tcp`** port 80, TXT: `label=A`, `name=Geopix A`, `fw=2.3`, `path=/ws`, `host=geopix-a`.
 - The WebSocket server and `POST /update` must listen on both interfaces (they do if bound to `0.0.0.0`).
 - On the router, firmware upload works the same as on SoftAP: `POST http://<ip>/update`, only from MENU, first byte `0xE9`.
 
@@ -118,4 +119,26 @@ Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1
 4. Walk out of BLE range but stay on the router: control keeps working.
 5. Turn the router off: app falls back to BLE without user action.
 6. Sony camera paired over BLE at the same time: shutter latency unchanged while the phone is connected.
-7. `hi` with the current `ui`: `snap` has no `sections`; with a stale `ui`: full `snap`.
+7. `hi` with the current `sc`: `snap` has no `sections`; with a stale `sc`: full `snap`.
+
+## 6. Matching firmware 01A (v2.2, checked 2026-12-13)
+
+What the current code does, and where each part of this spec plugs in.
+
+| Today in 01A | Change |
+|---|---|
+| BLE is **Bluedroid** (Arduino `BLEDevice`) in `src/remote/` (Sony client, phone HID) and `factory_test/components/ft_ble_test.cpp` | Move all of it to **NimBLE-Arduino 1.4.x** (`h2zero/NimBLE-Arduino@^1.4.3`; works with `espressif32@6.3.1` / Arduino core 2.0.x). The API is nearly a rename (`BLEDevice`→`NimBLEDevice`, `BLEClient`→`NimBLEClient`, no `BLE2902` needed). Bluedroid and NimBLE cannot run together, so this is one switch. Frees tens of KB of heap, which matters with `PL_MIN_HEAP 40000` |
+| `RemoteManager`: **one target at a time** (Sony or phone HID), BLE off after `BLE_AUTO_OFF_MS` (60 s) without a link | New module `src/app_link/app_link.{h,cpp}` owns `NimBLEDevice::init`, the server and the Geopix service, and stays on whenever a phone is bonded or Phone Link pairing is open. `RemoteManager` keeps its one-camera-target logic but no longer calls `deinit`; its auto-off only stops camera linking. Phone HID adds its HID service to the same `NimBLEServer` |
+| Phone Link (`src/phone_link/phone_link.cpp`): httpd `/ws`, `RxMsg` queue drained by the main loop, `sendText(fd, …)` with `PL_LOCAL (-2)` = all WebSocket clients | Add a pseudo fd **`PL_BLE (-3)`**. BLE RX writes go through the same `jStr`/`parseMsg` path into `s_rx` (from the NimBLE host task: same threading rule as httpd, never touch modes directly). `sendText(PL_BLE, …)` = chunked notify (§3.3). `sendText(PL_LOCAL, …)` also notifies subscribed BLE centrals. `ping` → `pong` answered in the BLE write callback like the WebSocket handler does |
+| `hi` → `RxMsg 'N'` → `sendSnap(fd)` with `"ui"` = HTML ETag | Parse `k` from `hi`; add `"sc"` to `sendSnap`; skip the `sections` loop when `k == sc` |
+| Phone Link is switched on in SETTING; WiFi turns off after 10 min with no phone | The Bluetooth service does not depend on that switch. SoftAP stays as it is (on demand + auto-off); `act ap` switches it from the app |
+| `PL_STATUS_FAST_MS 200` (5 Hz during Trail Mode for the live chart) | On BLE cap `st` at 2 Hz in Trail Mode, 1 Hz otherwise |
+| **ESP-NOW is pinned to channel 1** (`MB_ESPNOW_CHANNEL`, `PL_CHANNEL`); SoftAP shares it | A STA link to a router forces the radio onto **the router's channel**. v1 rule: Multi Box / Box Link work on the router only if the router's 2.4 GHz channel is 1. Report it as `snap.dev.ch` (router channel) so the app can warn; while Multi Box or Box Link runs on another channel, the box drops STA (the app then falls back to BLE). A later version can move ESP-NOW to the router's channel on every box |
+| OTA mode already joins routers as a station and saves passwords in NVS namespace `wifi` (key = CRC32 of the SSID, `savePassword()` / `getSavedPassword()` in `ota_update.cpp`) | Reuse those helpers for `net`; also store the chosen SSID (`wifi` / `sta.s`) so the box rejoins at boot. OTA can then use the same saved network |
+| mDNS: `MDNS.begin("geopix")` + `_http._tcp`, only while Phone Link's SoftAP is up | Host `geopix-<label>` (two boxes on one router must not collide), add `_geopix._tcp` with the TXT keys of §4, run on the STA interface too |
+
+Suggested order (each step builds and can be flashed on its own):
+1. NimBLE migration of Sony + phone HID only, no new features; check shutter latency and heap.
+2. `app_link` GATT service + `PL_BLE` in Phone Link (status, set, act, pairing with passkey).
+3. `sc` schema id and `hi` with `k`.
+4. Router STA + `net` frame + mDNS `_geopix._tcp` + channel rule.

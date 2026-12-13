@@ -329,9 +329,10 @@ final class BoxStore {
         }
     }
 
-    /// Full snapshots fill the cache; a snapshot without sections (box saw our `ui`) is completed from it.
+    /// Full snapshots fill the cache; a snapshot without sections (box saw our `sc`) is completed from it.
+    /// `sc` is the box's schema id (BLE_HANDOFF.md §2); older firmware sends none, so nothing is cached.
     private func withCachedSchema(_ msg: JSONObject, box index: Int) -> JSONObject {
-        guard let ui = msg.str("ui") else { return msg }
+        guard let ui = msg.str("sc") else { return msg }
         UserDefaults.standard.set(ui, forKey: "schema.last.\(index)")
         if let sections = msg.arr("sections") {
             if let data = try? JSONSerialization.data(withJSONObject: sections) {
