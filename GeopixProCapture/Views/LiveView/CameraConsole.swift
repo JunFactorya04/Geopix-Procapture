@@ -57,7 +57,19 @@ struct CameraConsole: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showBig = true } label: { Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") }
                 Menu {
-                    Button("Focus assist…", systemImage: "scope") { showAssist = true }
+                    Toggle(isOn: Binding(get: { camera.showHistogram }, set: { camera.showHistogram = $0 })) {
+                        Label("Histogram", systemImage: "chart.bar")
+                    }
+                    Toggle(isOn: Binding(get: { camera.peaking }, set: { camera.peaking = $0 })) {
+                        Label("Focus peaking", systemImage: "scope")
+                    }
+                    Toggle(isOn: Binding(get: { camera.zebra }, set: { camera.zebra = $0 })) {
+                        Label("Zebra", systemImage: "line.diagonal")
+                    }
+                    Toggle(isOn: Binding(get: { camera.loupe }, set: { camera.loupe = $0 })) {
+                        Label("Focus loupe", systemImage: "magnifyingglass.circle")
+                    }
+                    Button("Focus assist settings…", systemImage: "slider.horizontal.3") { showAssist = true }
                     if slot.isOffline {
                         Button("Reconnect", systemImage: "arrow.clockwise") { rig.reconnect(slot) }
                     }
@@ -611,6 +623,15 @@ private struct BigMonitor: View {
                 Spacer(minLength: 0)
                 Viewfinder(badge: detectBadge(slot: slot, store: store))
                 Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    overlayToggle("Peaking", "scope", camera.peaking) { camera.peaking.toggle() }
+                    overlayToggle("Histogram", "chart.bar", camera.showHistogram) { camera.showHistogram.toggle() }
+                    overlayToggle("Zebra", "line.diagonal", camera.zebra) { camera.zebra.toggle() }
+                    overlayToggle(camera.magnification > 1 ? "×\(Int(camera.magnification))" : "Zoom", "plus.magnifyingglass",
+                                  camera.magnification > 1) {
+                        camera.magnification = camera.magnification >= 5 ? 1 : (camera.magnification >= 2 ? 5 : 2)
+                    }
+                }
                 HStack(spacing: 24) {
                     Button { camera.autofocusOnce() } label: { Label("Half press", systemImage: "scope") }
                         .buttonStyle(.bordered).tint(.white)
@@ -633,5 +654,18 @@ private struct BigMonitor: View {
             .padding()
             .accessibilityLabel("Close")
         }
+    }
+
+    private func overlayToggle(_ title: String, _ symbol: String, _ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                Text(title).font(.caption2.weight(.bold)).lineLimit(1).fixedSize()
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .tint(on ? .yellow : .white)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

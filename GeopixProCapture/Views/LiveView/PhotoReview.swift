@@ -46,7 +46,7 @@ struct PhotoReviewSheet: View {
     @State private var histogram: FocusAnalyzer.Histogram?
     @State private var saveState: String?
 
-    enum Source: String, CaseIterable { case session = "This session", card = "On the card" }
+    enum Source: String, CaseIterable { case session = "Last shot", grid = "Recent 60", card = "On the card" }
 
     private var current: CameraPhoto? {
         camera.photos.first { $0.id == selected } ?? camera.photos.last
@@ -55,14 +55,17 @@ struct PhotoReviewSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                if camera.canBrowseCard {
-                    Picker("Source", selection: $source) {
-                        ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
+                Picker("Source", selection: $source) {
+                    ForEach(Source.allCases.filter { $0 != .card || camera.canBrowseCard }, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                if source == .card {
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                if source == .grid {
+                    SessionGrid(photos: camera.photos) { photo in
+                        selected = photo.id
+                        source = .session
+                    }
+                } else if source == .card {
                     CardBrowser { photo in
                         selected = photo.id
                         source = .session
@@ -83,7 +86,7 @@ struct PhotoReviewSheet: View {
             }
             .padding(.vertical, 8)
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(source == .card ? "Card" : (current?.name ?? "Photos"))
+            .navigationTitle(source == .card ? "Card" : (source == .grid ? "\(camera.photos.count) photos" : (current?.name ?? "Photos")))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
@@ -149,6 +152,37 @@ struct PhotoReviewSheet: View {
         options.peaking = false
         let result = await Task.detached { FocusAnalyzer.analyze(cg, options: options) }.value
         histogram = result?.histogram
+    }
+}
+
+/// The shots pulled from the camera this session (up to 60), newest first; tap one to open it.
+private struct SessionGrid: View {
+    let photos: [CameraPhoto]
+    let onOpen: (CameraPhoto) -> Void
+
+    var body: some View {
+        if photos.isEmpty {
+            ContentUnavailableView("No photos yet", systemImage: "camera",
+                                   description: Text("Shots taken from Live View show up here."))
+        } else {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 4)], spacing: 4) {
+                    ForEach(photos.reversed()) { photo in
+                        Image(uiImage: photo.image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(minWidth: 0, maxWidth: .infinity)
+                            .aspectRatio(1, contentMode: .fit)
+                            .clipped()
+                            .contentShape(Rectangle())
+                            .onTapGesture { onOpen(photo) }
+                            .accessibilityLabel(photo.name)
+                            .accessibilityAddTraits(.isButton)
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+        }
     }
 }
 
