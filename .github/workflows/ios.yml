@@ -114,4 +114,5 @@ jobs:
             -sdk iphonesimulator -configuration Debug \
             SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
-          test -d build/Debug-iphonesimulator/GeopixProCapture.app
+          # A failed build can still leave a partial .app folder: require the success line.
+          grep -q "BUILD SUCCEEDED" build.log

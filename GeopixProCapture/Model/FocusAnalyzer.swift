@@ -74,16 +74,24 @@ enum FocusAnalyzer {
         var hist = Histogram()
         let bins = Histogram.bins
         var dark = 0, bright = 0
-        rgba.withUnsafeBufferPointer { px in
-            luma.withUnsafeMutableBufferPointer { y in
+        // Explicit types throughout: Xcode 26.3's type checker times out on the inferred version.
+        rgba.withUnsafeBufferPointer { (px: UnsafeBufferPointer<UInt8>) -> Void in
+            luma.withUnsafeMutableBufferPointer { (y: inout UnsafeMutableBufferPointer<Float>) -> Void in
+                let fbins = Float(bins)
                 for i in 0..<n {
-                    let r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]
-                    let l = (0.2126 * Float(r) + 0.7152 * Float(g) + 0.0722 * Float(b)) / 255
+                    let r: Int = Int(px[i * 4])
+                    let g: Int = Int(px[i * 4 + 1])
+                    let b: Int = Int(px[i * 4 + 2])
+                    var l: Float = 0.2126 * Float(r)
+                    l += 0.7152 * Float(g)
+                    l += 0.0722 * Float(b)
+                    l /= 255
                     y[i] = l
-                    hist.red[Int(r) * bins / 256] += 1
-                    hist.green[Int(g) * bins / 256] += 1
-                    hist.blue[Int(b) * bins / 256] += 1
-                    hist.luma[min(bins - 1, Int(l * Float(bins)))] += 1
+                    hist.red[r * bins / 256] += 1
+                    hist.green[g * bins / 256] += 1
+                    hist.blue[b * bins / 256] += 1
+                    let lb: Int = min(bins - 1, Int(l * fbins))
+                    hist.luma[lb] += 1
                     if l <= 0.02 { dark += 1 } else if l >= 0.98 { bright += 1 }
                 }
             }
