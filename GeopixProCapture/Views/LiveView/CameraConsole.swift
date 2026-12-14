@@ -452,7 +452,9 @@ private struct ValueStrip: View {
 
 // MARK: - Boxes
 
-/// Box A, B, C … in one row: tap an empty one to assign it to this camera, an assigned one for details.
+/// The boxes assigned to this camera share the row: one box takes the full width (with a sensor
+/// trace), two or three split it. Unassigned boxes sit behind the + button; with none assigned the
+/// row offers them as dashed tiles.
 struct BoxRow: View {
     @Environment(CameraRig.self) private var rig
     @Environment(BoxStore.self) private var store
@@ -465,30 +467,47 @@ struct BoxRow: View {
     }
 
     var body: some View {
+        let assigned = slot.boxes.filter { labels.contains($0) }
+        let free = labels.filter { !assigned.contains($0) }
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Boxes for this camera").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                 Spacer()
-                Text("Tap to assign").font(.caption).foregroundStyle(.secondary)
+                Text(assigned.isEmpty ? "Tap to assign" : "Tap a box for details").font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                ForEach(labels, id: \.self) { label in
-                    let assigned = slot.boxes.contains(label)
-                    Button {
-                        if assigned { detail = label } else { rig.toggle(box: label, on: slot) }
-                    } label: {
-                        BoxTile(label: label, assigned: assigned)
+                if assigned.isEmpty {
+                    ForEach(free, id: \.self) { label in
+                        Button { rig.toggle(box: label, on: slot) } label: { BoxTile(label: label, assigned: false) }
+                            .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(assigned ? "Remove from this camera" : "Assign to this camera",
-                               systemImage: assigned ? "minus.circle" : "plus.circle") {
-                            rig.toggle(box: label, on: slot)
+                } else {
+                    ForEach(assigned, id: \.self) { label in
+                        Button { detail = label } label: { BoxTile(label: label, assigned: true, wide: assigned.count == 1) }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Remove from this camera", systemImage: "minus.circle") { rig.toggle(box: label, on: slot) }
+                            }
+                    }
+                    if !free.isEmpty {
+                        Menu {
+                            ForEach(free, id: \.self) { label in
+                                Button("Assign Box \(label)", systemImage: "plus.circle") { rig.toggle(box: label, on: slot) }
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.headline)
+                                .frame(width: 40)
+                                .frame(maxHeight: .infinity)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
+                        .accessibilityLabel("Assign another box")
                     }
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .animation(.snappy, value: slot.boxes)
         .sheet(item: Binding(get: { detail.map(BoxPick.init) }, set: { detail = $0?.label })) { pick in
             BoxDetailSheet(label: pick.label, slot: slot)
         }
@@ -500,33 +519,60 @@ private struct BoxPick: Identifiable {
     var id: String { label }
 }
 
-/// One box's live sensor state: Detect (orange), Watching (green), Sensor off, Offline or Not found.
+/// One box's live sensor state: Detect (orange), Watching (green), Sensor off, Offline or Not linked.
+/// `wide` (the only box of this camera) adds the mode, shots and a 30 s distance trace.
 struct BoxTile: View {
     @Environment(BoxStore.self) private var store
     let label: String
     let assigned: Bool
+    var wide = false
 
     var body: some View {
         let index = store.index(ofLabel: label)
         let online = index.map { store.isOnline($0) } ?? false
         let box = index.map { store.state($0) } ?? BoxState()
         let status = Self.status(found: index != nil, online: online, box: box)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("Box \(label)").font(.subheadline.weight(.bold))
-                Spacer(minLength: 0)
-                if assigned { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
-            }
-            if assigned {
-                Text(status.text).font(.subheadline.weight(.heavy)).foregroundStyle(status.color).lineLimit(1).minimumScaleFactor(0.7)
-                Text(box.distance.map { String(format: "%.2f m · ", $0) + Self.modeTitle(box.mode) } ?? Self.modeTitle(box.mode))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+        Group {
+            if !assigned {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Box \(label)").font(.subheadline.weight(.bold))
+                    Text("Not assigned").font(.caption2).foregroundStyle(.secondary)
+                    Image(systemName: "plus").font(.title3).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                }
+            } else if wide {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Box \(label)").font(.subheadline.weight(.bold))
+                            Text(Self.modeTitle(box.mode)).font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Color(.tertiarySystemFill), in: Capsule())
+                        }
+                        Text(status.text).font(.title3.weight(.heavy)).foregroundStyle(status.color)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Text(box.distance.map { String(format: "%.2f m · %d shots", $0, box.shots) } ?? "\(box.shots) shots")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .frame(width: 150, alignment: .leading)
+                    if let index {
+                        DistanceTrace(samples: store.sensorHistory[index] ?? [])
+                    }
+                }
             } else {
-                Text("Not assigned").font(.caption2).foregroundStyle(.secondary)
-                Image(systemName: "plus").font(.title3).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Box \(label)").font(.subheadline.weight(.bold))
+                        Spacer(minLength: 0)
+                        Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.accentColor)
+                    }
+                    Text(status.text).font(.subheadline.weight(.heavy)).foregroundStyle(status.color).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(box.distance.map { String(format: "%.2f m · ", $0) + Self.modeTitle(box.mode) } ?? Self.modeTitle(box.mode))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
@@ -554,6 +600,35 @@ struct BoxTile: View {
     }
 
     static func modeTitle(_ mode: String) -> String { mode.capitalized }
+}
+
+/// Last 30 s of the box's distance; dots where it detected.
+private struct DistanceTrace: View {
+    let samples: [SensorSample]
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            Canvas { ctx, size in
+                let now = context.date
+                let pts = samples.map { (t: $0.time.timeIntervalSince(now), d: $0.distance, hit: $0.detected) }.filter { $0.t >= -30 }
+                guard pts.count > 1 else { return }
+                let top = max(pts.map { $0.d }.max() ?? 1, 1) * 1.1
+                func point(_ p: (t: Double, d: Double, hit: Bool)) -> CGPoint {
+                    CGPoint(x: size.width * CGFloat((p.t + 30) / 30), y: size.height * CGFloat(1 - p.d / top))
+                }
+                var line = Path()
+                line.move(to: point(pts[0]))
+                for p in pts.dropFirst() { line.addLine(to: point(p)) }
+                ctx.stroke(line, with: .color(.blue), lineWidth: 1.5)
+                for p in pts where p.hit {
+                    let c = point(p)
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(.orange))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .accessibilityHidden(true)
+    }
 }
 
 /// Sensor chart, Start/Stop and unassign for one box assigned to a camera.
