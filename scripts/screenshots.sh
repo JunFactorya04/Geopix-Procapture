@@ -49,14 +49,15 @@ shot 08_sleep_wake       light control   sw     "AUTO SHOOT"
 shot 09_setting          light control   st     "AUTO SHOOT"
 shot 10_update           light control   ota    "AUTO SHOOT"
 shot 11_boxes            light control   _add   "AUTO SHOOT"
-shot 12_live_view        light live      ""     "AUTO SHOOT"
+shot 12_live_connect     light live      ""     "AUTO SHOOT"
 shot 13_device           light device    ""     "AUTO SHOOT"
 shot 14_dashboard_dark   dark  dashboard ""     "TRAIL MODE"
-shot 15_live_view_dark   dark  live      ""     "AUTO SHOOT"
+shot 15_live_connect_dark dark live      ""     "AUTO SHOOT"
 shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
-# Sony live view through the real frame pipeline (simulated a7 IV feed): viewfinder, then the assists.
-shot 17_live_view_sony       light live ""  "AUTO SHOOT" -demoCamera sony
-shot 18_focus_assist_sony    light live ""  "AUTO SHOOT" -demoCamera sony -place.anchor assist
-shot 19_live_view_sony_dark  dark  live ""  "AUTO SHOOT" -demoCamera sony
+# One camera console (simulated a7 IV feed through the real frame pipeline), then two cameras live.
+shot 17_live_console_sony    light live ""  "AUTO SHOOT" -demoCamera sony
+shot 18_live_grid_two        light live ""  "AUTO SHOOT" -demoCamera two
+shot 19_live_console_dark    dark  live ""  "AUTO SHOOT" -demoCamera sony
+shot 21_live_grid_two_dark   dark  live ""  "AUTO SHOOT" -demoCamera two
 # Review of the shots pulled from the camera (demo photos).
 shot 20_photo_review         light live ""  "AUTO SHOOT" -demoReview YES

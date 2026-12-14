@@ -155,23 +155,27 @@ final class CameraModel {
     let assist = FocusAssist()
     @ObservationIgnored private var demoRenderQueued = false
 
-    init() {
-        // Screenshots and UI tests: `-demoCamera sony` shows a simulated Sony feed through the real
-        // frame pipeline (the analyser sees rendered pixels exactly like camera JPEGs).
-        if UserDefaults.standard.string(forKey: "demoCamera") == "sony" {
-            loupe = true
-            zebra = true
-            Task { @MainActor [weak self] in self?.startSimulatedCamera(name: "Sony ILCE-7M4") }
+    /// False for a real camera slot: when its link drops it shows "offline" instead of the demo lens.
+    var demoAllowed = true
+    /// Live-view frames per second actually shown (updated once a second).
+    var fps: Double = 0
+    /// Peaking/zebra/histogram analysis runs only while this camera's monitor is on screen.
+    @ObservationIgnored var analysisEnabled = true
+    @ObservationIgnored private var fpsCount = 0
+    @ObservationIgnored private var pendingSend: [Setting: Task<Void, Never>] = [:]
+    @ObservationIgnored private var fpsWindowStart = Date()
+
+    init() {}
+
+    /// Screenshots: three demo photos to review (the old `-demoReview` launch argument).
+    func loadDemoReviewPhotos() {
+        for (n, f) in [0.24, DemoScene.middle.depth, DemoScene.foreground.depth].enumerated() {
+            focusPosition = f
+            shots = n + 1
+            addDemoPhoto()
         }
-        if UserDefaults.standard.bool(forKey: "demoReview") {
-            for (n, f) in [0.24, DemoScene.middle.depth, DemoScene.foreground.depth].enumerated() {
-                focusPosition = f
-                shots = n + 1
-                addDemoPhoto()
-            }
-            focusPosition = 0.42
-            shots = 0
-        }
+        focusPosition = 0.42
+        shots = 0
     }
 
     var analysisOptions: FocusAnalyzer.Options {
@@ -188,7 +192,18 @@ final class CameraModel {
     /// Transports hand every decoded live-view frame here.
     func showFrame(_ image: UIImage) {
         frame = image
-        if let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
+        countFrame()
+        if analysisEnabled, let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
+    }
+
+    private func countFrame() {
+        fpsCount += 1
+        let elapsed = Date().timeIntervalSince(fpsWindowStart)
+        if elapsed >= 1 {
+            fps = Double(fpsCount) / elapsed
+            fpsCount = 0
+            fpsWindowStart = Date()
+        }
     }
 
     func refreshAssist() {
@@ -197,7 +212,7 @@ final class CameraModel {
 
     /// Demo lens: render the simulated scene to pixels (throttled) so the assists run on a real image.
     func scheduleDemoRender() {
-        guard isDemo, !demoRenderQueued else { return }
+        guard isDemo, demoAllowed, !demoRenderQueued else { return }
         demoRenderQueued = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(70))
@@ -243,6 +258,19 @@ final class CameraModel {
         if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
     }
 
+    /// Dial turns: show the new value at once, send it to the camera once the dial rests (300 ms).
+    func setSoon(_ s: Setting, index: Int) {
+        let opts = options(s)
+        guard opts.indices.contains(index) else { return }
+        settings[s] = index
+        pendingSend[s]?.cancel()
+        pendingSend[s] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            self.transport?.set(s, value: opts[index])
+        }
+    }
+
     /// A transport reports a setting's current value and, optionally, what the camera accepts.
     func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
         if let ability, !ability.isEmpty { remoteOptions[s] = ability }
@@ -283,6 +311,7 @@ final class CameraModel {
         scheduleDemoRender()
         cameraName = ""
         remoteOptions = [:]
+        fps = 0
     }
 
     func connectionFailed(_ message: String) {

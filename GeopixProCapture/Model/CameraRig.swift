@@ -1,0 +1,214 @@
+import SwiftUI
+import Observation
+
+/// A camera the app knows how to reach: maker + IP, plus the name it reported last time.
+struct CameraEntry: Codable, Hashable, Identifiable {
+    var brand: String
+    var host: String
+    var name: String
+
+    var id: String { "\(brand)|\(host)" }
+    var cameraBrand: CameraBrand { CameraBrand(rawValue: brand) ?? .canon }
+
+    /// "Canon · CCAPI · 172.20.10.3"
+    var detail: String {
+        let proto = cameraBrand == .sony ? "PTP-IP" : "CCAPI"
+        let shownHost = host.isEmpty && cameraBrand == .sony ? SonyPTPTransport.defaultHost : host
+        return "\(brand) · \(proto) · \(shownHost)"
+    }
+}
+
+/// One connected (or demo) camera in the Live View tab, with its own live feed, controls and the
+/// Geopix boxes whose sensor detections are shown on it.
+@MainActor
+@Observable
+final class CameraSlot: Identifiable {
+    let id = UUID()
+    /// nil = the built-in demo lens.
+    var entry: CameraEntry?
+    let model: CameraModel
+    /// Box labels ("A", "B", "C" …) assigned to this camera.
+    var boxes: [String] = []
+
+    init(entry: CameraEntry?, model: CameraModel) {
+        self.entry = entry
+        self.model = model
+    }
+
+    var isDemo: Bool { entry == nil }
+    var storageKey: String { entry?.id ?? "demo" }
+
+    var title: String {
+        if !model.cameraName.isEmpty { return model.cameraName }
+        if let entry, !entry.name.isEmpty { return entry.name }
+        return isDemo ? "Demo camera" : "Camera"
+    }
+
+    var isOffline: Bool { model.isDemo && !model.demoAllowed }
+}
+
+/// Up to two cameras at once (Canon CCAPI and/or Sony PTP-IP), each on its own link. The phone,
+/// the cameras and (optionally) the box sit on one network: iPhone hotspot or a router.
+@MainActor
+@Observable
+final class CameraRig {
+    static let maxCameras = 2
+
+    private(set) var slots: [CameraSlot] = []
+    var selectedID: UUID?
+    private(set) var recents: [CameraEntry] = []
+    /// Cameras auto-connected once this session (so a manual disconnect is not undone by the scan).
+    @ObservationIgnored private var autoTried: Set<String> = []
+
+    private static let recentsKey = "camera.recents"
+    private static let boxesKey = "camera.boxes"
+
+    var selected: CameraSlot? { slots.first { $0.id == selectedID } ?? slots.first }
+    var isFull: Bool { slots.count >= Self.maxCameras }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.recentsKey),
+           let list = try? JSONDecoder().decode([CameraEntry].self, from: data) {
+            recents = list
+        }
+        // Screenshots and UI tests.
+        switch UserDefaults.standard.string(forKey: "demoCamera") {
+        case "sony":
+            addSimulated(name: "Sony ILCE-7M4", loupe: true)
+        case "two":
+            addSimulated(name: "Canon EOS R6 Mark III", loupe: false)
+            addSimulated(name: "Sony ILCE-7M4", loupe: false)
+        default:
+            break
+        }
+        if UserDefaults.standard.bool(forKey: "demoReview") {
+            addDemo()?.model.loadDemoReviewPhotos()
+        }
+    }
+
+    func isConnected(_ entry: CameraEntry) -> Bool { slots.contains { $0.entry?.id == entry.id } }
+
+    // MARK: Adding and removing
+
+    func connect(_ entry: CameraEntry) {
+        if let existing = slots.first(where: { $0.entry?.id == entry.id }) {
+            selectedID = existing.id
+            if existing.isOffline { reconnect(existing) }
+            return
+        }
+        guard !isFull else { return }
+        let model = CameraModel()
+        model.demoAllowed = false
+        let slot = CameraSlot(entry: entry, model: model)
+        slot.boxes = assignments[slot.storageKey] ?? []
+        slots.append(slot)
+        selectedID = slot.id
+        model.connect(brand: entry.cameraBrand, host: entry.host)
+        remember(entry)
+    }
+
+    /// A camera found by the scan that was used before connects by itself, once per app session.
+    func autoConnect(_ found: [CameraEntry]) {
+        for entry in found where !isFull && !isConnected(entry) && !autoTried.contains(entry.id) {
+            guard recents.contains(where: { $0.id == entry.id }) else { continue }
+            autoTried.insert(entry.id)
+            connect(entry)
+        }
+    }
+
+    @discardableResult
+    func addDemo() -> CameraSlot? {
+        if let demo = slots.first(where: { $0.isDemo }) {
+            selectedID = demo.id
+            return demo
+        }
+        guard !isFull else { return nil }
+        let slot = CameraSlot(entry: nil, model: CameraModel())
+        slot.boxes = assignments[slot.storageKey] ?? ["A"]
+        slots.append(slot)
+        selectedID = slot.id
+        return slot
+    }
+
+    /// Simulated camera feed through the real frame pipeline (screenshots).
+    private func addSimulated(name: String, loupe: Bool) {
+        let model = CameraModel()
+        model.loupe = loupe
+        model.zebra = loupe
+        let slot = CameraSlot(entry: CameraEntry(brand: name.hasPrefix("Sony") ? "Sony" : "Canon", host: "demo-\(slots.count)", name: name),
+                              model: model)
+        slot.boxes = slots.isEmpty ? ["A"] : ["B"]
+        slots.append(slot)
+        if selectedID == nil { selectedID = slot.id }
+        Task { @MainActor in model.startSimulatedCamera(name: name) }
+    }
+
+    func reconnect(_ slot: CameraSlot) {
+        guard let entry = slot.entry else { return }
+        slot.model.connect(brand: entry.cameraBrand, host: entry.host)
+    }
+
+    func remove(_ slot: CameraSlot) {
+        slot.model.disconnect()
+        slots.removeAll { $0.id == slot.id }
+        if selectedID == slot.id { selectedID = slots.first?.id }
+        if let entry = slot.entry { autoTried.insert(entry.id) }
+    }
+
+    func shootAll() {
+        for slot in slots where !slot.isOffline { slot.model.shoot() }
+    }
+
+    // MARK: Recently used
+
+    /// Keeps the newest name the camera reported, newest first, at most 6.
+    func remember(_ entry: CameraEntry) {
+        guard !entry.host.hasPrefix("demo-") else { return }
+        var e = entry
+        if let old = recents.first(where: { $0.id == entry.id }), e.name.isEmpty { e.name = old.name }
+        recents.removeAll { $0.id == entry.id }
+        recents.insert(e, at: 0)
+        if recents.count > 6 { recents.removeLast(recents.count - 6) }
+        saveRecents()
+    }
+
+    func cameraNameChanged(_ slot: CameraSlot) {
+        guard var entry = slot.entry, !slot.model.cameraName.isEmpty, entry.name != slot.model.cameraName else { return }
+        entry.name = slot.model.cameraName
+        slot.entry = entry
+        remember(entry)
+    }
+
+    func forget(_ entry: CameraEntry) {
+        recents.removeAll { $0.id == entry.id }
+        saveRecents()
+    }
+
+    private func saveRecents() {
+        if let data = try? JSONEncoder().encode(recents) {
+            UserDefaults.standard.set(data, forKey: Self.recentsKey)
+        }
+    }
+
+    // MARK: Boxes per camera
+
+    private var assignments: [String: [String]] {
+        get { (UserDefaults.standard.dictionary(forKey: Self.boxesKey) as? [String: [String]]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.boxesKey) }
+    }
+
+    func toggle(box label: String, on slot: CameraSlot) {
+        if slot.boxes.contains(label) {
+            slot.boxes.removeAll { $0 == label }
+        } else {
+            slot.boxes.append(label)
+            slot.boxes.sort()
+        }
+        var all = assignments
+        all[slot.storageKey] = slot.boxes
+        assignments = all
+    }
+
+    /// Every box label assigned to any camera (the box store keeps their status streaming).
+    var assignedBoxLabels: Set<String> { Set(slots.flatMap(\.boxes)) }
+}

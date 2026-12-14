@@ -31,6 +31,22 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Box WiFi"].exists, "connection card shows the box WiFi row")
     }
 
+    /// Live View opens on camera discovery; the demo camera opens its console, and a setting cell
+    /// hands the central ring to that setting.
+    func testLiveViewDemoCameraConsole() {
+        app.tabBars.buttons["Live View"].tap()
+        let demo = app.buttons["Try the demo camera"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), "discovery screen offers the demo camera")
+        XCTAssertTrue(app.staticTexts["Camera discovery"].exists)
+        demo.tap()
+        XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10), "console shows the shutter")
+        XCTAssertTrue(app.descendants(matching: .any)["Focus ring"].exists, "focus ring is the default dial")
+        let iso = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ISO'")).firstMatch
+        XCTAssertTrue(iso.waitForExistence(timeout: 5))
+        iso.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Dial"].waitForExistence(timeout: 5), "ISO turns the same ring")
+    }
+
     /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.
     func testTwoTapStopThenStart() {
         app.terminate()

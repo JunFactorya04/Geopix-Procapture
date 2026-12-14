@@ -216,12 +216,12 @@ final class DemoBox {
     // MARK: Simulation
 
     /// Called ~4×/s by the store. Sends `st` for the hub and the member on screen.
-    func tick(current: Int) {
+    func tick(current: Int, watched: Set<Int> = []) {
         let now = Date()
         for key in sims.keys { step(key, now) }
         deliver(["t": "st", "st": status(0), "dev": dev(0, full: false)], 0)
-        if current > 0, sims[current]?.online == true {
-            deliver(["t": "st", "st": status(current), "dev": dev(current, full: false)], current)
+        for i in watched.union([current]).sorted() where i > 0 && sims[i]?.online == true {
+            deliver(["t": "st", "st": status(i), "dev": dev(i, full: false)], i)
         }
     }
 

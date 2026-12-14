@@ -1,95 +1,22 @@
 import SwiftUI
 
-/// Live View: camera preview with manual-focus tools first (MF is the most used control on a shoot),
-/// then exposure settings and the shutter.
-struct LiveViewScreen: View {
-    @Environment(CameraModel.self) private var camera
-    @State private var editing: CameraModel.Setting?
-    @State private var showConnect = false
-
-    var body: some View {
-        ScrollViewReader { proxy in
-        ScrollView {
-            VStack(spacing: 14) {
-                if camera.isDemo { DemoBanner { showConnect = true } }
-                if let error = camera.lastError {
-                    HStack(alignment: .top) {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        CopyLogButton(compact: true)
-                    }
-                }
-                Viewfinder()
-                FocusPanel()
-                FocusAssistCard().id("assist")
-                ExposureBar(editing: $editing)
-                ShutterRow()
-            }
-            .padding(.horizontal)
-            .padding(.bottom, 24)
-        }
-        .onAppear {
-            // Screenshots: `-place.anchor assist` opens the screen scrolled to the focus-assist card.
-            if let anchor = UserDefaults.standard.string(forKey: "place.anchor"), !anchor.isEmpty {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { proxy.scrollTo(anchor, anchor: .top) }
-            }
-        }
-        }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle("Live View")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editing) { setting in
-            OptionWheelSheet(setting: setting)
-        }
-        .sheet(isPresented: $showConnect) { CameraConnectSheet() }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showConnect = true
-                } label: {
-                    Label(camera.isDemo ? "Connect camera" : camera.cameraName,
-                          systemImage: camera.connection == .connected ? "camera.fill" : "camera")
-                }
-            }
-        }
-    }
-}
-
-private struct DemoBanner: View {
-    let onConnect: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "camera.badge.ellipsis").font(.title3).foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Demo camera").font(.subheadline.weight(.semibold))
-                Text("No camera is linked yet. Everything here works on a simulated lens so you can try the controls.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button("Connect a camera", action: onConnect)
-                    .font(.footnote.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .padding(.top, 2)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
 // MARK: - Viewfinder
 
-private struct Viewfinder: View {
+/// Live picture of one camera with focus point, peaking/zebra, histogram and the exposure readout.
+/// `badge` (e.g. "Box A · Detected") replaces the LIVE pill and turns the frame orange.
+struct Viewfinder: View {
     @Environment(CameraModel.self) private var camera
+    var badge: String? = nil
+    var onReconnect: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
                 Group {
-                    if !camera.isDemo {
+                    if camera.isDemo && !camera.demoAllowed {
+                        OfflineFeed(message: camera.lastError, onReconnect: onReconnect)
+                    } else if !camera.isDemo {
                         if let frame = camera.frame {
                             Image(uiImage: frame).resizable().scaledToFill()
                         } else {
@@ -142,6 +69,12 @@ private struct Viewfinder: View {
         }
         .aspectRatio(3 / 2, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.orange, lineWidth: badge == nil ? 0 : 3)
+                .allowsHitTesting(false)
+        }
+        .animation(.snappy, value: badge)
         .modifier(ShutterFlash(trigger: camera.flash))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Live view. Focus \(camera.focusDistanceText). Tap to move the focus point.")
@@ -150,11 +83,12 @@ private struct Viewfinder: View {
     private var overlays: some View {
         VStack {
             HStack {
-                Text(camera.isDemo ? "DEMO" : (camera.cameraName.isEmpty ? "LIVE" : "LIVE · \(camera.cameraName)"))
+                Text(badge ?? (camera.isDemo ? "DEMO" : "LIVE"))
                     .font(.caption2.weight(.bold))
+                    .textCase(.uppercase)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(camera.isDemo ? Color.orange : Color.red, in: Capsule())
-                    .foregroundStyle(.white)
+                    .background(badge != nil ? Color.orange : (camera.isDemo ? Color.gray : Color.red), in: Capsule())
+                    .foregroundStyle(badge != nil ? Color.black : Color.white)
                 Spacer()
                 HStack(spacing: 6) {
                     Text(camera.focusMode.rawValue).font(.caption.weight(.bold))
@@ -193,7 +127,34 @@ private struct Viewfinder: View {
     }
 }
 
-private struct ShutterFlash: ViewModifier {
+/// The camera's link dropped: say so instead of showing the demo lens.
+private struct OfflineFeed: View {
+    let message: String?
+    let onReconnect: (() -> Void)?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            VStack(spacing: 8) {
+                Image(systemName: "wifi.exclamationmark").font(.title2)
+                Text("Camera offline").font(.headline)
+                if let message {
+                    Text(message).font(.caption).multilineTextAlignment(.center).lineLimit(3)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                if let onReconnect {
+                    Button("Reconnect", action: onReconnect)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding()
+        }
+    }
+}
+
+struct ShutterFlash: ViewModifier {
     let trigger: Bool
     @State private var visible = false
 
@@ -349,71 +310,6 @@ struct DemoSceneView: View {
             p.addRoundedRect(in: CGRect(x: w * 0.76, y: h * 0.16, width: w * 0.1, height: h * 0.32), cornerSize: CGSize(width: w * 0.05, height: w * 0.05),
                              transform: CGAffineTransform(translationX: w * 0.64, y: h * 0.17).rotated(by: 0.6).translatedBy(x: -w * 0.64, y: -h * 0.17))
             return p
-        }
-    }
-}
-
-/// Pick the camera maker and type the camera's IP. Canon first; other makers are listed as coming.
-struct CameraConnectSheet: View {
-    @Environment(CameraModel.self) private var camera
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("camera.brand") private var brandRaw = CameraBrand.canon.rawValue
-    @AppStorage("camera.host") private var host = ""
-
-    var body: some View {
-        let brand = CameraBrand(rawValue: brandRaw) ?? .canon
-        NavigationStack {
-            Form {
-                Section("Camera") {
-                    Picker("Maker", selection: $brandRaw) {
-                        ForEach(CameraBrand.allCases) { b in
-                            Text(b.available ? b.rawValue : "\(b.rawValue) (coming)").tag(b.rawValue)
-                        }
-                    }
-                    TextField(brand == .sony ? "Camera IP (empty = \(SonyPTPTransport.defaultHost))" : "Camera IP address, e.g. 192.168.4.3", text: $host)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Section {
-                    Button {
-                        camera.connect(brand: brand, host: host)
-                        dismiss()
-                    } label: {
-                        Text("Connect").frame(maxWidth: .infinity)
-                    }
-                    .disabled(!brand.available || (brand != .sony && host.trimmingCharacters(in: .whitespaces).isEmpty))
-                    if !camera.isDemo {
-                        Button("Disconnect and use the demo lens", role: .destructive) {
-                            camera.disconnect()
-                            dismiss()
-                        }
-                    }
-                } footer: {
-                    Text(help(for: brand))
-                }
-                Section {
-                    CopyLogButton()
-                } footer: {
-                    Text("If the camera doesn't connect, copy the log and send it to Geopix support. It lists each connection step and the camera's answers, no photos or passwords.")
-                }
-            }
-            .navigationTitle("Connect camera")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-    }
-
-    private func help(for brand: CameraBrand) -> String {
-        switch brand {
-        case .canon:
-            return "Canon EOS with Camera Control API (CCAPI) activated. On the camera: Network › Connect to the Geopix box's GEOPIX WiFi (or the same WiFi as this phone), turn on CCAPI, then type the IP the camera shows. Keep the lens switch on AF: the focus buttons drive the lens like manual focus."
-        case .sony:
-            return "Sony Alpha over WiFi (beta). On the camera: Network › Transfer/Remote › PC Remote Function › PC Remote On. Wi-Fi Direct: join the camera's DIRECT-… WiFi on this iPhone and leave the IP empty. Access Point: put camera and phone on the same router and type the camera's IP. Turn Access Authen. off, or accept the request on the camera screen. The Geopix box stays connected over Bluetooth meanwhile."
-        default:
-            return "\(brand.rawValue) support is planned. The Live View screen stays the same; only the link to the camera is added."
         }
     }
 }
