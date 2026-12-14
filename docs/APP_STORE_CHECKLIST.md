@@ -12,6 +12,7 @@
 - Bonjour `_geopix._tcp` để tìm box trên router (Local Network).
 - Chế độ demo dựng sẵn ("Try the demo box") để App Review dùng thử không cần phần cứng (Guideline 2.1).
 - Icon 1024 px, màn hình khởi động tự tạo, hỗ trợ Dark Mode, Dynamic Type.
+- Live View nhiều máy (14/12/2026): tìm máy Canon/Sony bằng cách hỏi từng địa chỉ trong mạng (unicast, không cần entitlement multicast). Quyền Mạng cục bộ chỉ hiện khi người dùng mở tab Live View; chuỗi giải thích đã nhắc tới máy ảnh. `getifaddrs` không nằm trong danh sách API cần khai lý do. "Try the demo camera" cho App Review dùng thử màn live, lưới 2 máy dùng ảnh mô phỏng.
 
 ## Việc của bạn khi nộp
 - Apple Developer Program, tạo App ID `tw.geopix.procapture` và `tw.geopix.procapture.widgets`, bật Hotspot Configuration.
@@ -19,8 +20,10 @@
 - URL Chính sách quyền riêng tư (bắt buộc) và URL hỗ trợ.
 - Ảnh chụp màn hình 6.9" (có thể lấy từ CI demo).
 - Ghi chú cho App Review (dán nguyên văn):
-  > Geopix controls the Geopix camera-trigger box (our hardware) over Bluetooth LE, the user's WiFi router, or the box's own WiFi. The bluetooth-central background mode keeps the Bluetooth link to the box while a capture job runs, so its status and Live Activity stay current with the phone locked. Reviewers without the hardware can tap "Try the demo box" on the first screen: every tab then runs against a built-in simulated box. The camera is only used to scan the WiFi QR code shown on the box.
+  > Geopix controls the Geopix camera-trigger box (our hardware) over Bluetooth LE, the user's WiFi router, or the box's own WiFi. The bluetooth-central background mode keeps the Bluetooth link to the box while a capture job runs, so its status and Live Activity stay current with the phone locked. Reviewers without the hardware can tap "Try the demo box" on the first screen: every tab then runs against a built-in simulated box. In the Live View tab, "Try the demo camera" opens the camera console on a simulated lens; real cameras (Canon EOS with CCAPI, Sony Alpha with PC Remote) are found on the same WiFi or iPhone hotspot. The camera is only used to scan the WiFi QR code shown on the box.
 
 ## Rủi ro còn lại
-- Chưa thử với box thật và máy Canon thật.
+- Chưa thử với box thật và máy Canon/Sony thật; chưa đo fps khi chạy 2 máy cùng lúc.
+- Sony bật Access Authentication cần đường hầm SSH (chưa làm): hướng dẫn người dùng tắt Access Authen.
+- Xem Detect của 2 box cùng lúc cần firmware hub chuyển tiếp trạng thái của box phụ không được chọn.
 - Phần BLE và router cần firmware theo BLE_HANDOFF.md; App Review có thể hỏi video quay app chạy với box thật, nên chuẩn bị sẵn.
