@@ -14,6 +14,10 @@ protocol CameraTransport: AnyObject {
     func set(_ setting: CameraModel.Setting, value: String)
     func halfPress()
     func shoot(autofocus: Bool)
+    /// Canon: list and download files on the card (see CameraPhotos.swift for the defaults).
+    var canBrowseCard: Bool { get }
+    func listCard(limit: Int) async throws -> [CardFile]
+    func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data
 }
 
 /// Camera makers. Canon is first (official CCAPI); the others plug in later as their own transport.
@@ -120,6 +124,10 @@ final class CameraModel {
         didSet { assist.resetPeak(); refreshAssist() }
     }
     var magnification: Double = 1
+    /// Sum of Near/Far step-button moves, so the on-screen focus ring can roll with them.
+    var ringKick: Double = 0
+    /// Photos pulled from the camera after each shot (newest last), for review.
+    var photos: [CameraPhoto] = []
     var peaking = true { didSet { refreshAssist() } }
     var peakingColor: PeakingColor = .red { didSet { refreshAssist() } }
     var peakingLevel: PeakingLevel = .mid { didSet { refreshAssist() } }
@@ -142,7 +150,7 @@ final class CameraModel {
     var focusSteps = 0
     /// Values the camera says it accepts, per setting (replaces the built-in lists).
     var remoteOptions: [Setting: [String]] = [:]
-    @ObservationIgnored private var transport: CameraTransport?
+    @ObservationIgnored private(set) var transport: CameraTransport?
     /// Peaking, zebra, histogram and the sharpness meter, computed from the live frames.
     let assist = FocusAssist()
     @ObservationIgnored private var demoRenderQueued = false
@@ -154,6 +162,15 @@ final class CameraModel {
             loupe = true
             zebra = true
             Task { @MainActor [weak self] in self?.startSimulatedCamera(name: "Sony ILCE-7M4") }
+        }
+        if UserDefaults.standard.bool(forKey: "demoReview") {
+            for (n, f) in [0.24, DemoScene.middle.depth, DemoScene.foreground.depth].enumerated() {
+                focusPosition = f
+                shots = n + 1
+                addDemoPhoto()
+            }
+            focusPosition = 0.42
+            shots = 0
         }
     }
 
@@ -240,6 +257,7 @@ final class CameraModel {
         focusSteps = 0
         marks = [:]
         let trimmed = host.trimmingCharacters(in: .whitespaces)
+        CameraLog.add("Connect \(brand.rawValue) host \"\(trimmed)\"")
         switch brand {
         case .canon:
             connection = .connecting
@@ -276,6 +294,7 @@ final class CameraModel {
 
     func step(_ step: FocusStep) {
         guard focusMode == .mf else { return }
+        ringKick += step.delta
         if isDemo {
             moveFocus(to: focusPosition + step.delta)
         } else {
@@ -330,6 +349,7 @@ final class CameraModel {
         shots += 1
         flash.toggle()
         transport?.shoot(autofocus: focusMode != .mf)
+        if transport == nil, isDemo { addDemoPhoto() }
     }
 
     /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.
@@ -382,7 +402,12 @@ final class SimulatedCameraTransport: CameraTransport {
     func setFocusMode(_ mode: CameraModel.FocusMode) {}
     func set(_ setting: CameraModel.Setting, value: String) {}
     func halfPress() {}
-    func shoot(autofocus: Bool) {}
+    func shoot(autofocus: Bool) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            self?.model?.addDemoPhoto()
+        }
+    }
 
     private func move(by delta: Double) {
         guard let model else { return }

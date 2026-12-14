@@ -33,7 +33,7 @@ struct FocusPanel: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
-            FocusRing(enabled: camera.focusMode == .mf) { delta in camera.nudgeFocus(by: delta) }
+            FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick) { delta in camera.nudgeFocus(by: delta) }
 
             GlassGroup(spacing: 6) {
                 HStack(spacing: 6) {
@@ -139,52 +139,90 @@ private struct FocusScale: View {
     }
 }
 
-/// A ribbed ring you drag sideways like a lens focus ring. Left = nearer, right = farther.
+/// A ribbed lens focus ring seen from the side: ribs sit on a cylinder, so they bunch up and fade at the
+/// edges and roll past the centre like gear teeth. Drag sideways (left = nearer, right = farther); a flick
+/// keeps it spinning and slowing down, every rib passing the index mark gives a detent tick, and the
+/// Near/Far step buttons turn it too (`kick`, in focus units).
 private struct FocusRing: View {
     let enabled: Bool
+    var kick: Double = 0
     let onDelta: (Double) -> Void
     @State private var offset: CGFloat = 0
     @State private var lastX: CGFloat?
+    @State private var spin: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Drag distance that sweeps the whole focus range.
+    private static let fullRange: CGFloat = 600
+    private static let ribs = 36           // ribs around the whole ring
+    private var tick: Int { Int((offset / ribSpacing).rounded(.down)) }
+    private var ribSpacing: CGFloat { 9 }
 
     var body: some View {
         Canvas { ctx, size in
-            let spacing: CGFloat = 9
-            let start = offset.truncatingRemainder(dividingBy: spacing)
-            var x = start - spacing
-            while x < size.width + spacing {
-                let mid = size.width / 2
-                let falloff = 1 - min(abs(x - mid) / mid, 1)
-                var p = Path()
-                p.move(to: CGPoint(x: x, y: size.height * 0.2))
-                p.addLine(to: CGPoint(x: x, y: size.height * 0.8))
-                ctx.stroke(p, with: .color(.primary.opacity(0.15 + 0.55 * falloff)), lineWidth: 2)
-                x += spacing
+            let mid = size.width / 2
+            let radius = mid * 1.02
+            let step = 2 * Double.pi / Double(Self.ribs)
+            // Rolling the ring by one rib spacing at the front turns it by one rib angle.
+            let phase = Double(offset / ribSpacing) * step / 3
+            // Cylinder shading: lit in the middle, dark towards the top and bottom edges.
+            let shell = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12)
+            ctx.fill(shell, with: .linearGradient(
+                Gradient(stops: [.init(color: .black.opacity(0.28), location: 0),
+                                 .init(color: .white.opacity(0.10), location: 0.45),
+                                 .init(color: .black.opacity(0.32), location: 1)]),
+                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            for i in 0..<Self.ribs {
+                var a = (Double(i) * step + phase).truncatingRemainder(dividingBy: 2 * .pi)
+                if a > .pi { a -= 2 * .pi }
+                if a < -.pi { a += 2 * .pi }
+                guard abs(a) < .pi / 2 else { continue }   // back of the ring
+                let facing = cos(a)                         // 1 at the front, 0 at the edge
+                let x = mid + CGFloat(sin(a)) * radius
+                let w = max(0.6, 3.2 * facing)
+                let inset = size.height * (0.16 + 0.06 * (1 - facing))
+                let rib = Path(roundedRect: CGRect(x: x - w / 2, y: inset, width: w, height: size.height - 2 * inset),
+                               cornerRadius: w / 2)
+                ctx.fill(rib, with: .color(.primary.opacity(0.12 + 0.6 * facing * facing)))
+                // A highlight on the lit side of each tooth.
+                let edge = Path(CGRect(x: x - w / 2, y: inset, width: max(0.5, w * 0.35), height: size.height - 2 * inset))
+                ctx.fill(edge, with: .color(.white.opacity(0.18 * facing)))
             }
             var center = Path()
-            center.move(to: CGPoint(x: size.width / 2, y: 2))
-            center.addLine(to: CGPoint(x: size.width / 2, y: size.height - 2))
+            center.move(to: CGPoint(x: mid, y: 2))
+            center.addLine(to: CGPoint(x: mid, y: size.height - 2))
             ctx.stroke(center, with: .color(.accentColor), lineWidth: 3)
         }
         .frame(height: 56)
         .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .leading) { edgeLabel("Near").padding(.leading, 10) }
         .overlay(alignment: .trailing) { edgeLabel("Far").padding(.trailing, 10) }
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
+        .sensoryFeedback(.selection, trigger: tick)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     guard enabled else { return }
+                    spin?.cancel()
                     let dx = value.location.x - (lastX ?? value.location.x)
                     lastX = value.location.x
-                    offset += dx
-                    // ~600 pt of drag sweeps the whole range; fast flicks move further.
-                    let speed = abs(value.velocity.width)
-                    let gain = speed > 900 ? 1.8 : 1.0
-                    onDelta(Double(dx) / 600 * gain)
+                    turn(by: dx, gain: abs(value.velocity.width) > 900 ? 1.8 : 1.0)
                 }
-                .onEnded { _ in lastX = nil }
+                .onEnded { value in
+                    lastX = nil
+                    guard enabled, !reduceMotion else { return }
+                    coast(velocity: value.velocity.width)
+                }
         )
+        .onChange(of: kick) { old, new in
+            // Step buttons: roll the ring the same way, at least one rib so small steps still click.
+            let pts = CGFloat(new - old) * Self.fullRange
+            let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), ribSpacing)
+            animate(by: min(max(shown, -90), 90))
+        }
+        .onDisappear { spin?.cancel() }
         .accessibilityElement()
         .accessibilityLabel("Focus ring")
         .accessibilityAdjustableAction { direction in
@@ -192,6 +230,44 @@ private struct FocusRing: View {
             case .increment: onDelta(0.015)
             case .decrement: onDelta(-0.015)
             @unknown default: break
+            }
+        }
+    }
+
+    private func turn(by dx: CGFloat, gain: Double = 1) {
+        offset += dx
+        onDelta(Double(dx) / Double(Self.fullRange) * gain)
+    }
+
+    /// After a flick the ring keeps turning and slows down, moving focus with it.
+    private func coast(velocity: CGFloat) {
+        spin?.cancel()
+        var v = velocity / 60                       // points per frame at 60 Hz
+        guard abs(v) > 2 else { return }
+        spin = Task { @MainActor in
+            while abs(v) > 0.4, !Task.isCancelled {
+                turn(by: v)
+                v *= 0.9
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+    }
+
+    /// Visual-only roll for the step buttons (focus already moved).
+    private func animate(by pts: CGFloat) {
+        guard pts != 0 else { return }
+        guard !reduceMotion else { offset += pts; return }
+        spin?.cancel()
+        spin = Task { @MainActor in
+            let frames = 12
+            var done: CGFloat = 0
+            for f in 1...frames where !Task.isCancelled {
+                let t = CGFloat(f) / CGFloat(frames)
+                let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+                let target = pts * eased
+                offset += target - done
+                done = target
+                try? await Task.sleep(for: .milliseconds(16))
             }
         }
     }
@@ -238,6 +314,7 @@ struct ShutterRow: View {
 
     var body: some View {
         HStack {
+            LastShotButton()
             Spacer()
             Button {
                 camera.shoot()
@@ -252,6 +329,7 @@ struct ShutterRow: View {
             .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
             .accessibilityLabel("Take a photo")
             Spacer()
+            Color.clear.frame(width: 52, height: 52)
         }
         .padding(.vertical, 6)
     }

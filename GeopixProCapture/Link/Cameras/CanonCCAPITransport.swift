@@ -52,6 +52,7 @@ final class CanonCCAPITransport: CameraTransport {
     }
 
     private func run() async {
+        CameraLog.add("CCAPI connect \(base.absoluteString)")
         do {
             let info = try await getJSON("deviceinformation")
             model?.cameraName = info.str("productname") ?? "Canon"
@@ -76,6 +77,7 @@ final class CanonCCAPITransport: CameraTransport {
             return
         } catch {
             guard !Task.isCancelled else { return }
+            CameraLog.add("CCAPI failed: \(error.localizedDescription)")
             model?.connectionFailed("Could not reach the Canon camera: \(error.localizedDescription)")
         }
     }
@@ -152,7 +154,60 @@ final class CanonCCAPITransport: CameraTransport {
     }
 
     func shoot(autofocus: Bool) {
-        fire("POST", "shooting/control/shutterbutton", ["af": autofocus])
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.send("POST", "shooting/control/shutterbutton", ["af": autofocus])
+            } catch {
+                self.model?.lastError = "Camera refused the shot: \(error.localizedDescription)"
+                return
+            }
+            await self.fetchNewShots()
+        }
+    }
+
+    // MARK: Photos
+
+    /// After a shot the camera lists the new file under `addedcontents` in its event poll; the
+    /// display-size JPEG of it (works for CR3 too) goes to the review strip.
+    private func fetchNewShots() async {
+        for _ in 0..<8 where !Task.isCancelled {
+            if let event = try? await getJSON("event/polling?timeout=short"),
+               let added = event.arr("addedcontents")?.compactMap({ $0 as? String }), !added.isEmpty {
+                // RAW+JPEG adds two files: prefer the JPEG, one review image per shot.
+                let jpeg = added.first { $0.uppercased().hasSuffix(".JPG") } ?? added[0]
+                let file = CardFile(path: jpeg)
+                if let data = try? await cardImage(file, thumbnail: false) {
+                    model?.received(photo: data, name: file.name)
+                }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    var canBrowseCard: Bool { true }
+
+    /// Newest files on the first card: storage → last folder → last pages of that folder.
+    func listCard(limit: Int) async throws -> [CardFile] {
+        let storages = try await getJSON(absolute: "/ccapi/ver100/contents").arr("path")?.compactMap { $0 as? String } ?? []
+        guard let storage = storages.first else { return [] }
+        let folders = try await getJSON(absolute: storage).arr("path")?.compactMap { $0 as? String } ?? []
+        var files: [String] = []
+        for folder in folders.reversed() where files.count < limit {
+            let count = try await getJSON(absolute: folder + "?kind=number")
+            var page = count.int("pagenumber") ?? 1
+            while page >= 1, files.count < limit {
+                let list = try await getJSON(absolute: folder + "?page=\(page)").arr("path")?.compactMap { $0 as? String } ?? []
+                files.append(contentsOf: list.reversed())
+                page -= 1
+            }
+        }
+        return files.prefix(limit).map(CardFile.init(path:))
+    }
+
+    func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
+        try await getData(absolute: file.path + (thumbnail ? "?kind=thumbnail" : "?kind=display"))
     }
 
     // MARK: Focus queue (one drivefocus at a time, capped so the lens never lags far behind)
@@ -193,9 +248,26 @@ final class CanonCCAPITransport: CameraTransport {
     }
 
     private func getData(_ path: String) async throws -> Data {
-        let (data, response) = try await session.data(from: base.appendingPathComponent(path))
+        // Relative to …/ccapi/ver100/ so a query ("event/polling?timeout=short") stays a query.
+        guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
+        let (data, response) = try await session.data(from: url)
         try check(response, data)
         return data
+    }
+
+    /// CCAPI returns absolute paths ("/ccapi/ver100/contents/sd/100CANON/IMG_0001.JPG").
+    private func getData(absolute path: String) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let (data, response) = try await session.data(for: request)
+        try check(response, data)
+        return data
+    }
+
+    private func getJSON(absolute path: String) async throws -> JSONObject {
+        let data = try await getData(absolute: path)
+        return (try JSONSerialization.jsonObject(with: data) as? JSONObject) ?? [:]
     }
 
     private func getJSON(_ path: String) async throws -> JSONObject {
@@ -205,6 +277,10 @@ final class CanonCCAPITransport: CameraTransport {
 
     private func check(_ response: URLResponse, _ data: Data) throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let path = response.url?.path.replacingOccurrences(of: "/ccapi/ver100/", with: "") ?? "?"
+        let query = response.url?.query.map { "?" + $0 } ?? ""
+        CameraLog.step("CCAPI \(path)\(query)",
+                       (200..<300).contains(status) ? "\(status) OK" : "\(status) \(String(decoding: data.prefix(200), as: UTF8.self))")
         guard (200..<300).contains(status) else {
             let message = ((try? JSONSerialization.jsonObject(with: data)) as? JSONObject)?.str("message")
             throw NSError(domain: "CCAPI", code: status,

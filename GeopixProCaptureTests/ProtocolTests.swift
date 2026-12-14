@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import GeopixProCapture
 
 final class JSONTests: XCTestCase {
@@ -124,5 +125,34 @@ final class RouterStateTests: XCTestCase {
         box.st = ["bs": 0, "bh": 0]
         XCTAssertFalse(box.bleActive)
         XCTAssertEqual(box.bleSummary, "Off")
+    }
+}
+
+final class CameraPhotoTests: XCTestCase {
+    func testCardFileNames() {
+        let jpg = CardFile(path: "/ccapi/ver100/contents/sd/100CANON/IMG_0001.JPG")
+        XCTAssertEqual(jpg.name, "IMG_0001.JPG")
+        XCTAssertFalse(jpg.isRaw)
+        XCTAssertTrue(CardFile(path: "/ccapi/ver100/contents/sd/100CANON/IMG_0002.CR3").isRaw)
+    }
+
+    func testPhotoNeedsImageData() {
+        XCTAssertNil(CameraPhoto(data: Data([1, 2, 3]), name: "x"))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        XCTAssertNotNil(CameraPhoto(data: png, name: "red.png"))
+    }
+}
+
+final class CameraLogTests: XCTestCase {
+    @MainActor func testStepLogsOnlyChanges() {
+        CameraLog.clear()
+        CameraLog.step("PTP LiveView", "OK")
+        CameraLog.step("PTP LiveView", "OK")
+        CameraLog.step("PTP LiveView", "0x2019, 0 bytes")
+        let lines = CameraLog.text().split(separator: "\n")
+        XCTAssertEqual(lines.count, 3, "header + 2 changes")
+        XCTAssertTrue(lines.last?.hasSuffix("PTP LiveView: 0x2019, 0 bytes") ?? false)
     }
 }

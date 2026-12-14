@@ -203,6 +203,13 @@ struct TwoTapStopButton: View {
     @State private var armed = false
     @State private var resetTask: Task<Void, Never>?
 
+    /// 3 s for people; UI tests pass `-stopArmSeconds 20` because a busy CI simulator can take longer
+    /// than 3 s between finding "Tap to confirm" and tapping it.
+    private static let armSeconds: Double = {
+        let v = UserDefaults.standard.double(forKey: "stopArmSeconds")
+        return v > 0 ? v : 3
+    }()
+
     var body: some View {
         Button {
             if armed {
@@ -213,7 +220,7 @@ struct TwoTapStopButton: View {
                 armed = true
                 resetTask?.cancel()
                 resetTask = Task {
-                    try? await Task.sleep(for: .seconds(3))
+                    try? await Task.sleep(for: .seconds(Self.armSeconds))
                     if !Task.isCancelled { armed = false }
                 }
             }

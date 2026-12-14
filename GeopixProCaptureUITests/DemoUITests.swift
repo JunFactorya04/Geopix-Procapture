@@ -34,24 +34,20 @@ final class DemoUITests: XCTestCase {
     /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.
     func testTwoTapStopThenStart() {
         app.terminate()
-        app.launchArguments = ["-demo", "-place.tab", "control", "-place.detail", "as", "-demoMode", "AUTO SHOOT"]
+        app.launchArguments = ["-demo", "-place.tab", "control", "-place.detail", "as", "-demoMode", "AUTO SHOOT",
+                               "-stopArmSeconds", "20"]
         app.launch()
         let start = app.buttons["Start"]
         let stop = app.buttons["Stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         waitEnabled(stop)
 
-        // The first tap only arms Stop for 3 s; slow CI snapshots can outlast that, so retry.
-        var stopped = false
-        for _ in 0..<3 where !stopped {
-            app.buttons["Stop"].tap()
-            let confirm = app.buttons["Tap to confirm"]
-            guard confirm.waitForExistence(timeout: 2) else { Thread.sleep(forTimeInterval: 3.5); continue }
-            confirm.tap()
-            stopped = start.waitForEnabled(timeout: 5)
-            if !stopped { Thread.sleep(forTimeInterval: 3.5) } // let Stop disarm before retrying
-        }
-        XCTAssertTrue(stopped, "two taps stop the box")
+        // The first tap arms Stop (20 s under test, so a slow CI simulator can't outlast it), the second stops.
+        app.buttons["Stop"].tap()
+        let confirm = app.buttons["Tap to confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "first tap arms Stop")
+        confirm.tap()
+        XCTAssertTrue(start.waitForEnabled(timeout: 15), "two taps stop the box")
 
         start.tap()
         waitEnabled(stop)

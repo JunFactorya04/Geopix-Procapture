@@ -104,7 +104,7 @@ struct OnTheBoxRow: View {
     private var extras: String {
         let box = store.box
         var parts: [String] = []
-        if box.shots > 0 { parts.append("\(box.shots) shots") }
+        if box.shots > 0 { parts.append(box.shots == 1 ? "1 shot" : "\(box.shots) shots") }
         if let d = box.distance {
             parts.append(String(format: "%.2f m", d) + (box.hz.map { " · \($0) Hz" } ?? ""))
         }

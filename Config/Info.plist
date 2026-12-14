@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save photos from your camera to your library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Geopix finds your Geopix box on your WiFi network, or on the box's own WiFi, to show live status and change its settings.</string>
 	<key>NSBonjourServices</key>

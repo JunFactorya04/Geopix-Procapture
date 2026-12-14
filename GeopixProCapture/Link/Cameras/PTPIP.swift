@@ -204,17 +204,20 @@ actor PTPIPClient {
     }
 
     func connect(host: String, name: String, timeout: Double = 8) async throws {
+        CameraLog.add("PTP/IP connect \(host):\(PTPIP.port)")
         let cmd = PTPStream(host: host, port: PTPIP.port)
         command = cmd
         try await withTimeout(timeout, "connect") { try await cmd.open() }
         try await cmd.send(PTPIP.initCommandRequest(guid: Self.guid, name: name))
         // The camera may wait for the user to accept the connection on its screen.
         let ack = try await withTimeout(40, "pairing") { try await cmd.readPacket() }
+        CameraLog.add("PTP init ack type \(ack.type), \(ack.payload.count) bytes")
         if ack.type == PTPIP.PacketType.initFail.rawValue { throw PTPError.initFailed(ack.payload.le32(at: 0) ?? 0) }
         guard ack.type == PTPIP.PacketType.initCommandAck.rawValue, let info = PTPIP.parseInitAck(ack.payload) else {
             throw PTPError.badPacket("init ack")
         }
         cameraName = info.name
+        CameraLog.add("PTP camera \"\(info.name)\", connection \(info.connection)")
 
         let evt = PTPStream(host: host, port: PTPIP.port)
         event = evt
@@ -256,8 +259,12 @@ actor PTPIPClient {
         try await command.send(out)
 
         do {
-            return try await readResponse(command, timeout: timeout, label: label)
+            let r = try await readResponse(command, timeout: timeout, label: label)
+            let params = params.map { String(format: "0x%X", $0) }.joined(separator: ",")
+            CameraLog.step("PTP \(label)(\(params))", r.ok ? "OK" : String(format: "0x%04X, %d bytes", r.code, r.data.count))
+            return r
         } catch {
+            CameraLog.add("PTP \(label) failed: \(error.localizedDescription)")
             close() // a half-read packet would corrupt every later transaction
             throw error
         }

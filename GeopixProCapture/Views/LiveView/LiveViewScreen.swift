@@ -13,10 +13,13 @@ struct LiveViewScreen: View {
             VStack(spacing: 14) {
                 if camera.isDemo { DemoBanner { showConnect = true } }
                 if let error = camera.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .top) {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        CopyLogButton(compact: true)
+                    }
                 }
                 Viewfinder()
                 FocusPanel()
@@ -389,6 +392,11 @@ struct CameraConnectSheet: View {
                 } footer: {
                     Text(help(for: brand))
                 }
+                Section {
+                    CopyLogButton()
+                } footer: {
+                    Text("If the camera doesn't connect, copy the log and send it to Geopix support. It lists each connection step and the camera's answers, no photos or passwords.")
+                }
             }
             .navigationTitle("Connect camera")
             .navigationBarTitleDisplayMode(.inline)
@@ -407,5 +415,30 @@ struct CameraConnectSheet: View {
         default:
             return "\(brand.rawValue) support is planned. The Live View screen stays the same; only the link to the camera is added."
         }
+    }
+}
+
+/// Copies the camera connection log (CameraLog) to the clipboard.
+struct CopyLogButton: View {
+    var compact = false
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = CameraLog.text()
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        } label: {
+            if compact {
+                Label(copied ? "Copied" : "Copy log", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    .font(.footnote.weight(.semibold))
+            } else {
+                Label(copied ? "Copied" : "Copy connection log", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+        }
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
     }
 }
