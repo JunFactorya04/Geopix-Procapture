@@ -153,6 +153,13 @@ struct BluetoothPairSheet: View {
                 } header: {
                     Text("Nearby boxes")
                 }
+                if let error = ble.pairError {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
             .navigationTitle("Pair over Bluetooth")
             .navigationBarTitleDisplayMode(.inline)

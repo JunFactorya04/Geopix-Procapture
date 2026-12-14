@@ -40,6 +40,8 @@ final class BLELink: NSObject {
     private(set) var isScanning = false
     private(set) var found: [Found] = []
     private(set) var connectingID: UUID?
+    /// Why the last pairing attempt from the pair sheet failed, shown there.
+    private(set) var pairError: String?
     private(set) var rememberedID: UUID? = UserDefaults.standard.string(forKey: "ble.peripheral").flatMap(UUID.init)
 
     /// Bluetooth is only switched on after the user pairs a box, so the first launch shows no prompt.
@@ -68,6 +70,7 @@ final class BLELink: NSObject {
     func scan() {
         start()
         found = []
+        pairError = nil
         isScanning = true
         if radio == .on { beginScan() }
     }
@@ -84,8 +87,23 @@ final class BLELink: NSObject {
         remember(id)
         attach(p)
         connectingID = id
+        pairError = nil
         central.connect(p, options: nil)
+        // A pending connect never times out; when pairing from the sheet, give up and say why.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.pairTimeout))
+            guard let self, self.connectingID == id, !self.isOpen else { return }
+            self.connectingID = nil
+            self.remember(nil)
+            central.cancelPeripheralConnection(p)
+            self.pairError = Self.pairHelp
+        }
     }
+
+    static let pairTimeout: Double = 25
+    static let pairHelp = "The box did not answer. Keep CONNECT › Phone Link open on the box and try again. "
+        + "If the box was paired before (for example as a phone remote), open Settings › Bluetooth, "
+        + "tap ⓘ next to GEOPIX, choose Forget This Device, then pair again here."
 
     /// Forgets the box; the bond stays in iOS Settings › Bluetooth until the user removes it.
     func forget() {
@@ -121,9 +139,17 @@ final class BLELink: NSObject {
     }
 
     private func beginScan() {
-        central?.scanForPeripherals(withServices: [Self.serviceUUID],
-                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        guard let central else { return }
+        central.scanForPeripherals(withServices: [Self.serviceUUID],
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        // A box iOS already holds (paired as a phone remote, HID 0x1812) stops advertising to us: list it too.
+        let held = central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID, Self.hidUUID])
+        for p in held where (p.name ?? "").uppercased().hasPrefix("GEOPIX") && !found.contains(where: { $0.id == p.identifier }) {
+            found.append(Found(id: p.identifier, name: p.name ?? "Geopix box", rssi: -50))
+        }
     }
+
+    private static let hidUUID = CBUUID(string: "1812")
 
     private func reconnectRemembered() {
         guard let central, radio == .on, let id = rememberedID else { return }
@@ -289,6 +315,7 @@ extension BLELink: CBPeripheralDelegate {
                     p.setNotifyValue(true, for: tx)
                 }
             } else {
+                pairError = Self.pairHelp
                 linkLost(error?.localizedDescription ?? "Pairing failed")
             }
         }
