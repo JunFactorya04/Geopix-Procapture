@@ -25,5 +25,5 @@
 ## Rủi ro còn lại
 - Chưa thử với box thật và máy Canon/Sony thật; chưa đo fps khi chạy 2 máy cùng lúc.
 - Sony bật Access Authentication cần đường hầm SSH (chưa làm): hướng dẫn người dùng tắt Access Authen.
-- Xem Detect của 2 box cùng lúc cần firmware hub chuyển tiếp trạng thái của box phụ không được chọn.
+- Box A (hub) + Box B: hub đã chuyển tiếp trạng thái của box đang xem qua ESP-NOW, app đọc det/d của B trực tiếp. Từ 3 box phụ trở lên mới cần firmware gửi nhiều box cùng lúc.
 - Phần BLE và router cần firmware theo BLE_HANDOFF.md; App Review có thể hỏi video quay app chạy với box thật, nên chuẩn bị sẵn.
