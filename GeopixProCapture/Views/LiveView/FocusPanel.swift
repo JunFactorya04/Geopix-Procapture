@@ -143,9 +143,12 @@ private struct FocusScale: View {
 /// edges and roll past the centre like gear teeth. Drag sideways (left = nearer, right = farther); a flick
 /// keeps it spinning and slowing down, every rib passing the index mark gives a detent tick, and the
 /// Near/Far step buttons turn it too (`kick`, in focus units).
-private struct FocusRing: View {
+struct FocusRing: View {
     let enabled: Bool
     var kick: Double = 0
+    var nearLabel = "Near"
+    var farLabel = "Far"
+    var height: CGFloat = 56
     let onDelta: (Double) -> Void
     @State private var offset: CGFloat = 0
     @State private var lastX: CGFloat?
@@ -193,11 +196,11 @@ private struct FocusRing: View {
             center.addLine(to: CGPoint(x: mid, y: size.height - 2))
             ctx.stroke(center, with: .color(.accentColor), lineWidth: 3)
         }
-        .frame(height: 56)
+        .frame(height: height)
         .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .leading) { edgeLabel("Near").padding(.leading, 10) }
-        .overlay(alignment: .trailing) { edgeLabel("Far").padding(.trailing, 10) }
+        .overlay(alignment: .leading) { if !nearLabel.isEmpty { edgeLabel(nearLabel).padding(.leading, 10) } }
+        .overlay(alignment: .trailing) { if !farLabel.isEmpty { edgeLabel(farLabel).padding(.trailing, 10) } }
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
         .sensoryFeedback(.selection, trigger: tick)
@@ -224,7 +227,7 @@ private struct FocusRing: View {
         }
         .onDisappear { spin?.cancel() }
         .accessibilityElement()
-        .accessibilityLabel("Focus ring")
+        .accessibilityLabel(nearLabel == "Near" ? "Focus ring" : "Dial")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: onDelta(0.015)

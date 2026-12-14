@@ -6,6 +6,8 @@ import Charts
 struct SensorChart: View {
     @Environment(BoxStore.self) private var store
     let detectCm: Double?
+    /// Which box to plot (default: the one being viewed).
+    var box: Int? = nil
 
     private struct Span: Identifiable {
         let id: Int
@@ -20,7 +22,7 @@ struct SensorChart: View {
     }
 
     private func chart(now: Date) -> some View {
-        let samples = store.sensorHistory[store.current] ?? []
+        let samples = store.sensorHistory[box ?? store.current] ?? []
         let points = samples.map { (t: $0.time.timeIntervalSince(now), s: $0) }.filter { $0.t >= -30 }
         let maxData = points.map { max($0.s.distance, $0.s.background ?? 0) }.max() ?? 0
         let yMax = max(8, (maxData + 0.5).rounded(.up))

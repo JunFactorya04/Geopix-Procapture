@@ -37,7 +37,7 @@ extension CameraTransport {
 }
 
 extension CameraModel {
-    static let keptPhotos = 40
+    static let keptPhotos = 60
 
     /// Reads `connection` so views refresh when a camera connects or drops.
     var canBrowseCard: Bool { connection == .connected && (transport?.canBrowseCard ?? false) }

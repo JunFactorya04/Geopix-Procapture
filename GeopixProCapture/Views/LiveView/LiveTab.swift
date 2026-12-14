@@ -1,0 +1,300 @@
+import SwiftUI
+
+/// Live View tab: no camera → find and connect one; one camera → its console; two → the live grid.
+struct LiveTabRoot: View {
+    @Environment(CameraRig.self) private var rig
+    @Environment(BoxStore.self) private var store
+    @State private var showCameras = false
+
+    var body: some View {
+        content
+            .navigationDestination(for: UUID.self) { id in
+                if let slot = rig.slots.first(where: { $0.id == id }) {
+                    CameraConsole(slot: slot)
+                }
+            }
+            .sheet(isPresented: $showCameras) {
+                NavigationStack { CameraDiscoveryView(inSheet: true) }
+            }
+            .onChange(of: rig.assignedBoxLabels, initial: true) { _, labels in store.watch(labels: labels) }
+            .onChange(of: store.hub.members.count) { _, _ in store.watch(labels: rig.assignedBoxLabels) }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch rig.slots.count {
+        case 0:
+            CameraDiscoveryView(inSheet: false)
+        case 1:
+            CameraConsole(slot: rig.slots[0], onCameras: { showCameras = true })
+        default:
+            CameraGridView(onCameras: { showCameras = true })
+        }
+    }
+}
+
+// MARK: - Discovery
+
+/// Finds Canon (CCAPI) and Sony (PTP-IP) cameras on the phone's network, lists recently used ones,
+/// and offers adding by IP or the demo camera.
+struct CameraDiscoveryView: View {
+    @Environment(CameraRig.self) private var rig
+    @Environment(\.dismiss) private var dismiss
+    let inSheet: Bool
+    @State private var scanner = CameraScanner()
+    @State private var showManual = false
+
+    private var available: [CameraEntry] { scanner.found.filter { !rig.isConnected($0) } }
+
+    var body: some View {
+        List {
+            Section { DiscoveryHeader(scanner: scanner) }
+
+            if inSheet && !rig.slots.isEmpty {
+                Section("Connected") {
+                    ForEach(rig.slots) { slot in
+                        HStack(spacing: 12) {
+                            CameraIcon(brand: slot.entry?.cameraBrand, online: !slot.isOffline)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(slot.title).font(.body.weight(.semibold))
+                                Text(slot.entry?.detail ?? "Built-in demo lens").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Disconnect", role: .destructive) { rig.remove(slot) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                if available.isEmpty {
+                    HStack(spacing: 12) {
+                        if scanner.scanning { ProgressView() } else { Image(systemName: "camera.badge.ellipsis").foregroundStyle(.secondary) }
+                        Text(scanner.scanning ? "Looking for cameras…" : "No camera found yet. Turn on the camera's remote function and join this network.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                }
+                ForEach(available) { entry in
+                    CameraRow(entry: entry, status: "Ready to connect", online: true, connectDisabled: rig.isFull) {
+                        connect(entry)
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Available")
+                    Spacer()
+                    Text("\(available.count) found · up to \(CameraRig.maxCameras) at once").textCase(nil)
+                }
+            }
+
+            Section {
+                Button {
+                    showManual = true
+                } label: {
+                    Label("Add camera by IP", systemImage: "plus.circle")
+                }
+                .disabled(rig.isFull)
+                Button {
+                    rig.addDemo()
+                    if inSheet { dismiss() }
+                } label: {
+                    Label("Try the demo camera", systemImage: "play.circle")
+                }
+                .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
+            }
+
+            if !rig.recents.isEmpty {
+                Section("Recently used") {
+                    ForEach(rig.recents) { entry in
+                        let online = scanner.found.contains { $0.id == entry.id }
+                        CameraRow(entry: entry, status: rig.isConnected(entry) ? "Connected" : (online ? "Online" : "Offline"),
+                                  online: online, connectDisabled: rig.isFull || rig.isConnected(entry)) {
+                            connect(entry)
+                        }
+                        .swipeActions {
+                            Button("Forget", role: .destructive) { rig.forget(entry) }
+                        }
+                    }
+                }
+            }
+
+            if scanner.network?.isBoxWiFi == true {
+                Section {
+                    Label("This phone is on the box's GEOPIX WiFi. Live view will be slow there: use the iPhone hotspot or a router for the cameras. The box stays linked over Bluetooth.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            Section {
+                CopyLogButton()
+            } footer: {
+                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Cameras used before reconnect by themselves.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(inSheet ? "Cameras" : "Live View")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    scanner.scan()
+                } label: {
+                    Label("Search again", systemImage: "arrow.clockwise")
+                }
+                .disabled(scanner.scanning)
+            }
+            if inSheet {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .refreshable { scanner.scan() }
+        .task {
+            while !Task.isCancelled {
+                scanner.scan()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+        .onDisappear { scanner.stop() }
+        .onChange(of: scanner.found) { _, found in
+            if !inSheet { rig.autoConnect(found) }
+        }
+        .sheet(isPresented: $showManual) {
+            ManualCameraSheet { entry in connect(entry) }
+        }
+    }
+
+    private func connect(_ entry: CameraEntry) {
+        rig.connect(entry)
+        if inSheet { dismiss() }
+    }
+}
+
+private struct DiscoveryHeader: View {
+    let scanner: CameraScanner
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle().fill(Color.accentColor.opacity(0.15))
+                Image(systemName: "dot.radiowaves.left.and.right")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .symbolEffect(.variableColor.iterative, isActive: scanner.scanning)
+            }
+            .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Camera discovery").font(.headline)
+                if let net = scanner.network {
+                    Label(net.title, systemImage: net.isHotspot ? "personalhotspot" : "wifi")
+                        .font(.subheadline)
+                } else {
+                    Label("Not on WiFi. Turn on Personal Hotspot or join the cameras' router.", systemImage: "wifi.slash")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Text(scanner.scanning ? "Searching for Canon CCAPI and Sony PTP-IP…" : "Searches every 15 s. Pull down to search now.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct CameraIcon: View {
+    let brand: CameraBrand?
+    let online: Bool
+
+    var body: some View {
+        Image(systemName: brand == nil ? "camera.aperture" : "camera.fill")
+            .font(.title3)
+            .frame(width: 48, height: 40)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .foregroundStyle(online ? Color.primary : Color.secondary)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CameraRow: View {
+    let entry: CameraEntry
+    let status: String
+    let online: Bool
+    let connectDisabled: Bool
+    let onConnect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CameraIcon(brand: entry.cameraBrand, online: online)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name.isEmpty ? "\(entry.brand) camera" : entry.name).font(.body.weight(.semibold))
+                Text(entry.detail).font(.caption).foregroundStyle(.secondary)
+                Label(status, systemImage: "circle.fill")
+                    .labelStyle(StatusLabelStyle(color: online ? .green : .secondary))
+                    .font(.caption)
+            }
+            Spacer(minLength: 8)
+            Button("Connect", action: onConnect)
+                .buttonStyle(.bordered)
+                .tint(.accentColor)
+                .disabled(connectDisabled)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct StatusLabelStyle: LabelStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 6)).foregroundStyle(color)
+            configuration.title.foregroundStyle(color == .green ? Color.green : Color.secondary)
+        }
+    }
+}
+
+/// Maker + IP, for cameras the scan can't see (another subnet, Sony Wi-Fi Direct).
+struct ManualCameraSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("camera.brand") private var brandRaw = CameraBrand.canon.rawValue
+    @AppStorage("camera.host") private var host = ""
+    let onConnect: (CameraEntry) -> Void
+
+    var body: some View {
+        let brand = CameraBrand(rawValue: brandRaw) == .sony ? CameraBrand.sony : .canon
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Maker", selection: $brandRaw) {
+                        Text("Canon").tag(CameraBrand.canon.rawValue)
+                        Text("Sony").tag(CameraBrand.sony.rawValue)
+                    }
+                    .pickerStyle(.segmented)
+                    TextField(brand == .sony ? "Camera IP (empty = \(SonyPTPTransport.defaultHost))" : "Camera IP, e.g. 172.20.10.3", text: $host)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } footer: {
+                    Text(brand == .sony
+                         ? "Sony Alpha: Network › Transfer/Remote › PC Remote Function › PC Remote On. Wi-Fi Direct: join the camera's DIRECT-… WiFi and leave the IP empty. Access Point: camera and phone on the same hotspot or router, type the camera's IP. Turn Access Authen. off, or accept the request on the camera."
+                         : "Canon EOS with CCAPI activated: Network › Connect to the same hotspot or router as this phone, turn on CCAPI, then type the IP the camera shows.")
+                }
+            }
+            .navigationTitle("Add camera")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Connect") {
+                        onConnect(CameraEntry(brand: brand.rawValue, host: host.trimmingCharacters(in: .whitespaces), name: ""))
+                        dismiss()
+                    }
+                    .disabled(brand == .canon && host.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

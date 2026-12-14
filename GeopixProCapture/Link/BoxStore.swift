@@ -76,6 +76,9 @@ final class BoxStore {
     @ObservationIgnored private var backoff: TimeInterval = 1
     @ObservationIgnored private var reconnectAt: Date?
     @ObservationIgnored private var lastMemberHi: [Int: Date] = [:]
+    @ObservationIgnored private var lastStatus: [Int: Date] = [:]
+    /// Member boxes whose live status is wanted besides the current one (boxes assigned to cameras).
+    @ObservationIgnored private var watched: Set<Int> = []
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -98,6 +101,23 @@ final class BoxStore {
     /// A member is reachable when the hub says so; the hub is reachable while the link is live.
     func isOnline(_ index: Int) -> Bool {
         index == 0 ? isLive : (hub.members.first { $0.slot == index }?.online ?? false)
+    }
+
+    /// Box index for a label: 0 for the hub, else the Box Link slot; nil when no such box is known.
+    func index(ofLabel label: String) -> Int? {
+        if label == self.label(of: 0) { return 0 }
+        return hub.members.first { $0.label == label }?.slot
+    }
+
+    /// Labels of the hub and its members, in order (A, B, C …).
+    var knownLabels: [String] {
+        guard hub.hasSnapshot || isDemo else { return [] }
+        return [label(of: 0)] + hub.members.map(\.label)
+    }
+
+    /// Keeps the live status (distance, detect) of these boxes coming, e.g. the boxes assigned to cameras.
+    func watch(labels: Set<String>) {
+        watched = Set(labels.compactMap { index(ofLabel: $0) }.filter { $0 > 0 })
     }
 
     func isPending(_ key: String, box index: Int? = nil) -> Bool {
@@ -352,7 +372,7 @@ final class BoxStore {
         if isDemo {
             demoTick += 1
             let fast = ["TRAIL MODE", "MULTI BOX"].contains(box.mode)
-            if fast || demoTick % 2 == 0 { demoBox?.tick(current: current) }
+            if fast || demoTick % 2 == 0 { demoBox?.tick(current: current, watched: watched) }
             lastRx = now
         } else if link == .live {
             if now.timeIntervalSince(lastPing) >= Self.pingInterval {
@@ -367,6 +387,13 @@ final class BoxStore {
             if current > 0, !(boxes[current]?.hasSnapshot ?? false), isOnline(current),
                now.timeIntervalSince(lastMemberHi[current] ?? .distantPast) >= Self.memberHiInterval {
                 requestMemberSnapshot(current)
+            }
+            // Boxes assigned to cameras: ask again when a member's status has gone quiet.
+            for index in watched where index != current && isOnline(index) {
+                let quiet = now.timeIntervalSince(lastStatus[index] ?? .distantPast) > 3
+                if quiet, now.timeIntervalSince(lastMemberHi[index] ?? .distantPast) >= Self.memberHiInterval {
+                    requestMemberSnapshot(index)
+                }
             }
         }
         if !isDemo, !socketOpen {
@@ -405,6 +432,7 @@ final class BoxStore {
             var s = boxes[index] ?? BoxState()
             s.applyStatus(msg)
             boxes[index] = s
+            lastStatus[index] = Date()
             recordSample(index, s)
             if index == 0 { refreshLiveActivity() }
         case "cfg":

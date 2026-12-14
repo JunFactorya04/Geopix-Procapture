@@ -5,7 +5,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save photos from your camera to your library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Geopix finds your Geopix box on your WiFi network, or on the box's own WiFi, to show live status and change its settings.</string>
+	<string>Geopix finds your Geopix box and your Canon or Sony cameras on your WiFi, iPhone hotspot or the box's own WiFi, to show live view, change camera settings and show the box's status.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>

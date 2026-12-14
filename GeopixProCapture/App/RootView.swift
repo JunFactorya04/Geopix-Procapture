@@ -27,8 +27,11 @@ struct RootView: View {
     @AppStorage("place.tab") private var savedTab = AppTab.dashboard.rawValue
     @AppStorage("place.detail") private var savedDetail = ""
     @State private var nav = Navigator()
-    @State private var camera = CameraModel()
+    @State private var rig = CameraRig()
+    /// Only a stand-in: every camera screen injects its own camera's model.
+    @State private var fallbackCamera = CameraModel()
     @State private var restored = false
+    @Environment(\.scenePhase) private var scenePhase
     @Namespace private var zoom
 
     var body: some View {
@@ -54,7 +57,7 @@ struct RootView: View {
             .tag(AppTab.control)
 
             NavigationStack {
-                LiveViewScreen()
+                LiveTabRoot()
             }
             .tabItem { Label("Live View", systemImage: "camera.viewfinder") }
             .tag(AppTab.live)
@@ -66,7 +69,8 @@ struct RootView: View {
             .tag(AppTab.device)
         }
         .environment(nav)
-        .environment(camera)
+        .environment(rig)
+        .environment(fallbackCamera)
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
@@ -78,6 +82,13 @@ struct RootView: View {
             }
         }
         .onChange(of: nav.tab) { _, t in savedTab = t.rawValue }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: rig.appBecameActive()
+            case .background: rig.appEnteredBackground()
+            default: break
+            }
+        }
     }
 
     /// Tapping Control while already on Control returns to the grid.
