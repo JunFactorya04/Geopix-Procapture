@@ -420,8 +420,19 @@ final class SimulatedCameraTransport: CameraTransport {
 
     init(model: CameraModel) { self.model = model }
 
-    func start() { render() }
-    func stop() {}
+    private var loop: Task<Void, Never>?
+    private var lastFrame: (focus: Double, image: UIImage)?
+
+    /// Frames keep coming like a real live view (~15 fps), so the fps readout is real too.
+    func start() {
+        loop = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.render()
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+    }
+    func stop() { loop?.cancel() }
 
     func focusStep(_ step: CameraModel.FocusStep) {
         move(by: Double(step.delta < 0 ? -step.weight : step.weight) * 0.003)
@@ -452,8 +463,13 @@ final class SimulatedCameraTransport: CameraTransport {
             try? await Task.sleep(for: .milliseconds(60))
             guard let self, let model = self.model else { return }
             self.queued = false
-            if let cg = CameraModel.renderDemoScene(focus: model.focusPosition, scale: 1024 / 360) {
-                model.showFrame(UIImage(cgImage: cg))
+            // Same focus as the last frame: resend it (a camera streams even when nothing changes).
+            if let last = self.lastFrame, last.focus == model.focusPosition {
+                model.showFrame(last.image)
+            } else if let cg = CameraModel.renderDemoScene(focus: model.focusPosition, scale: 1024 / 360) {
+                let image = UIImage(cgImage: cg)
+                self.lastFrame = (model.focusPosition, image)
+                model.showFrame(image)
             }
         }
     }

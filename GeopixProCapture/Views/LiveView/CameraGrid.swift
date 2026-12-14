@@ -8,7 +8,7 @@ struct CameraGridView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 ForEach(rig.slots) { slot in
                     CameraTile(slot: slot)
                 }
@@ -47,7 +47,7 @@ private struct CameraTile: View {
     var body: some View {
         let camera = slot.model
         let badge = detectBadge(slot: slot, store: store)
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
                 Circle().fill(slot.isOffline ? Color.red : (camera.connection == .connecting ? Color.orange : Color.green))
                     .frame(width: 8, height: 8)
@@ -65,12 +65,13 @@ private struct CameraTile: View {
                         Image(systemName: "slider.horizontal.3")
                         Text("Controls").font(.caption2.weight(.bold))
                     }
-                    .frame(width: 64, height: 44)
+                    .frame(width: 64, height: 40)
                 }
                 .buttonStyle(.bordered)
                 .tint(.primary)
             }
             Viewfinder(badge: badge, onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
+                .frame(maxHeight: 176)
             HStack(spacing: 8) {
                 Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps))
                     .font(.caption.weight(.bold).monospacedDigit())
@@ -79,20 +80,20 @@ private struct CameraTile: View {
                     camera.magnification = camera.magnification > 1 ? 1 : 2
                 } label: {
                     Label(camera.magnification > 1 ? "×2" : "Zoom", systemImage: "plus.magnifyingglass").font(.caption.weight(.bold))
-                        .frame(minHeight: 32)
+                        .fixedSize().frame(minHeight: 32)
                 }
                 .buttonStyle(.bordered).tint(.primary)
                 Button {
                     camera.autofocusOnce()
                 } label: {
-                    Label("Half press", systemImage: "scope").font(.caption.weight(.bold)).frame(minHeight: 32)
+                    Label("AF", systemImage: "scope").font(.caption.weight(.bold)).fixedSize().frame(minHeight: 32)
                 }
                 .buttonStyle(.bordered).tint(.primary)
                 Spacer(minLength: 0)
                 Button {
                     camera.shoot()
                 } label: {
-                    Label("Shoot", systemImage: "circle.inset.filled").font(.subheadline.weight(.bold)).frame(minHeight: 32)
+                    Label("Shoot", systemImage: "circle.inset.filled").font(.subheadline.weight(.bold)).fixedSize().frame(minHeight: 32)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)

@@ -30,11 +30,11 @@ struct CameraConsole: View {
     var body: some View {
         let camera = slot.model
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 ConsoleStatusLine(slot: slot)
                 Viewfinder(badge: detectBadge(slot: slot, store: store),
                            onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
-                    .frame(maxHeight: 214)
+                    .frame(maxHeight: 184)
                 ShootRow()
                 SettingCells(dial: $dial)
                 CentralDial(target: $dial) { touches += 1 }
@@ -157,12 +157,11 @@ struct ShootRow: View {
                     Image(systemName: "circle.inset.filled").font(.title3)
                     Text("Shoot").font(.caption.weight(.bold))
                 }
-                .frame(maxWidth: .infinity, minHeight: 52)
+                .frame(maxWidth: .infinity, minHeight: 46)
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
             .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
-            .layoutPriority(1)
             .accessibilityLabel("Take a photo")
         }
     }
@@ -177,9 +176,9 @@ private struct ActionTile: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Image(systemName: symbol).font(.body.weight(.semibold))
-                Text(title).font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.caption2.weight(.bold)).lineLimit(1).fixedSize()
             }
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: 46)
         }
         .buttonStyle(.bordered)
         .tint(.primary)
@@ -215,7 +214,7 @@ struct SettingCells: View {
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(t == .peaking && camera.peaking ? camera.peakingColor.color : Color.primary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .background(selected ? Color.accentColor.opacity(0.18) : Color(.secondarySystemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -252,16 +251,16 @@ struct CentralDial: View {
     private static let stepTravel = 0.035
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             header
             if target == .focus {
-                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 46) { delta in
+                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 40) { delta in
                     camera.nudgeFocus(by: delta)
                 }
                 focusButtons
             } else {
                 ValueStrip(options: options, index: index)
-                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 40) { delta in
+                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34) { delta in
                     onTouch()
                     accumulated += delta
                     while accumulated >= Self.stepTravel { accumulated -= Self.stepTravel; move(1, roll: false) }
@@ -270,7 +269,7 @@ struct CentralDial: View {
                 settingButtons
             }
         }
-        .padding(12)
+        .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
         .onChange(of: target) { _, _ in accumulated = 0 }
@@ -284,7 +283,7 @@ struct CentralDial: View {
                     .foregroundStyle(Color.accentColor)
                     .textCase(.uppercase)
                 Text(target == .focus ? camera.focusDistanceText : current)
-                    .font(.title2.weight(.bold))
+                    .font(.title3.weight(.bold))
                     .monospacedDigit()
                     .contentTransition(.numericText())
                     .lineLimit(1)
@@ -322,7 +321,7 @@ struct CentralDial: View {
                 } label: {
                     Image(systemName: step.symbol)
                         .font(.footnote.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
                 .buttonRepeatBehavior(.enabled)
                 .buttonStyle(.bordered)
@@ -341,7 +340,7 @@ struct CentralDial: View {
         return Button {
             if saved { camera.recall(name) } else { camera.mark(name) }
         } label: {
-            Text(name).font(.footnote.weight(.bold)).frame(maxWidth: .infinity, minHeight: 34)
+            Text(name).font(.footnote.weight(.bold)).frame(maxWidth: .infinity, minHeight: 30)
         }
         .buttonStyle(.bordered)
         .tint(saved ? .purple : .secondary)
@@ -363,7 +362,7 @@ struct CentralDial: View {
                 } label: {
                     Image(systemName: n < 0 ? (n == -1 ? "chevron.left" : "chevron.left.2") : (n == 1 ? "chevron.right" : "chevron.right.2"))
                         .font(.footnote.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
                 .buttonRepeatBehavior(.enabled)
                 .buttonStyle(.bordered)
@@ -454,7 +453,7 @@ struct BoxRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Boxes for this camera").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                 Spacer()
@@ -507,9 +506,8 @@ struct BoxTile: View {
                 if assigned { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.accentColor) }
             }
             if assigned {
-                Text(Self.modeTitle(box.mode)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 Text(status.text).font(.subheadline.weight(.heavy)).foregroundStyle(status.color).lineLimit(1).minimumScaleFactor(0.7)
-                Text(box.distance.map { String(format: "%.2f m · %d", $0, box.shots) } ?? "--")
+                Text(box.distance.map { String(format: "%.2f m · ", $0) + Self.modeTitle(box.mode) } ?? Self.modeTitle(box.mode))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             } else {
@@ -519,8 +517,8 @@ struct BoxTile: View {
                     .padding(.top, 2)
             }
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
         .background(assigned ? Color(.secondarySystemGroupedBackground) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {

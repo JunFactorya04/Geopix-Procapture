@@ -135,7 +135,7 @@ final class CameraRig {
         let model = CameraModel()
         model.loupe = loupe
         model.zebra = loupe
-        let slot = CameraSlot(entry: CameraEntry(brand: name.hasPrefix("Sony") ? "Sony" : "Canon", host: "demo-\(slots.count)", name: name),
+        let slot = CameraSlot(entry: CameraEntry(brand: name.hasPrefix("Sony") ? "Sony" : "Canon", host: "172.20.10.\(slots.count + 3)", name: name),
                               model: model)
         slot.boxes = slots.isEmpty ? ["A"] : ["B"]
         slots.append(slot)
