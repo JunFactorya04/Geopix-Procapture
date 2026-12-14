@@ -148,6 +148,65 @@ final class CameraRig {
         slot.model.connect(brand: entry.cameraBrand, host: entry.host)
     }
 
+    // MARK: Leaving and coming back to the app
+
+    /// iOS freezes sockets soon after the app leaves the screen. Like camera monitor apps we keep
+    /// the link for a short grace (quick app switches stay live), then close it cleanly, and on
+    /// return reopen it straight to the remembered IP with the last frame still on screen.
+    static let backgroundGrace: Duration = .seconds(25)
+    @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var parkTask: Task<Void, Never>?
+    @ObservationIgnored private var parked = false
+
+    private var realSlots: [CameraSlot] { slots.filter { $0.entry != nil && !$0.model.isSimulated } }
+
+    func appEnteredBackground() {
+        guard !realSlots.isEmpty, parkTask == nil else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "GeopixCameras") { [weak self] in
+            MainActor.assumeIsolated { self?.park() }
+        }
+        parkTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.backgroundGrace)
+            guard !Task.isCancelled else { return }
+            self?.park()
+        }
+    }
+
+    private func park() {
+        parkTask?.cancel()
+        parkTask = nil
+        for slot in realSlots { slot.model.suspend() }
+        parked = true
+        endBackgroundTask()
+    }
+
+    func appBecameActive() {
+        parkTask?.cancel()
+        parkTask = nil
+        endBackgroundTask()
+        let wasParked = parked
+        parked = false
+        for slot in realSlots {
+            guard let entry = slot.entry else { continue }
+            if wasParked || slot.isOffline {
+                slot.model.resume(brand: entry.cameraBrand, host: entry.host)
+            } else {
+                // Still "connected" but the socket may have died: give frames a moment, then reopen.
+                Task { [weak slot] in
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard let slot, let entry = slot.entry, slot.model.connection == .connected, !slot.model.isLive else { return }
+                    slot.model.resume(brand: entry.cameraBrand, host: entry.host)
+                }
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
     func remove(_ slot: CameraSlot) {
         slot.model.disconnect()
         slots.removeAll { $0.id == slot.id }

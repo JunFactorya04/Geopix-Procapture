@@ -192,6 +192,7 @@ final class CameraModel {
     /// Transports hand every decoded live-view frame here.
     func showFrame(_ image: UIImage) {
         frame = image
+        lastFrameAt = Date()
         countFrame()
         if analysisEnabled, let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
     }
@@ -300,6 +301,40 @@ final class CameraModel {
         default:
             lastError = "\(brand.rawValue) is not supported yet"
         }
+    }
+
+    /// When the last live-view frame arrived (to spot a link that died while the app was away).
+    @ObservationIgnored private(set) var lastFrameAt: Date?
+    var isSimulated: Bool { transport is SimulatedCameraTransport }
+
+    /// Live means frames are still arriving; a socket that iOS froze in the background stops them.
+    var isLive: Bool {
+        connection == .connected && (lastFrameAt.map { Date().timeIntervalSince($0) < 2 } ?? false)
+    }
+
+    /// App going away for a while: close the session cleanly so the camera accepts us again,
+    /// but keep the last picture and settings on screen.
+    func suspend() {
+        guard !isSimulated, transport != nil else { return }
+        CameraLog.add("Suspend link (app in background)")
+        transport?.stop()
+        transport = nil
+        connection = .connecting
+        fps = 0
+    }
+
+    /// App back on screen: open a new session to the same IP (no scan). The last frame stays
+    /// until the first new one, so the monitor looks live at once.
+    func resume(brand: CameraBrand, host: String) {
+        guard !isSimulated else { return }
+        let keep = (frame, cameraName, marks, focusSteps, remoteOptions)
+        connect(brand: brand, host: host)
+        frame = keep.0
+        cameraName = keep.1
+        marks = keep.2
+        focusSteps = keep.3
+        remoteOptions = keep.4
+        CameraLog.add("Resume link to \(host)")
     }
 
     func disconnect() {
