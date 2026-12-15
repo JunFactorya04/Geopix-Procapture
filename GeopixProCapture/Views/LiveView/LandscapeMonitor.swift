@@ -88,6 +88,8 @@ private struct CloseButton: View {
 
 // MARK: - One camera
 
+/// The picture fills the screen; a thin info bar on top, one row of small setting cells at the
+/// bottom, round AF / MAG keys and the shutter floating on the right.
 private struct SingleLandscape: View {
     @Environment(CameraModel.self) private var camera
     @Environment(BoxStore.self) private var store
@@ -95,81 +97,216 @@ private struct SingleLandscape: View {
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            // Left: close, zoom, AF, last shot.
-            VStack(spacing: 10) {
-                CloseButton(action: onClose)
-                Spacer(minLength: 0)
-                VStack(spacing: 6) {
-                    ZoomButtons(tint: .white, height: 40)
-                }
-                .frame(width: 52)
-                Button { camera.autofocusOnce() } label: {
-                    Text("AF").font(.subheadline.weight(.bold)).frame(width: 52, height: 40)
-                }
-                .buttonStyle(.bordered).tint(.white)
-                .accessibilityLabel("Autofocus once")
-                LastShotButton()
-            }
-            .frame(width: 60)
-            // Middle: the picture, boxes over its bottom-left corner.
-            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true)
-                .overlay(alignment: .topLeading) {
-                    BoxStatusStack(labels: slot.boxes).padding(.leading, 10).padding(.top, 44)
-                }
-            // Right: Photo/Video, settings, shutter.
-            VStack(spacing: 6) {
-                Picker("Capture", selection: Binding(get: { camera.captureMode }, set: { camera.setCaptureMode($0) })) {
-                    Image(systemName: "camera").tag(CameraModel.CaptureMode.photo).accessibilityLabel("Photo")
-                    Image(systemName: "video").tag(CameraModel.CaptureMode.video).accessibilityLabel("Video")
-                }
-                .pickerStyle(.segmented)
-                ForEach([CameraModel.Setting.iso, .aperture, .shutter, .ev, .wb], id: \.self) { s in
-                    SettingMenu(setting: s)
-                }
-                Spacer(minLength: 0)
-                if camera.captureMode == .video {
-                    RecordButton(compact: true)
-                } else {
-                    Button { camera.shoot() } label: {
-                        Circle().fill(Color.white).frame(width: 64, height: 64)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.25), lineWidth: 3).padding(4))
+        ZStack {
+            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true, minimal: true)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                MonitorTopBar(slot: slot)
+                HStack(spacing: 10) {
+                    Spacer()
+                    RoundKey(title: "AF") { camera.autofocusOnce() }
+                        .accessibilityLabel("Autofocus once")
+                    RoundKey(title: camera.magnification > 1 ? "MAG\n\(Int(camera.magnification))×" : "MAG") {
+                        if camera.magnification >= (CameraModel.zoomLevels.last ?? 10) { camera.magnification = 1 } else { camera.zoom(1) }
                     }
-                    .buttonStyle(.plain)
-                    .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
-                    .accessibilityLabel("Take a photo")
+                    .accessibilityLabel("Magnify, now \(Int(camera.magnification)) times")
                 }
+                .padding(.top, 8)
+                Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: 12) {
+                    Spacer()
+                    LastShotButton(size: 40)
+                    MonitorShutter()
+                }
+                .padding(.bottom, 8)
+                MonitorBottomBar(onClose: onClose)
             }
-            .frame(width: 104)
+            .padding(.horizontal, 6)
+            .padding(.bottom, 4)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
     }
 }
 
-/// One setting as a compact button; tapping lists its values.
-private struct SettingMenu: View {
+/// Camera, fps, Photo / REC time, format, focus, shots and the linked boxes, in one thin line.
+private struct MonitorTopBar: View {
     @Environment(CameraModel.self) private var camera
-    let setting: CameraModel.Setting
+    @Environment(BoxStore.self) private var store
+    let slot: CameraSlot
 
     var body: some View {
-        Menu {
-            Picker(setting.rawValue, selection: Binding(get: { camera.settings[setting] ?? 0 },
-                                                        set: { camera.set(setting, index: $0) })) {
-                ForEach(Array(camera.options(setting).enumerated()), id: \.offset) { i, v in Text(v).tag(i) }
+        HStack(spacing: 10) {
+            Text(slot.title).fontWeight(.bold).lineLimit(1)
+            HStack(spacing: 4) {
+                Circle().fill(slot.isOffline ? Color.red : Color.green).frame(width: 7, height: 7)
+                Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps)).monospacedDigit()
             }
-        } label: {
-            HStack {
-                Text(setting.rawValue).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
-                Spacer(minLength: 2)
-                Text(camera.value(setting)).font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(.white)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(width: 70, alignment: .leading)
+            divider
+            if camera.captureMode == .video {
+                HStack(spacing: 4) {
+                    Circle().fill(camera.recording ? Color.red : Color.white.opacity(0.5)).frame(width: 7, height: 7)
+                    if camera.recording { RecordTimer() } else { Text("STBY") }
+                }
+                .foregroundStyle(camera.recording ? Color.red : Color.white)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(camera.recording ? Color.red : Color.orange))
+                Text(camera.movieFormat ?? "Video")
+            } else {
+                Text("PHOTO").foregroundStyle(.orange)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.orange))
+                Text(camera.value(.drive))
             }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 30)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            divider
+            Text(camera.focusMode == .mf ? "MF \(camera.focusDistanceText)" : camera.focusMode.rawValue)
+            if camera.captureMode == .photo {
+                divider
+                Text("\(camera.shots) shots").monospacedDigit()
+            }
+            Spacer(minLength: 6)
+            ForEach(slot.boxes, id: \.self) { label in boxText(label) }
         }
-        .accessibilityLabel("\(setting.rawValue) \(camera.value(setting))")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.white)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(.black.opacity(0.6), in: UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10))
+    }
+
+    private var divider: some View { Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 12) }
+
+    private func boxText(_ label: String) -> some View {
+        let index = store.index(ofLabel: label)
+        let online = index.map { store.isOnline($0) } ?? false
+        let box = index.map { store.state($0) } ?? BoxState()
+        let status = BoxTile.status(found: index != nil, online: online, box: box)
+        return HStack(spacing: 4) {
+            Text("Box \(label) · \(BoxTile.modeTitle(box.mode)) ·")
+            Text(status.text).foregroundStyle(status.detect ? Color.orange : status.color)
+            if box.running { Text("· \(box.shots)").monospacedDigit() }
+        }
+    }
+}
+
+/// White shutter (photo) or a REC / stop key (video).
+private struct MonitorShutter: View {
+    @Environment(CameraModel.self) private var camera
+
+    var body: some View {
+        Button {
+            if camera.captureMode == .video { camera.toggleRecording() } else { camera.shoot() }
+        } label: {
+            ZStack {
+                Circle().strokeBorder(Color.white, lineWidth: 3).frame(width: 60, height: 60)
+                if camera.captureMode == .video {
+                    if camera.recording {
+                        RoundedRectangle(cornerRadius: 4).fill(Color.red).frame(width: 22, height: 22)
+                    } else {
+                        Circle().fill(Color.red).frame(width: 46, height: 46)
+                    }
+                } else {
+                    Circle().fill(Color.white).frame(width: 48, height: 48)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.recording)
+        .accessibilityLabel(camera.captureMode == .video ? (camera.recording ? "Stop recording" : "Start recording") : "Take a photo")
+    }
+}
+
+/// Round outline key over the picture (AF, MAG).
+private struct RoundKey: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .background(.black.opacity(0.25), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// One row of small cells: Back, (REC), exposure, WB, focus, peaking, grid, Photo/Video.
+private struct MonitorBottomBar: View {
+    @Environment(CameraModel.self) private var camera
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onClose) {
+                cell(nil, "‹ Back")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: 70)
+            .accessibilityLabel("Close full screen")
+            if camera.captureMode == .video {
+                Button { camera.toggleRecording() } label: {
+                    VStack(spacing: 0) {
+                        Text("REC").font(.system(size: 8, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                        Group { if camera.recording { RecordTimer() } else { Text("STBY") } }
+                            .font(.caption.weight(.bold)).foregroundStyle(camera.recording ? Color.red : Color.green)
+                    }
+                    .modifier(MonitorCellStyle())
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach([CameraModel.Setting.iso, .aperture, .shutter, .ev, .wb], id: \.self) { s in
+                Menu {
+                    Picker(s.rawValue, selection: Binding(get: { camera.settings[s] ?? 0 }, set: { camera.set(s, index: $0) })) {
+                        ForEach(Array(camera.options(s).enumerated()), id: \.offset) { i, v in Text(v).tag(i) }
+                    }
+                } label: { cell(s.rawValue.uppercased(), camera.value(s)) }
+                .accessibilityLabel("\(s.rawValue) \(camera.value(s))")
+            }
+            Menu {
+                Picker("Focus", selection: Binding(get: { camera.focusMode }, set: { camera.setFocusMode($0) })) {
+                    ForEach(CameraModel.FocusMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: { cell("FOCUS", camera.focusMode.rawValue) }
+            Menu {
+                Button("Off") { camera.peaking = false }
+                ForEach(CameraModel.PeakingColor.allCases, id: \.self) { c in
+                    Button(c.rawValue) { camera.peaking = true; camera.peakingColor = c }
+                }
+            } label: { cell("PEAK", camera.peaking ? camera.peakingColor.rawValue : "Off") }
+            Button { camera.grid.toggle() } label: { cell("GRID", camera.grid ? "ON" : "OFF") }
+                .buttonStyle(.plain)
+                .accessibilityLabel(camera.grid ? "Grid lines on" : "Grid lines off")
+            Menu {
+                Picker("Mode", selection: Binding(get: { camera.captureMode }, set: { camera.setCaptureMode($0) })) {
+                    ForEach(CameraModel.CaptureMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: { cell("MODE", camera.captureMode.rawValue) }
+        }
+        .frame(height: 42)
+    }
+
+    private func cell(_ title: String?, _ value: String) -> some View {
+        VStack(spacing: 0) {
+            if let title { Text(title).font(.system(size: 8, weight: .semibold)).foregroundStyle(.white.opacity(0.6)) }
+            Text(value).font(.caption.weight(.bold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .modifier(MonitorCellStyle())
+    }
+}
+
+private struct MonitorCellStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.11).opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.08)))
     }
 }
 
@@ -182,9 +319,10 @@ private struct SplitPane: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true)
-                .overlay(alignment: .topLeading) {
-                    BoxStatusStack(labels: slot.boxes).padding(.leading, 8).padding(.top, 40)
+            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true, minimal: true)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .bottomLeading) {
+                    BoxStatusStack(labels: slot.boxes).padding(8)
                 }
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {

@@ -120,7 +120,7 @@ struct BluetoothPairSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Label("On the box, open CONNECT › Phone Link. When iOS asks, type the 6-digit code shown on the box.",
+                    Label("On the box, open CONNECT › Connect to App. When iOS asks, type the 6-digit code shown on the box.",
                           systemImage: "info.circle")
                         .font(.subheadline)
                 }

@@ -17,6 +17,14 @@ struct LiveTabRoot: View {
                 NavigationStack { CameraDiscoveryView(inSheet: true) }
             }
             .onChange(of: rig.assignedBoxLabels, initial: true) { _, labels in store.watch(labels: labels) }
+            // A Sony on the USB-C port connects by itself ("plug in and go").
+            .task { if USBCameraBrowser.isAllowed { USBCameraBrowser.shared.start() } }
+            .onChange(of: USBCameraBrowser.shared.found) { old, found in
+                for item in found where !old.contains(item) {
+                    guard let entry = item.entry, entry.cameraBrand == .sony, !rig.isFull, !rig.isConnected(entry) else { continue }
+                    rig.connect(entry)
+                }
+            }
             .onChange(of: store.hub.members.count) { _, _ in store.watch(labels: rig.assignedBoxLabels) }
     }
 
@@ -44,7 +52,9 @@ struct CameraDiscoveryView: View {
     @State private var scanner = CameraScanner()
     @State private var showManual = false
 
-    private var available: [CameraEntry] { scanner.found.filter { !rig.isConnected($0) } }
+    private var available: [CameraEntry] {
+        (USBCameraBrowser.shared.found.compactMap(\.entry) + scanner.found).filter { !rig.isConnected($0) }
+    }
 
     var body: some View {
         List {
@@ -97,13 +107,15 @@ struct CameraDiscoveryView: View {
                     Label("Add camera by IP", systemImage: "plus.circle")
                 }
                 .disabled(rig.isFull)
-                Button {
-                    rig.addDemo()
-                    if inSheet { dismiss() }
-                } label: {
-                    Label("Try the demo camera", systemImage: "play.circle")
+                if DemoMode.launched {
+                    Button {
+                        rig.addDemo()
+                        if inSheet { dismiss() }
+                    } label: {
+                        Label("Try the demo camera", systemImage: "play.circle")
+                    }
+                    .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
                 }
-                .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
             }
 
             if !rig.recents.isEmpty {
@@ -133,7 +145,7 @@ struct CameraDiscoveryView: View {
             Section {
                 CopyLogButton()
             } footer: {
-                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Cameras used before reconnect by themselves.")
+                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Sony by cable: set USB Connection Mode to Remote Shooting and plug it into the iPhone's USB-C port; it connects by itself. Cameras used before reconnect by themselves.")
             }
         }
         .listStyle(.insetGrouped)

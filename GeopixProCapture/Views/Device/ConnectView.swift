@@ -24,7 +24,7 @@ struct ConnectView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    step(1, "Turn the box on and open CONNECT › Phone Link.")
+                    step(1, "Turn the box on and open CONNECT › Connect to App.")
                     step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
                     step(3, "Done. Keep Bluetooth on; the app reconnects by itself whenever the box is near.")
                 }
@@ -47,12 +47,15 @@ struct ConnectView: View {
                 }
                 .secondaryActionStyle()
 
-                Button {
-                    store.startDemo()
-                } label: {
-                    Label("Try the demo box", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
+                // The demo box stays for automated tests and App Review (`-demo`), not in the normal app.
+                if DemoMode.launched {
+                    Button {
+                        store.startDemo()
+                    } label: {
+                        Label("Try the demo box", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
 
                 HStack(spacing: 8) {
                     LinkPill()

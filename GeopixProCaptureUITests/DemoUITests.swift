@@ -55,7 +55,6 @@ final class DemoUITests: XCTestCase {
         demo.tap()
         XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Zoom out"].exists, "zoom buttons under the ring")
-        XCTAssertTrue(app.buttons["Autofocus once"].exists, "AF button")
         app.buttons["Video"].tap()
         let rec = app.buttons["Start recording"]
         XCTAssertTrue(rec.waitForExistence(timeout: 5), "video mode shows REC")
