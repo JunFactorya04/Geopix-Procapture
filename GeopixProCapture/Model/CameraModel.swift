@@ -120,7 +120,9 @@ final class CameraModel {
         var fraction: Float { self == .low ? 0.04 : (self == .mid ? 0.08 : 0.14) }
     }
 
-    var connection: Connection = .demo
+    var connection: Connection = .demo {
+        didSet { if connection == .connected, oldValue != .connected { connectedAt = Date() } }
+    }
     var focusMode: FocusMode = .mf
     /// Demo lens: 0 = closest focus, 1 = infinity.
     var focusPosition: Double = 0.42
@@ -210,8 +212,43 @@ final class CameraModel {
     func showFrame(_ image: UIImage) {
         frame = image
         lastFrameAt = Date()
+        everConnected = true
+        if linkHealth == .reconnecting {
+            CameraLog.add("Live picture back after \(reconnectAttempt) reconnect(s)")
+            linkHealth = .good
+        }
+        reconnectAttempt = 0
         countFrame()
         if analysisEnabled, let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
+    }
+
+    @ObservationIgnored private var decoding = false
+    @ObservationIgnored private var pendingJPEG: Data?
+
+    /// Live-view JPEG from a transport: decoded off the main thread while the next frame is fetched.
+    /// If frames arrive faster than they decode, the older waiting one is dropped (always show the newest).
+    func showJPEG(_ data: Data) {
+        guard !decoding else {
+            pendingJPEG = data
+            return
+        }
+        decoding = true
+        Task { @MainActor [weak self] in
+            let image = await Self.decodeFrame(data)
+            guard let self else { return }
+            self.decoding = false
+            if let image, self.transport != nil { self.showFrame(image) }
+            if let next = self.pendingJPEG {
+                self.pendingJPEG = nil
+                self.showJPEG(next)
+            }
+        }
+    }
+
+    nonisolated static func decodeFrame(_ data: Data) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            UIImage(data: data)?.preparingForDisplay()
+        }.value
     }
 
     private func countFrame() {
@@ -297,14 +334,19 @@ final class CameraModel {
 
     // MARK: Connection
 
-    func connect(brand: CameraBrand, host: String) {
-        disconnect()
+    func connect(brand: CameraBrand, host: String) { connect(brand: brand, host: host, fresh: true) }
+
+    /// `fresh` = the user asked for this camera; false = the app reopening a link it lost or parked.
+    private func connect(brand: CameraBrand, host: String, fresh: Bool) {
+        disconnect(resetRecovery: fresh)
         lastError = nil
         focusSteps = 0
         marks = [:]
         let trimmed = host.trimmingCharacters(in: .whitespaces)
         CameraLog.add("Connect \(brand.rawValue) host \"\(trimmed)\"")
         switch brand {
+        case .canon where trimmed == CameraEntry.usbHost:
+            lastError = "Canon over USB-C is coming next. Use Canon over WiFi (CCAPI) for now."
         case .canon:
             connection = .connecting
             let t = CanonCCAPITransport(host: trimmed, model: self)
@@ -319,8 +361,6 @@ final class CameraModel {
             let t = SonyPTPTransport(usbDevice: PTPUSBClient(device: device), model: self)
             transport = t
             t.start()
-        case .canon where trimmed == CameraEntry.usbHost:
-            lastError = "Canon over USB-C is coming next. Use Canon over WiFi (CCAPI) for now."
         case .sony:
             connection = .connecting
             let t = SonyPTPTransport(host: trimmed, model: self)
@@ -329,6 +369,10 @@ final class CameraModel {
         default:
             lastError = "\(brand.rawValue) is not supported yet"
         }
+        linkBrand = brand
+        linkHost = trimmed
+        openedAt = Date()
+        if transport != nil { startWatchdog() }
     }
 
     /// When the last live-view frame arrived (to spot a link that died while the app was away).
@@ -343,6 +387,11 @@ final class CameraModel {
     /// App going away for a while: close the session cleanly so the camera accepts us again,
     /// but keep the last picture and settings on screen.
     func suspend() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        watchdog?.cancel()
+        watchdog = nil
+        linkHealth = .good
         guard !isSimulated, transport != nil else { return }
         CameraLog.add("Suspend link (app in background)")
         transport?.stop()
@@ -355,17 +404,40 @@ final class CameraModel {
     /// until the first new one, so the monitor looks live at once.
     func resume(brand: CameraBrand, host: String) {
         guard !isSimulated else { return }
+        reconnectAttempt = 0
+        reopen(brand: brand, host: host)
+        CameraLog.add("Resume link to \(host)")
+    }
+
+    /// New session to the same camera, keeping the picture, name, marks and settings on screen.
+    private func reopen(brand: CameraBrand, host: String) {
         let keep = (frame, cameraName, marks, focusSteps, remoteOptions)
-        connect(brand: brand, host: host)
+        connect(brand: brand, host: host, fresh: false)
         frame = keep.0
         cameraName = keep.1
         marks = keep.2
         focusSteps = keep.3
         remoteOptions = keep.4
-        CameraLog.add("Resume link to \(host)")
+        // The camera is gone for now (cable out, …): count it as a failed attempt.
+        if transport == nil { connectionFailed(lastError ?? "camera not found") }
     }
 
-    func disconnect() {
+    func disconnect() { disconnect(resetRecovery: true) }
+
+    private func disconnect(resetRecovery: Bool) {
+        watchdog?.cancel()
+        watchdog = nil
+        if resetRecovery {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectAttempt = 0
+            everConnected = false
+            linkHealth = .good
+            linkBrand = nil
+            suggestCable = false
+        }
+        lastFrameAt = nil
+        lastActivity = nil
         transport?.stop()
         transport = nil
         connection = .demo
@@ -377,9 +449,135 @@ final class CameraModel {
         fps = 0
     }
 
+    /// A transport gave up. A camera that was already showing pictures gets a few quiet retries
+    /// (last picture stays, "Reconnecting" on top) before the slot goes offline.
     func connectionFailed(_ message: String) {
+        if everConnected, linkBrand != nil, !isSimulated, reconnectAttempt < Self.maxReconnects {
+            scheduleReconnect(reason: message)
+            return
+        }
+        if reconnectAttempt > 0 { CameraLog.add("Gave up after \(reconnectAttempt) reconnects: \(message)") }
         disconnect()
         lastError = message
+    }
+
+    // MARK: Link health
+
+    enum LinkHealth: Equatable { case good, weak, reconnecting }
+
+    /// Good, weak (slow or gappy picture) or reconnecting; drives the status dot and hints.
+    var linkHealth: LinkHealth = .good
+    /// Retry number while reconnecting (1…maxReconnects).
+    var reconnectAttempt = 0
+    /// Sony over WiFi has stayed slow for a while: suggest the USB-C cable.
+    var suggestCable = false
+    static let maxReconnects = 4
+    /// No new picture for this long (after pictures were coming) = the link is stuck.
+    static let stallSeconds = 4.0
+    /// First picture after connecting may take longer (camera starts its live view).
+    static let firstFrameSeconds = 10.0
+
+    @ObservationIgnored private var everConnected = false
+    @ObservationIgnored private var linkBrand: CameraBrand?
+    @ObservationIgnored private var linkHost = ""
+    @ObservationIgnored private var connectedAt: Date?
+    @ObservationIgnored private var openedAt: Date?
+    /// A session that has not opened after this long is stuck (cable session that never answers).
+    static let openSeconds = 20.0
+    @ObservationIgnored private var lastActivity: Date?
+    @ObservationIgnored private var transfers = 0
+    @ObservationIgnored private var weakSince: Date?
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+
+    /// Tests: run `t` as if `connect` had made it for this camera.
+    func attachForTesting(_ t: CameraTransport, brand: CameraBrand, host: String) {
+        disconnect()
+        transport = t
+        linkBrand = brand
+        linkHost = host
+        openedAt = Date()
+        connection = .connecting
+    }
+
+    /// A transport pauses live view for a big download (a shot from the card): no stall alarm meanwhile.
+    func beginTransfer() { transfers += 1 }
+
+    func endTransfer() {
+        transfers = max(transfers - 1, 0)
+        lastActivity = Date()
+    }
+
+    /// Status dot colour shared by the console, the grid and the full-screen monitor.
+    func statusColor(offline: Bool) -> Color {
+        if offline { return .red }
+        if isDemo { return .green }
+        if connection == .connecting || linkHealth != .good { return .orange }
+        return .green
+    }
+
+    private func startWatchdog() {
+        watchdog?.cancel()
+        watchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.checkLink()
+            }
+        }
+    }
+
+    /// Once a second: spots a frozen picture (iOS left the camera's WiFi, a read that never came back,
+    /// a hung cable session) and reopens the link instead of leaving a still image on screen.
+    private func checkLink() {
+        guard transport != nil, !isSimulated else { return }
+        let now = Date()
+        if connection == .connecting, let openedAt, now.timeIntervalSince(openedAt) > Self.openSeconds {
+            connectionFailed("the camera did not open a session")
+            return
+        }
+        guard connection == .connected else { return }
+        let since = [lastFrameAt, lastActivity, connectedAt].compactMap { $0 }.max() ?? now
+        let age = now.timeIntervalSince(since)
+        let hadFrame = lastFrameAt.map { $0 >= (connectedAt ?? .distantPast) } ?? false
+        if transfers == 0, age > (hadFrame ? Self.stallSeconds : Self.firstFrameSeconds) {
+            connectionFailed(hadFrame ? "no live picture for \(Int(age)) s" : "the camera sent no live picture")
+            return
+        }
+        if age > 2 { fps = 0 }
+        let weak = hadFrame && (age > 1.5 || fps < 6)
+        if weak {
+            if weakSince == nil { weakSince = now }
+        } else {
+            weakSince = nil
+        }
+        let health: LinkHealth = weak ? .weak : .good
+        if linkHealth != health { linkHealth = health }
+        let cable = linkBrand == .sony && linkHost != CameraEntry.usbHost
+            && (weakSince.map { now.timeIntervalSince($0) > 6 } ?? false)
+        if suggestCable != cable { suggestCable = cable }
+    }
+
+    private func scheduleReconnect(reason: String) {
+        guard let brand = linkBrand else { return }
+        let host = linkHost
+        reconnectAttempt += 1
+        let attempt = reconnectAttempt
+        CameraLog.add("Link lost (\(reason)); reconnect \(attempt)/\(Self.maxReconnects)")
+        watchdog?.cancel()
+        watchdog = nil
+        transport?.stop()
+        transport = nil
+        connection = .connecting
+        linkHealth = .reconnecting
+        fps = 0
+        reconnectTask?.cancel()
+        reconnectTask = Task { @MainActor [weak self] in
+            // 1, 2, 4, 8 s: give iOS time to rejoin the WiFi or the camera time to free its session.
+            try? await Task.sleep(for: .seconds(min(pow(2, Double(attempt - 1)), 8)))
+            guard !Task.isCancelled, let self, self.linkHealth == .reconnecting else { return }
+            self.reopen(brand: brand, host: host)
+        }
     }
 
     // MARK: Focus

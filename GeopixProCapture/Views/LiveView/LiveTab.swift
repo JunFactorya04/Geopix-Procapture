@@ -145,7 +145,7 @@ struct CameraDiscoveryView: View {
             Section {
                 CopyLogButton()
             } footer: {
-                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Sony by cable: set USB Connection Mode to Remote Shooting and plug it into the iPhone's USB-C port; it connects by itself. Cameras used before reconnect by themselves.")
+                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Sony by cable: set USB Connection Mode to Remote Shooting and plug it into the iPhone's USB-C port; it connects by itself. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
             }
         }
         .listStyle(.insetGrouped)

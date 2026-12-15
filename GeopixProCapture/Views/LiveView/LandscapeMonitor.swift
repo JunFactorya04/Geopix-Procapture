@@ -137,7 +137,7 @@ private struct MonitorTopBar: View {
         HStack(spacing: 10) {
             Text(slot.title).fontWeight(.bold).lineLimit(1)
             HStack(spacing: 4) {
-                Circle().fill(slot.isOffline ? Color.red : Color.green).frame(width: 7, height: 7)
+                Circle().fill(camera.statusColor(offline: slot.isOffline)).frame(width: 7, height: 7)
                 Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps)).monospacedDigit()
             }
             .frame(width: 70, alignment: .leading)

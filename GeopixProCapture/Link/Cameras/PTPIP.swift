@@ -108,6 +108,10 @@ final class PTPStream: @unchecked Sendable {
 
     init(host: String, port: UInt16) {
         let params = NWParameters.tcp
+        // Never over cellular: when iOS sees the camera's WiFi has no internet it may route new
+        // traffic to 4G/5G, which looks like a frozen picture. (Not .wifi only: Personal Hotspot
+        // clients sit on a bridge interface.)
+        params.prohibitedInterfaceTypes = [.cellular]
         if let tcp = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcp.noDelay = true
             tcp.connectionTimeout = 6

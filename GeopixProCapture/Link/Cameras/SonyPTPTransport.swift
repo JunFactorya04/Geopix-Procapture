@@ -69,7 +69,7 @@ final class SonyPTPTransport: CameraTransport {
             await refreshProps()
             var lastProps = Date()
             while !Task.isCancelled {
-                await liveFrame()
+                try await liveFrame()
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
                     await refreshProps()
@@ -96,10 +96,22 @@ final class SonyPTPTransport: CameraTransport {
 
     // MARK: Live view
 
-    private func liveFrame() async {
-        guard let r = try? await client.transaction(PTPIP.Op.getObject, params: [Self.liveViewHandle], name: "LiveView", timeout: 4),
-              r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data), let image = UIImage(data: jpeg) else { return }
-        model?.showFrame(image)
+    /// A timeout or a closed socket ends the session (a late answer would put every later reply out
+    /// of step); the camera model then reopens it. A "busy" answer just skips this frame.
+    private func liveFrame() async throws {
+        let r: PTPIPClient.Response
+        do {
+            r = try await client.transaction(PTPIP.Op.getObject, params: [Self.liveViewHandle], name: "LiveView", timeout: 4)
+        } catch let error as PTPError {
+            switch error {
+            case .timeout, .closed: throw error
+            default: return
+            }
+        } catch {
+            return
+        }
+        guard r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data) else { return }
+        model?.showJPEG(jpeg)
     }
 
     // MARK: Settings
@@ -204,7 +216,11 @@ final class SonyPTPTransport: CameraTransport {
     private func fetchNewShots() async {
         guard !fetching else { return }
         fetching = true
-        defer { fetching = false }
+        model?.beginTransfer()
+        defer {
+            fetching = false
+            model?.endTransfer()
+        }
         var got = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
             guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }

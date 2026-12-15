@@ -56,6 +56,10 @@ struct Viewfinder: View {
                     .animation(.snappy, value: camera.focusPoint)
                     .allowsHitTesting(false)
                 if minimal { minimalOverlays } else { overlays }
+                LinkBanner()
+                    .padding(.top, minimal ? 40 : 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
                 if camera.loupe && camera.magnification == 1 {
                     LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
@@ -397,5 +401,30 @@ private struct FrameShape: ViewModifier {
         } else {
             content.aspectRatio(3 / 2, contentMode: .fit)
         }
+    }
+}
+
+/// "Reconnecting" over the kept last picture, or a hint to use the cable when WiFi stays slow.
+private struct LinkBanner: View {
+    @Environment(CameraModel.self) private var camera
+
+    var body: some View {
+        Group {
+            if camera.linkHealth == .reconnecting, camera.frame != nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini).tint(.white)
+                    Text("Reconnecting… \(camera.reconnectAttempt)/\(CameraModel.maxReconnects)").monospacedDigit()
+                }
+            } else if camera.suggestCable {
+                Label("Weak WiFi. A USB-C cable gives a steadier picture.", systemImage: "cable.connector")
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(.black.opacity(0.6), in: Capsule())
+        .opacity(camera.linkHealth == .reconnecting && camera.frame != nil || camera.suggestCable ? 1 : 0)
+        .animation(.easeInOut(duration: 0.2), value: camera.linkHealth)
+        .accessibilityElement(children: .combine)
     }
 }

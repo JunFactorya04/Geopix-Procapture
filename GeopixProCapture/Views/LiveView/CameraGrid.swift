@@ -54,7 +54,7 @@ private struct CameraTile: View {
         let badge = detectBadge(slot: slot, store: store)
         VStack(spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
-                Circle().fill(slot.isOffline ? Color.red : (camera.connection == .connecting ? Color.orange : Color.green))
+                Circle().fill(camera.statusColor(offline: slot.isOffline))
                     .frame(width: 8, height: 8)
                     .padding(.top, 6)
                 VStack(alignment: .leading, spacing: 2) {
