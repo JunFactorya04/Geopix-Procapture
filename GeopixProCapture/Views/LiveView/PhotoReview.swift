@@ -3,6 +3,7 @@ import SwiftUI
 /// Last shot next to the shutter, like the Camera app; tap to review.
 struct LastShotButton: View {
     @Environment(CameraModel.self) private var camera
+    var size: CGFloat = 52
     // `-demoReview` opens the review straight away (screenshots).
     @State private var showReview = UserDefaults.standard.bool(forKey: "demoReview")
 
@@ -24,7 +25,7 @@ struct LastShotButton: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 52, height: 52)
+            .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
             .animation(.snappy, value: camera.photos.last?.id)

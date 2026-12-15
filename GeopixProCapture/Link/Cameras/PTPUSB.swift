@@ -12,7 +12,7 @@ import ImageCaptureCore
 final class USBCameraBrowser {
     static let shared = USBCameraBrowser()
     /// Not in the demo / UI tests / screenshots: the permission prompt would cover the screen.
-    static var isAllowed: Bool { !ProcessInfo.processInfo.arguments.contains("-demo") }
+    static var isAllowed: Bool { !DemoMode.launched }
 
     struct Found: Identifiable, Equatable {
         let id: String
@@ -258,4 +258,9 @@ enum PTPChannel: Sendable {
         case .usb(let c): await c.close()
         }
     }
+}
+
+/// `-demo` launch argument: automated tests, CI screenshots and App Review. The normal app has no demo.
+enum DemoMode {
+    static let launched = ProcessInfo.processInfo.arguments.contains("-demo")
 }

@@ -41,14 +41,17 @@ struct CameraConsole: View {
         GeometryReader { geo in
             let height = max(geo.size.height, Self.minimumHeight)
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: 6) {
                     ConsoleStatusLine(slot: slot)
                     Viewfinder(badge: detectBadge(slot: slot, store: store),
                                onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil,
                                fill: true)
                         .frame(maxHeight: .infinity)
-                    ShootRow()
-                    SettingCells(dial: $dial)
+                    HStack(spacing: 5) {
+                        SettingCells(dial: $dial)
+                        ShootKey()
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     CentralDial(target: $dial) { touches += 1 }
                     BoxRow(slot: slot)
                 }
@@ -78,6 +81,9 @@ struct CameraConsole: View {
                     }
                     Toggle(isOn: Binding(get: { camera.peaking }, set: { camera.peaking = $0 })) {
                         Label("Focus peaking", systemImage: "scope")
+                    }
+                    Toggle(isOn: Binding(get: { camera.grid }, set: { camera.grid = $0 })) {
+                        Label("Grid lines", systemImage: "grid")
                     }
                     Toggle(isOn: Binding(get: { camera.zebra }, set: { camera.zebra = $0 })) {
                         Label("Zebra", systemImage: "line.diagonal")
@@ -161,10 +167,9 @@ private struct ConsoleStatusLine: View {
             .frame(width: 150)
             .controlSize(.small)
             Spacer(minLength: 4)
-            Text("\(camera.shots)")
-                .monospacedDigit()
+            // Last shot: tap to review (the shot count is on the picture).
+            LastShotButton(size: 32)
                 .frame(width: 74, alignment: .trailing)
-                .accessibilityLabel("\(camera.shots) shots")
         }
         .font(.caption.weight(.semibold))
     }
@@ -178,63 +183,6 @@ private struct ConsoleStatusLine: View {
 
 // MARK: - Shutter row
 
-/// Last shot · AF (focus once, like half-pressing the shutter) · Shoot, or REC in video.
-struct ShootRow: View {
-    @Environment(CameraModel.self) private var camera
-
-    var body: some View {
-        HStack(spacing: 8) {
-            LastShotButton()
-            ActionTile(symbol: "scope", title: "AF") { camera.autofocusOnce() }
-                .accessibilityLabel("Autofocus once")
-            if camera.captureMode == .video {
-                RecordButton()
-            } else {
-                Button {
-                    camera.shoot()
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "circle.inset.filled").font(.title3)
-                        Text("Shoot").font(.caption.weight(.bold))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
-                .accessibilityLabel("Take a photo")
-            }
-        }
-    }
-}
-
-/// Video: REC starts, the same button shows the running time and stops.
-struct RecordButton: View {
-    @Environment(CameraModel.self) private var camera
-    var compact = false
-
-    var body: some View {
-        Button {
-            camera.toggleRecording()
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: camera.recording ? "stop.fill" : "record.circle").font(.title3)
-                if camera.recording {
-                    RecordTimer().font(.caption.weight(.bold))
-                } else {
-                    Text("REC").font(.caption.weight(.bold))
-                }
-            }
-            .frame(maxWidth: compact ? nil : .infinity, minHeight: 46)
-            .frame(width: compact ? 64 : nil)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(camera.recording ? Color(.darkGray) : .red)
-        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.recording)
-        .accessibilityLabel(camera.recording ? "Stop recording" : "Start recording")
-    }
-}
-
 /// mm:ss since recording started (fixed width digits).
 struct RecordTimer: View {
     @Environment(CameraModel.self) private var camera
@@ -247,21 +195,32 @@ struct RecordTimer: View {
     }
 }
 
-private struct ActionTile: View {
-    let symbol: String
-    let title: String
-    let action: () -> Void
+/// Shoot (photo) or REC (video) as a tall key at the end of the setting cells.
+struct ShootKey: View {
+    @Environment(CameraModel.self) private var camera
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: symbol).font(.body.weight(.semibold))
-                Text(title).font(.caption2.weight(.bold)).lineLimit(1).fixedSize()
+        Button {
+            if camera.captureMode == .video { camera.toggleRecording() } else { camera.shoot() }
+        } label: {
+            VStack(spacing: 4) {
+                if camera.captureMode == .video {
+                    Image(systemName: camera.recording ? "stop.fill" : "record.circle").font(.title2)
+                    if camera.recording { RecordTimer().font(.caption.weight(.bold)) } else { Text("REC").font(.caption.weight(.bold)) }
+                } else {
+                    Image(systemName: "circle.inset.filled").font(.title2)
+                    Text("Shoot").font(.caption.weight(.bold))
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .foregroundStyle(.white)
+            .frame(width: 72)
+            .frame(maxHeight: .infinity)
+            .background(camera.recording ? Color(.darkGray) : Color.red, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.bordered)
-        .tint(.primary)
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.recording)
+        .accessibilityLabel(camera.captureMode == .video ? (camera.recording ? "Stop recording" : "Start recording") : "Take a photo")
     }
 }
 
@@ -279,7 +238,7 @@ struct SettingCells: View {
     }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
             ForEach(targets, id: \.self) { t in
                 let selected = dial == t
                 Button {
@@ -298,7 +257,7 @@ struct SettingCells: View {
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(t == .peaking && camera.peaking ? camera.peakingColor.color : Color.primary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .background(selected ? Color.accentColor.opacity(0.18) : Color(.secondarySystemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)

@@ -107,13 +107,15 @@ struct CameraDiscoveryView: View {
                     Label("Add camera by IP", systemImage: "plus.circle")
                 }
                 .disabled(rig.isFull)
-                Button {
-                    rig.addDemo()
-                    if inSheet { dismiss() }
-                } label: {
-                    Label("Try the demo camera", systemImage: "play.circle")
+                if DemoMode.launched {
+                    Button {
+                        rig.addDemo()
+                        if inSheet { dismiss() }
+                    } label: {
+                        Label("Try the demo camera", systemImage: "play.circle")
+                    }
+                    .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
                 }
-                .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
             }
 
             if !rig.recents.isEmpty {

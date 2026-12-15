@@ -47,12 +47,15 @@ struct ConnectView: View {
                 }
                 .secondaryActionStyle()
 
-                Button {
-                    store.startDemo()
-                } label: {
-                    Label("Try the demo box", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
+                // The demo box stays for automated tests and App Review (`-demo`), not in the normal app.
+                if DemoMode.launched {
+                    Button {
+                        store.startDemo()
+                    } label: {
+                        Label("Try the demo box", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
                 }
-                .buttonStyle(.borderless)
 
                 HStack(spacing: 8) {
                     LinkPill()

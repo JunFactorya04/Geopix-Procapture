@@ -10,6 +10,8 @@ struct Viewfinder: View {
     var onReconnect: (() -> Void)? = nil
     /// Take all the room the parent gives (picture cropped to fill) instead of a fixed 3:2 frame.
     var fill = false
+    /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
+    var minimal = false
 
     var body: some View {
         GeometryReader { geo in
@@ -53,7 +55,7 @@ struct Viewfinder: View {
                     .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
                     .animation(.snappy, value: camera.focusPoint)
                     .allowsHitTesting(false)
-                overlays
+                if minimal { minimalOverlays } else { overlays }
                 if camera.loupe && camera.magnification == 1 {
                     LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
                         .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: 92)
@@ -70,7 +72,7 @@ struct Viewfinder: View {
             )
         }
         .modifier(FrameShape(fill: fill))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: minimal ? 0 : 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.orange, lineWidth: badge == nil ? 0 : 3)
@@ -80,6 +82,30 @@ struct Viewfinder: View {
         .modifier(ShutterFlash(trigger: camera.flash))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Live view. Focus \(camera.focusDistanceText). Tap to move the focus point.")
+    }
+
+    /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.
+    private var minimalOverlays: some View {
+        VStack(alignment: .leading) {
+            if camera.showHistogram {
+                HistogramView(histogram: camera.assist.histogram, compact: true)
+                    .frame(width: 110, height: 54)
+            }
+            Spacer()
+            if camera.captureMode == .video, camera.cameraInMovieMode == false {
+                Label("Turn the camera's mode dial to Movie", systemImage: "video.slash")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .foregroundStyle(.black)
+                    .background(Color.yellow, in: Capsule())
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 60)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.top, 34)
+        .padding(.leading, 10)
+        .allowsHitTesting(false)
     }
 
     private var overlays: some View {
@@ -198,7 +224,7 @@ private struct GridOverlay: View {
                 p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height))
                 p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
             }
-            ctx.stroke(p, with: .color(.white.opacity(0.35)), lineWidth: 0.75)
+            ctx.stroke(p, with: .color(.white.opacity(0.5)), lineWidth: 1)
         }
     }
 }
