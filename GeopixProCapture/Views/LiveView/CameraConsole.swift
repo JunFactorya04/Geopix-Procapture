@@ -174,11 +174,7 @@ private struct ConsoleStatusLine: View {
         .font(.caption.weight(.semibold))
     }
 
-    private var fpsColor: Color {
-        if slot.isOffline { return .red }
-        if camera.connection == .connecting { return .orange }
-        return camera.isDemo || camera.fps >= 8 ? .green : .orange
-    }
+    private var fpsColor: Color { camera.statusColor(offline: slot.isOffline) }
 }
 
 // MARK: - Shutter row

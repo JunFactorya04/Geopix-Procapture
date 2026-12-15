@@ -1,0 +1,94 @@
+import XCTest
+import UIKit
+@testable import GeopixProCapture
+
+@MainActor
+final class LinkRecoveryTests: XCTestCase {
+    private final class StubTransport: CameraTransport {
+        var stopped = false
+        func start() {}
+        func stop() { stopped = true }
+        func focusStep(_ step: CameraModel.FocusStep) {}
+        func focusNudge(_ delta: Double) {}
+        func setFocusMode(_ mode: CameraModel.FocusMode) {}
+        func set(_ setting: CameraModel.Setting, value: String) {}
+        func halfPress() {}
+        func shoot(autofocus: Bool) {}
+        var canBrowseCard: Bool { false }
+        func listCard(limit: Int) async throws -> [CardFile] { [] }
+        func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data { Data() }
+        func setMovieMode(_ on: Bool) {}
+        func record(_ start: Bool) {}
+    }
+
+    private func pixel() -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { ctx in
+            UIColor.gray.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+    }
+
+    func testFailureBeforeAnyPictureShowsTheError() {
+        let model = CameraModel()
+        model.attachForTesting(StubTransport(), brand: .sony, host: "192.168.122.1")
+        model.connectionFailed("refused")
+        XCTAssertEqual(model.lastError, "refused")
+        XCTAssertEqual(model.connection, .demo)
+        XCTAssertEqual(model.linkHealth, .good)
+    }
+
+    func testLostLinkKeepsThePictureAndRetries() {
+        let model = CameraModel()
+        let stub = StubTransport()
+        model.attachForTesting(stub, brand: .sony, host: "192.168.122.1")
+        model.connection = .connected
+        model.showFrame(pixel())
+        model.connectionFailed("timeout")
+        XCTAssertEqual(model.linkHealth, .reconnecting)
+        XCTAssertEqual(model.reconnectAttempt, 1)
+        XCTAssertEqual(model.connection, .connecting)
+        XCTAssertNotNil(model.frame, "the last picture stays while reconnecting")
+        XCTAssertNil(model.lastError)
+        XCTAssertTrue(stub.stopped)
+        model.disconnect()
+    }
+
+    func testGivesUpAfterMaxRetries() {
+        let model = CameraModel()
+        model.attachForTesting(StubTransport(), brand: .canon, host: "192.168.1.20")
+        model.connection = .connected
+        model.showFrame(pixel())
+        model.reconnectAttempt = CameraModel.maxReconnects
+        model.connectionFailed("unreachable")
+        XCTAssertEqual(model.lastError, "unreachable")
+        XCTAssertEqual(model.connection, .demo)
+    }
+
+    func testPictureBackClearsReconnecting() {
+        let model = CameraModel()
+        model.attachForTesting(StubTransport(), brand: .sony, host: "192.168.122.1")
+        model.connection = .connected
+        model.showFrame(pixel())
+        model.connectionFailed("timeout")
+        model.attachForTesting(StubTransport(), brand: .sony, host: "192.168.122.1")
+        // attachForTesting is a fresh connect; mimic the reopen keeping the recovery state instead.
+        model.connection = .connected
+        model.linkHealth = .reconnecting
+        model.showFrame(pixel())
+        XCTAssertEqual(model.linkHealth, .good)
+        XCTAssertEqual(model.reconnectAttempt, 0)
+        model.disconnect()
+    }
+
+    func testStatusColour() {
+        let model = CameraModel()
+        XCTAssertEqual(model.statusColor(offline: true), .red)
+        model.attachForTesting(StubTransport(), brand: .sony, host: "x")
+        XCTAssertEqual(model.statusColor(offline: false), .orange)
+        model.connection = .connected
+        XCTAssertEqual(model.statusColor(offline: false), .green)
+        model.linkHealth = .weak
+        XCTAssertEqual(model.statusColor(offline: false), .orange)
+        model.disconnect()
+    }
+}

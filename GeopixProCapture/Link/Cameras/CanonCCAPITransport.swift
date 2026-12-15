@@ -68,7 +68,7 @@ final class CanonCCAPITransport: CameraTransport {
             while !Task.isCancelled {
                 do {
                     let data = try await getData("shooting/liveview/flip")
-                    if let image = UIImage(data: data) { model?.showFrame(image) }
+                    model?.showJPEG(data)
                     failures = 0
                 } catch is CancellationError {
                     return
