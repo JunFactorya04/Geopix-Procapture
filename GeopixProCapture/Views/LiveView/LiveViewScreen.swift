@@ -58,7 +58,8 @@ struct Viewfinder: View {
                 if minimal { minimalOverlays } else { overlays }
                 if camera.loupe && camera.magnification == 1 {
                     LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
-                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: 92)
+                        // Full screen: lower, clear of the AF / MAG keys and the top bar.
+                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : 92)
                         .allowsHitTesting(false)
                 }
             }

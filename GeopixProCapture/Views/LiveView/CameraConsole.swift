@@ -48,7 +48,7 @@ struct CameraConsole: View {
                                fill: true)
                         .frame(maxHeight: .infinity)
                     HStack(spacing: 5) {
-                        SettingCells(dial: $dial)
+                        SettingCells(dial: $dial).frame(maxWidth: .infinity)
                         ShootKey()
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -250,6 +250,8 @@ struct SettingCells: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .textCase(.uppercase)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Text(value(t))
                             .font(.subheadline.weight(.bold))
                             .monospacedDigit()
