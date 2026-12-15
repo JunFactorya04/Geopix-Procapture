@@ -149,6 +149,9 @@ struct FocusRing: View {
     var nearLabel = "Near"
     var farLabel = "Far"
     var height: CGFloat = 56
+    /// Settings dial: no coasting, snaps to a tooth when let go, no haptic of its own (the value change clicks).
+    var detents = false
+    var onEnd: (() -> Void)? = nil
     let onDelta: (Double) -> Void
     @State private var offset: CGFloat = 0
     @State private var lastX: CGFloat?
@@ -156,18 +159,19 @@ struct FocusRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Drag distance that sweeps the whole focus range.
-    private static let fullRange: CGFloat = 600
+    static let fullRange: CGFloat = 600
+    /// Drag that brings the next tooth under the needle (one click, one value on the settings dial).
+    static let toothTravel: CGFloat = 27
     private static let ribs = 36           // ribs around the whole ring
-    private var tick: Int { Int((offset / ribSpacing).rounded(.down)) }
-    private var ribSpacing: CGFloat { 9 }
+    private var tick: Int { Int((offset / Self.toothTravel).rounded(.down)) }
 
     var body: some View {
         Canvas { ctx, size in
             let mid = size.width / 2
             let radius = mid * 1.02
             let step = 2 * Double.pi / Double(Self.ribs)
-            // Rolling the ring by one rib spacing at the front turns it by one rib angle.
-            let phase = Double(offset / ribSpacing) * step / 3
+            // One tooth travel turns the ring by one rib angle, so a rib sits under the needle at each detent.
+            let phase = Double(offset / Self.toothTravel) * step
             // Cylinder shading: lit in the middle, dark towards the top and bottom edges.
             let shell = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12)
             ctx.fill(shell, with: .linearGradient(
@@ -203,7 +207,7 @@ struct FocusRing: View {
         .overlay(alignment: .trailing) { if !farLabel.isEmpty { edgeLabel(farLabel).padding(.trailing, 10) } }
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
-        .sensoryFeedback(.selection, trigger: tick)
+        .sensoryFeedback(.selection, trigger: detents ? 0 : tick)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -215,14 +219,21 @@ struct FocusRing: View {
                 }
                 .onEnded { value in
                     lastX = nil
-                    guard enabled, !reduceMotion else { return }
-                    coast(velocity: value.velocity.width)
+                    guard enabled else { return }
+                    if detents {
+                        onEnd?()
+                        let snapped = (offset / Self.toothTravel).rounded() * Self.toothTravel
+                        animate(by: snapped - offset)
+                    } else if !reduceMotion {
+                        coast(velocity: value.velocity.width)
+                    }
                 }
         )
         .onChange(of: kick) { old, new in
             // Step buttons: roll the ring the same way, at least one rib so small steps still click.
             let pts = CGFloat(new - old) * Self.fullRange
-            let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), ribSpacing)
+            let minimum = detents ? Self.toothTravel : Self.toothTravel / 3
+            let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), minimum)
             animate(by: min(max(shown, -90), 90))
         }
         .onDisappear { spin?.cancel() }

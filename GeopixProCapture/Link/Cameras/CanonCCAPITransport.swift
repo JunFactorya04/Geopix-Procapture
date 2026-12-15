@@ -15,6 +15,8 @@ final class CanonCCAPITransport: CameraTransport {
     private let base: URL
     private let session: URLSession
     private var liveTask: Task<Void, Never>?
+    private var eventTask: Task<Void, Never>?
+    private var fetching = false
     private var focusQueue: [String] = []
     private var focusRunning = false
     private var nudgeRemainder = 0.0
@@ -40,6 +42,8 @@ final class CanonCCAPITransport: CameraTransport {
     func stop() {
         liveTask?.cancel()
         liveTask = nil
+        eventTask?.cancel()
+        eventTask = nil
         focusQueue.removeAll()
         Task { [session, base] in
             // Leave the camera's own screen as it was.
@@ -59,6 +63,7 @@ final class CanonCCAPITransport: CameraTransport {
             try await send("POST", "shooting/liveview", ["liveviewsize": "medium", "cameradisplay": "on"])
             await refreshSettings()
             model?.connection = .connected
+            startEventWatch()
             var failures = 0
             while !Task.isCancelled {
                 do {
@@ -84,12 +89,24 @@ final class CanonCCAPITransport: CameraTransport {
 
     private func refreshSettings() async {
         let keys: [(CameraModel.Setting, String)] = [(.mode, "shootingmodedial"), (.shutter, "tv"), (.aperture, "av"),
-                                                    (.iso, "iso"), (.ev, "exposure"), (.wb, "wb")]
+                                                    (.iso, "iso"), (.ev, "exposure"), (.wb, "wb"), (.drive, "drive")]
         for (setting, key) in keys {
             guard let json = try? await getJSON("shooting/settings/\(key)") else { continue }
             let ability = (json.arr("ability") ?? []).compactMap { $0 as? String }
             model?.applyRemote(setting, value: json.str("value"), ability: ability)
         }
+        if let json = try? await getJSON("shooting/settings/moviequality"), let v = json.str("value") {
+            model?.movieFormat = Self.movieFormatText(v)
+        }
+    }
+
+    /// "uhd_2997p_ipb_standard" → "UHD 29.97p".
+    static func movieFormatText(_ raw: String) -> String {
+        let parts = raw.split(separator: "_")
+        guard parts.count >= 2 else { return raw.uppercased() }
+        var rate = String(parts[1])
+        if rate.hasSuffix("p"), let n = Double(rate.dropLast()), n > 1000 { rate = String(format: "%.2fp", n / 100) }
+        return parts[0].uppercased() + " " + rate
     }
 
     // MARK: Commands
@@ -141,8 +158,18 @@ final class CanonCCAPITransport: CameraTransport {
         case .iso: key = "iso"
         case .ev: key = "exposure"
         case .wb: key = "wb"
+        case .drive: key = "drive"
         }
         fire("PUT", "shooting/settings/\(key)", ["value": value])
+    }
+
+    func setMovieMode(_ on: Bool) {
+        // EOS R bodies with a stills/movie switch ignore this; the others change mode.
+        fire("POST", "shooting/control/moviemode", ["action": on ? "on" : "off"])
+    }
+
+    func record(_ start: Bool) {
+        fire("POST", "shooting/control/recbutton", ["action": start ? "start" : "stop"])
     }
 
     func halfPress() {
@@ -171,19 +198,41 @@ final class CanonCCAPITransport: CameraTransport {
     /// After a shot the camera lists the new file under `addedcontents` in its event poll; the
     /// display-size JPEG of it (works for CR3 too) goes to the review strip.
     private func fetchNewShots() async {
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
         for _ in 0..<8 where !Task.isCancelled {
-            if let event = try? await getJSON("event/polling?timeout=short"),
-               let added = event.arr("addedcontents")?.compactMap({ $0 as? String }), !added.isEmpty {
-                // RAW+JPEG adds two files: prefer the JPEG, one review image per shot.
-                let jpeg = added.first { $0.uppercased().hasSuffix(".JPG") } ?? added[0]
-                let file = CardFile(path: jpeg)
-                if let data = try? await cardImage(file, thumbnail: false) {
-                    model?.received(photo: data, name: file.name)
-                }
-                return
-            }
+            if await takeAddedShot() { return }
             try? await Task.sleep(for: .milliseconds(300))
         }
+    }
+
+    /// Shots fired by the box (or on the camera itself) also land in `addedcontents`, so the event
+    /// queue is checked every 1.5 s while connected and each new file goes to the review strip.
+    private func startEventWatch() {
+        eventTask?.cancel()
+        eventTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, !self.fetching else { continue }
+                self.fetching = true
+                _ = await self.takeAddedShot()
+                self.fetching = false
+            }
+        }
+    }
+
+    /// One event poll; returns true when a new file was found and shown.
+    private func takeAddedShot() async -> Bool {
+        guard let event = try? await getJSON("event/polling?timeout=immediately"),
+              let added = event.arr("addedcontents")?.compactMap({ $0 as? String }), !added.isEmpty else { return false }
+        // RAW+JPEG adds two files: prefer the JPEG, one review image per shot.
+        let jpeg = added.first { $0.uppercased().hasSuffix(".JPG") } ?? added[0]
+        let file = CardFile(path: jpeg)
+        if let data = try? await cardImage(file, thumbnail: false) {
+            model?.received(photo: data, name: file.name)
+        }
+        return true
     }
 
     var canBrowseCard: Bool { true }

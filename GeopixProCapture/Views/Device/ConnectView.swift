@@ -17,7 +17,7 @@ struct ConnectView: View {
                     Text(store.link == .live ? "Loading the box…" : "Connect to your Geopix box")
                         .font(.title2.weight(.bold))
                         .multilineTextAlignment(.center)
-                    Text("Pair the box over Bluetooth, then put it on your WiFi router from the Device tab. Outdoors, the box's own GEOPIX WiFi works too.")
+                    Text("The app controls the box over Bluetooth. Pair it once; after that it connects by itself, also in the background.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -26,7 +26,7 @@ struct ConnectView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     step(1, "Turn the box on and open CONNECT › Phone Link.")
                     step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
-                    step(3, "Later the app connects by itself: on your router, over Bluetooth, or on the box WiFi.")
+                    step(3, "Done. Keep Bluetooth on; the app reconnects by itself whenever the box is near.")
                 }
                 .padding()
                 .card()
@@ -39,13 +39,6 @@ struct ConnectView: View {
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .primaryActionStyle()
-
-                Button {
-                    showJoin = true
-                } label: {
-                    Label("Join box WiFi", systemImage: "wifi").frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .secondaryActionStyle()
 
                 Button {
                     store.reconnectNow()
@@ -66,6 +59,19 @@ struct ConnectView: View {
                     if let error = store.lastLinkError, store.link != .live {
                         Text(error).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
+                }
+
+                if !BoxStore.bluetoothOnly, store.lastLinkError != nil, store.link != .live {
+                    // Already on GEOPIX WiFi but no link: almost always the Local Network permission.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("On the GEOPIX WiFi but still not connected? Turn on Local Network for Geopix in Settings.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        OpenSettingsButton(title: "Open Geopix settings")
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
                 }
             }
             .padding()
@@ -120,7 +126,12 @@ struct JoinWiFiSheet: View {
                         .keyboardType(.numberPad)
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red).font(.footnote) }
+                    Section {
+                        Text(error).foregroundStyle(.red).font(.footnote)
+                        OpenSettingsButton(title: "Open Geopix settings")
+                    } footer: {
+                        Text("You can also join \(ssid) in Settings › Wi-Fi yourself, then come back: the app connects by itself.")
+                    }
                 }
                 Section {
                     Button {
@@ -166,7 +177,8 @@ struct JoinWiFiSheet: View {
                 store.reconnectNow()
                 dismiss()
             } catch {
-                self.error = error.localizedDescription
+                // Builds signed without the Hotspot Configuration capability (free Apple ID) always land here.
+                self.error = "The app couldn't join the WiFi by itself (\(error.localizedDescription))."
             }
             joining = false
         }
@@ -233,6 +245,20 @@ private struct QRScannerRepresentable: UIViewControllerRepresentable {
                     return
                 }
             }
+        }
+    }
+}
+
+/// Opens this app's page in Settings (Local Network, Bluetooth, Camera switches).
+struct OpenSettingsButton: View {
+    var title: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        } label: {
+            Label(title, systemImage: "gear")
         }
     }
 }

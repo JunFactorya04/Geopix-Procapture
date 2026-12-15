@@ -26,6 +26,8 @@ struct SectionDetailView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(.compact)
+        .environment(\.defaultMinListRowHeight, 36)
+        .contentMargins(.top, 4, for: .scrollContent)
         .navigationTitle(section?.title ?? "")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { StatusCluster() }

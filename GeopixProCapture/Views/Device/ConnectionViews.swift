@@ -88,7 +88,7 @@ struct ConnectionCard: View {
     }
 
     private var footnote: String {
-        "On the router the app reaches the box anywhere your WiFi reaches, and the phone keeps its internet. Bluetooth keeps it connected nearby and with the screen locked. The box's own WiFi is the fallback outdoors."
+        "The app controls the box over Bluetooth, also with the screen locked. The router setting puts the box on your WiFi (for updates). The box's own WiFi with its web page is the backup."
     }
 
     private func row<Action: View>(symbol: String, title: String, detail: String, ok: Bool,
@@ -152,6 +152,13 @@ struct BluetoothPairSheet: View {
                     }
                 } header: {
                     Text("Nearby boxes")
+                }
+                if let error = ble.pairError {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
             .navigationTitle("Pair over Bluetooth")

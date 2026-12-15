@@ -5,6 +5,7 @@ struct CameraGridView: View {
     @Environment(CameraRig.self) private var rig
     let onCameras: () -> Void
     @State private var shootAllCount = 0
+    @State private var fullScreen = UserDefaults.standard.bool(forKey: "demoFullScreen")
 
     var body: some View {
         ScrollView {
@@ -17,11 +18,15 @@ struct CameraGridView: View {
             .padding(.bottom, 12)
         }
         .background(Color(.systemGroupedBackground))
+        .fullScreenCover(isPresented: $fullScreen) { LandscapeMonitor(slots: rig.slots) }
         .navigationTitle("Live View")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: onCameras) { Label("Cameras", systemImage: "camera.on.rectangle") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { fullScreen = true } label: { Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -83,6 +88,7 @@ private struct CameraTile: View {
                         .fixedSize().frame(minHeight: 32)
                 }
                 .buttonStyle(.bordered).tint(.primary)
+                .accessibilityLabel(camera.magnification > 1 ? "Zoom out" : "Zoom in")
                 Button {
                     camera.autofocusOnce()
                 } label: {

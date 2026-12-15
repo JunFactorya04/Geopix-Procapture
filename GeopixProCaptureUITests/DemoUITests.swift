@@ -47,6 +47,22 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Dial"].waitForExistence(timeout: 5), "ISO turns the same ring")
     }
 
+    /// The Photo/Video switch turns the shutter into REC, and Zoom +/- sit under the ring.
+    func testLiveViewVideoSwitch() {
+        app.tabBars.buttons["Live View"].tap()
+        let demo = app.buttons["Try the demo camera"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Zoom out"].exists, "zoom buttons under the ring")
+        XCTAssertTrue(app.buttons["Autofocus once"].exists, "AF button")
+        app.buttons["Video"].tap()
+        let rec = app.buttons["Start recording"]
+        XCTAssertTrue(rec.waitForExistence(timeout: 5), "video mode shows REC")
+        rec.tap()
+        XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 5))
+    }
+
     /// The demo Auto Shoot box starts running, so: two-tap Stop, then Start again.
     func testTwoTapStopThenStart() {
         app.terminate()

@@ -29,6 +29,8 @@ struct CardFile: Identifiable, Hashable {
 
 /// Card browsing and image download; transports without it keep the defaults.
 extension CameraTransport {
+    func setMovieMode(_ on: Bool) {}
+    func record(_ start: Bool) {}
     var canBrowseCard: Bool { false }
     func listCard(limit: Int) async throws -> [CardFile] { [] }
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {

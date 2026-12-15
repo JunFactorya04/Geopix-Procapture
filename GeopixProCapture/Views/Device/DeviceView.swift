@@ -21,11 +21,12 @@ struct DeviceView: View {
                     }
                 } else {
                     ContentUnavailableView("No box connected", systemImage: "antenna.radiowaves.left.and.right.slash",
-                                           description: Text("Pair it over Bluetooth below, or join its GEOPIX WiFi."))
+                                           description: Text("Pair it over Bluetooth below."))
                         .padding()
                         .card()
                 }
                 ConnectionCard()
+                AppearanceCard()
                 if store.isDemo {
                     Button(role: .destructive) {
                         store.stopDemo()
@@ -157,5 +158,38 @@ struct QRCodeView: View {
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cg)
+    }
+}
+
+/// App colour scheme: follow the phone, or always light / dark.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system = "System", light = "Light", dark = "Dark"
+    static let storageKey = "appearance"
+    var id: String { rawValue }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+struct AppearanceCard: View {
+    @AppStorage(Appearance.storageKey) private var appearance: Appearance = .system
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Appearance", systemImage: "circle.lefthalf.filled").font(.headline)
+            Picker("Appearance", selection: $appearance) {
+                ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text("Dark keeps the screen dim at night shoots. System follows the iPhone setting.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .card()
     }
 }

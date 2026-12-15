@@ -28,6 +28,9 @@ final class SonyPTPTransport: CameraTransport {
         self.model = model
     }
 
+    /// One fetch at a time: the app's own shutter and the props poll can both start one.
+    private var fetching = false
+
     // MARK: Lifecycle
 
     func start() {
@@ -55,6 +58,8 @@ final class SonyPTPTransport: CameraTransport {
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
                     await refreshProps()
+                    // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
+                    if (props[SonyPropCode.objectInMemory]?.current ?? 0) > 0x8000 { await fetchNewShots() }
                 }
                 try? await Task.sleep(for: .milliseconds(40))
             }
@@ -95,6 +100,10 @@ final class SonyPTPTransport: CameraTransport {
             guard let code = SonyPTP.code(for: setting), let p = props[code] else { continue }
             let ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
             model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
+        }
+        if let program = props[SonyPropCode.exposureProgram]?.current {
+            // Movie exposure modes are 0x8050…0x8059 (dial on the movie position).
+            model.cameraInMovieMode = (0x8050...0x805F).contains(program)
         }
         if let fm = props[SonyPropCode.focusMode]?.current {
             model.focusMode = fm == 1 ? .mf : (fm == 0x8004 ? .afc : .afs)
@@ -178,6 +187,9 @@ final class SonyPTPTransport: CameraTransport {
     /// property 0xD215 goes above 0x8000 while images wait, and object 0xFFFFC001 is the oldest one
     /// (as libgphoto2 does it). Only JPEG results are shown; a RAW-only shot is skipped.
     private func fetchNewShots() async {
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
         var got = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
             guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
@@ -192,6 +204,16 @@ final class SonyPTPTransport: CameraTransport {
             }
             if got > 0 { return }
             try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    func record(_ start: Bool) {
+        let client = client
+        Task {
+            // The REC button toggles: one press starts, the next stops.
+            try? await Self.button(client, SonyPropCode.movieRec, down: true)
+            try? await Task.sleep(for: .milliseconds(150))
+            try? await Self.button(client, SonyPropCode.movieRec, down: false)
         }
     }
 
@@ -223,6 +245,8 @@ enum SonyPropCode {
     static let shutter: UInt16 = 0xD2C2     // S2: 2 = down, 1 = up
     static let nearFar: UInt16 = 0xD2D1     // MF drive, signed steps (negative = near)
     static let objectInMemory: UInt16 = 0xD215 // > 0x8000 while shots wait for the remote
+    static let driveMode: UInt16 = 0x5013      // still capture mode (single, continuous, timer)
+    static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
 }
 
 // MARK: - Sony property data
@@ -345,6 +369,7 @@ enum SonyPTP {
         case .iso: return SonyPropCode.iso
         case .ev: return SonyPropCode.exposureBias
         case .wb: return SonyPropCode.whiteBalance
+        case .drive: return SonyPropCode.driveMode
         }
     }
 
@@ -359,6 +384,8 @@ enum SonyPTP {
     static let whiteBalance: [(Int64, String)] = [(2, "Auto"), (4, "Daylight"), (0x8011, "Shade"), (0x8010, "Cloudy"),
                                                   (6, "Tungsten"), (0x8001, "Fluor."), (7, "Flash")]
     static let programs: [(Int64, String)] = [(1, "M"), (2, "P"), (3, "A"), (4, "S")]
+    static let drives: [(Int64, String)] = [(0x0001, "Single"), (0x8012, "Cont. Lo"), (0x8015, "Cont. Mid"), (0x0002, "Cont. Hi"),
+                                            (0x8010, "Cont. Hi+"), (0x8005, "Timer 2s"), (0x8003, "Timer 5s"), (0x8004, "Timer 10s")]
 
     /// Camera value → the label the Live View screen shows.
     static func format(_ s: CameraModel.Setting, _ v: Int64) -> String? {
@@ -384,6 +411,8 @@ enum SonyPTP {
             return whiteBalance.first { $0.0 == v }?.1
         case .mode:
             return programs.first { $0.0 == v }?.1
+        case .drive:
+            return drives.first { $0.0 == v }?.1
         }
     }
 
@@ -408,6 +437,8 @@ enum SonyPTP {
             return whiteBalance.first { $0.1 == text }?.0
         case .mode:
             return programs.first { $0.1 == text }?.0
+        case .drive:
+            return drives.first { $0.1 == text }?.0
         }
     }
 }

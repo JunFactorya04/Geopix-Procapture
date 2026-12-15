@@ -8,6 +8,8 @@ struct Viewfinder: View {
     @Environment(CameraModel.self) private var camera
     var badge: String? = nil
     var onReconnect: (() -> Void)? = nil
+    /// Take all the room the parent gives (picture cropped to fill) instead of a fixed 3:2 frame.
+    var fill = false
 
     var body: some View {
         GeometryReader { geo in
@@ -67,7 +69,7 @@ struct Viewfinder: View {
                 }
             )
         }
-        .aspectRatio(3 / 2, contentMode: .fit)
+        .modifier(FrameShape(fill: fill))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -103,6 +105,13 @@ struct Viewfinder: View {
                 .background(.black.opacity(0.45), in: Capsule())
             }
             Spacer()
+            if camera.captureMode == .video, camera.cameraInMovieMode == false {
+                Label("Turn the camera's mode dial to Movie", systemImage: "video.slash")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .foregroundStyle(.black)
+                    .background(Color.yellow, in: Capsule())
+            }
             if camera.showHistogram {
                 HStack {
                     HistogramView(histogram: camera.assist.histogram, compact: true)
@@ -111,12 +120,24 @@ struct Viewfinder: View {
                 }
             }
             HStack(spacing: 12) {
-                ForEach([CameraModel.Setting.mode, .shutter, .aperture, .iso, .ev], id: \.self) { s in
+                if camera.captureMode == .video {
+                    HStack(spacing: 4) {
+                        Circle().fill(camera.recording ? Color.red : Color.white.opacity(0.5)).frame(width: 8, height: 8)
+                        if camera.recording { RecordTimer() } else { Text("STBY") }
+                    }
+                    .frame(width: 64, alignment: .leading)
+                    Text(camera.movieFormat ?? "Video")
+                }
+                ForEach([CameraModel.Setting.shutter, .aperture, .iso, .ev], id: \.self) { s in
                     Text(camera.value(s))
                 }
                 Spacer()
-                Text("\(camera.shots)").contentTransition(.numericText()).animation(.snappy, value: camera.shots)
+                if camera.captureMode == .photo {
+                    Text("\(camera.shots)").contentTransition(.numericText()).animation(.snappy, value: camera.shots)
+                }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .font(.caption.weight(.semibold).monospacedDigit())
             .foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -336,5 +357,18 @@ struct CopyLogButton: View {
             }
         }
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
+    }
+}
+
+/// 3:2 frame, or (fill) whatever size the parent offers.
+private struct FrameShape: ViewModifier {
+    let fill: Bool
+
+    func body(content: Content) -> some View {
+        if fill {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            content.aspectRatio(3 / 2, contentMode: .fit)
+        }
     }
 }

@@ -5,9 +5,38 @@ import UIKit
 ///
 /// The box has no internet, so there are no push updates: the app updates the activity while it
 /// runs. When the app goes to the background iOS keeps the socket for roughly 30 s (background
-/// task); after that the activity is marked stale so the island says "Open Geopix to refresh".
+/// task); after that the activity ends, so the island never shows old numbers. If the link is still
+/// up then (Bluetooth), the next status starts it again. Quitting the app ends it too, and anything
+/// left from an earlier run (app killed while suspended) is cleared at launch.
 @MainActor
 final class LiveActivityController {
+    private var terminateObserver: NSObjectProtocol?
+
+    init() {
+        Self.endAll()
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            // The app is going away: end every activity before the process exits (bounded wait).
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                for activity in Activity<GeopixActivityAttributes>.activities {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 2)
+        }
+    }
+
+    /// Ends every Geopix activity on the phone, including ones from a previous launch.
+    private static func endAll() {
+        let all = Activity<GeopixActivityAttributes>.activities
+        guard !all.isEmpty else { return }
+        Task.detached {
+            for activity in all { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     private var activity: Activity<GeopixActivityAttributes>?
     private var lastState: GeopixActivityAttributes.ContentState?
     private var lastPush = Date.distantPast
@@ -54,13 +83,11 @@ final class LiveActivityController {
 
     // MARK: Private
 
+    /// The background grace is over and iOS will suspend the app: the numbers would freeze, so the
+    /// activity ends now instead of staying on the island.
     private func backgroundExpired() {
-        if var state = lastState, let activity {
-            state.linkLive = false
-            let content = ActivityContent(state: state, staleDate: Date())
-            Task { await activity.update(content) }
-            lastState = state
-        }
+        end(final: nil, immediately: true)
+        Self.endAll()
         finishBackgroundTask()
     }
 
