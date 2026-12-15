@@ -28,6 +28,9 @@ final class SonyPTPTransport: CameraTransport {
         self.model = model
     }
 
+    /// One fetch at a time: the app's own shutter and the props poll can both start one.
+    private var fetching = false
+
     // MARK: Lifecycle
 
     func start() {
@@ -55,6 +58,8 @@ final class SonyPTPTransport: CameraTransport {
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
                     await refreshProps()
+                    // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
+                    if (props[SonyPropCode.objectInMemory]?.current ?? 0) > 0x8000 { await fetchNewShots() }
                 }
                 try? await Task.sleep(for: .milliseconds(40))
             }
@@ -178,6 +183,9 @@ final class SonyPTPTransport: CameraTransport {
     /// property 0xD215 goes above 0x8000 while images wait, and object 0xFFFFC001 is the oldest one
     /// (as libgphoto2 does it). Only JPEG results are shown; a RAW-only shot is skipped.
     private func fetchNewShots() async {
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
         var got = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
             guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
