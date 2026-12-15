@@ -69,7 +69,7 @@ struct Viewfinder: View {
                 }
             )
         }
-        .aspectRatio(fill ? nil : CGFloat(1.5), contentMode: .fit)
+        .modifier(FrameShape(fill: fill))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -357,5 +357,18 @@ struct CopyLogButton: View {
             }
         }
         .sensoryFeedback(.success, trigger: copied) { _, new in new }
+    }
+}
+
+/// 3:2 frame, or (fill) whatever size the parent offers.
+private struct FrameShape: ViewModifier {
+    let fill: Bool
+
+    func body(content: Content) -> some View {
+        if fill {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            content.aspectRatio(3 / 2, contentMode: .fit)
+        }
     }
 }

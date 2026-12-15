@@ -114,8 +114,8 @@ private struct SingleLandscape: View {
             .frame(width: 60)
             // Middle: the picture, boxes over its bottom-left corner.
             Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true)
-                .overlay(alignment: .bottomLeading) {
-                    BoxStatusStack(labels: slot.boxes).padding(.leading, 10).padding(.bottom, 44)
+                .overlay(alignment: .topLeading) {
+                    BoxStatusStack(labels: slot.boxes).padding(.leading, 10).padding(.top, 44)
                 }
             // Right: Photo/Video, settings, shutter.
             VStack(spacing: 6) {
@@ -183,8 +183,8 @@ private struct SplitPane: View {
     var body: some View {
         VStack(spacing: 4) {
             Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true)
-                .overlay(alignment: .bottomLeading) {
-                    BoxStatusStack(labels: slot.boxes).padding(.leading, 8).padding(.bottom, 40)
+                .overlay(alignment: .topLeading) {
+                    BoxStatusStack(labels: slot.boxes).padding(.leading, 8).padding(.top, 40)
                 }
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {
