@@ -24,7 +24,7 @@ struct ConnectView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    step(1, "Turn the box on and open CONNECT › Phone Link.")
+                    step(1, "Turn the box on and open CONNECT › Connect to App.")
                     step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
                     step(3, "Done. Keep Bluetooth on; the app reconnects by itself whenever the box is near.")
                 }

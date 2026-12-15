@@ -101,7 +101,7 @@ final class BLELink: NSObject {
     }
 
     static let pairTimeout: Double = 25
-    static let pairHelp = "The box did not answer. Keep CONNECT › Phone Link open on the box and try again. "
+    static let pairHelp = "The box did not answer. Keep CONNECT › Connect to App open on the box and try again. "
         + "If the box was paired before (for example as a phone remote), open Settings › Bluetooth, "
         + "tap ⓘ next to GEOPIX, choose Forget This Device, then pair again here."
 
