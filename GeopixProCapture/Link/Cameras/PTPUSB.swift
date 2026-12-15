@@ -76,7 +76,7 @@ final class USBCameraBrowser {
 
     private func add(_ device: ICDevice) {
         guard let camera = device as? ICCameraDevice else { return }
-        let id = camera.uuidString ?? camera.persistentIDString ?? (camera.name ?? "camera")
+        let id = camera.uuidString ?? (camera.name ?? "camera")
         devices[id] = camera
         let item = Found(id: id, name: camera.name ?? "USB camera", vendorID: camera.usbVendorID)
         found.removeAll { $0.id == id }
@@ -86,7 +86,7 @@ final class USBCameraBrowser {
     }
 
     private func remove(_ device: ICDevice) {
-        let id = device.uuidString ?? device.persistentIDString ?? (device.name ?? "camera")
+        let id = device.uuidString ?? (device.name ?? "camera")
         devices[id] = nil
         found.removeAll { $0.id == id }
         status = found.isEmpty ? "Plug in a camera" : status
