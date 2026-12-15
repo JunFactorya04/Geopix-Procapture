@@ -21,7 +21,7 @@ struct DeviceView: View {
                     }
                 } else {
                     ContentUnavailableView("No box connected", systemImage: "antenna.radiowaves.left.and.right.slash",
-                                           description: Text("Pair it over Bluetooth below, or join its GEOPIX WiFi."))
+                                           description: Text("Pair it over Bluetooth below."))
                         .padding()
                         .card()
                 }

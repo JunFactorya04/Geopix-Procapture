@@ -133,12 +133,20 @@ final class BoxStore {
 
     // MARK: Lifecycle
 
+    /// The app controls the box over Bluetooth (NimBLE) only: one link that also works in the
+    /// background. Router credentials are still sent from Device (over that Bluetooth link), and
+    /// camera live view uses WiFi on its own; the box WebSocket is no longer opened.
+    static let bluetoothOnly = true
+
     func start() {
         guard !started else { return }
         started = true
         ble.onEvent = { [weak self] event in self?.onBLE(event) }
         if ProcessInfo.processInfo.arguments.contains("-demo") {
             startDemo()
+        } else if Self.bluetoothOnly {
+            link = .connecting
+            ble.start()
         } else {
             lan.start()
             if ble.isEnabled { ble.start() }
@@ -157,6 +165,11 @@ final class BoxStore {
     func appBecameActive() {
         liveActivity.appDidBecomeActive()
         guard started, !isDemo else { return }
+        if Self.bluetoothOnly {
+            ble.start()
+            if ble.isOpen, link != .live { becameActive(.bluetooth) }
+            return
+        }
         lan.start()
         // Prefer WiFi again in the foreground; Bluetooth stays up either way.
         if !socketOpen || (transport != .bluetooth && Date().timeIntervalSince(lastRx) > 3) {
@@ -175,6 +188,10 @@ final class BoxStore {
 
     func reconnectNow() {
         guard !isDemo else { return }
+        if Self.bluetoothOnly {
+            ble.start()
+            return
+        }
         backoff = 1
         connect()
     }
@@ -209,9 +226,14 @@ final class BoxStore {
         sensorHistory = [:]
         everConnected = false
         backoff = 1
-        lan.start()
-        if ble.isEnabled { ble.start() }
-        connect()
+        if Self.bluetoothOnly {
+            link = .connecting
+            ble.start()
+        } else {
+            lan.start()
+            if ble.isEnabled { ble.start() }
+            connect()
+        }
         if ble.isOpen { becameActive(.bluetooth) }
     }
 
@@ -396,7 +418,7 @@ final class BoxStore {
                 }
             }
         }
-        if !isDemo, !socketOpen {
+        if !isDemo, !socketOpen, !Self.bluetoothOnly {
             // A box just showed up on the router: try it now instead of waiting for the backoff.
             if lan.boxes.count != seenLANCount {
                 seenLANCount = lan.boxes.count
