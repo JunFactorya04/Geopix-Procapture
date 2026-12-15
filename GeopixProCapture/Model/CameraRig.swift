@@ -8,10 +8,14 @@ struct CameraEntry: Codable, Hashable, Identifiable {
     var name: String
 
     var id: String { "\(brand)|\(host)" }
+    /// `host` of a camera on the iPhone's USB-C port.
+    static let usbHost = "usb"
+    var isUSB: Bool { host == Self.usbHost }
     var cameraBrand: CameraBrand { CameraBrand(rawValue: brand) ?? .canon }
 
     /// "Canon · CCAPI · 172.20.10.3"
     var detail: String {
+        if isUSB { return "\(brand) · USB-C cable" }
         let proto = cameraBrand == .sony ? "PTP-IP" : "CCAPI"
         let shownHost = host.isEmpty && cameraBrand == .sony ? SonyPTPTransport.defaultHost : host
         return "\(brand) · \(proto) · \(shownHost)"

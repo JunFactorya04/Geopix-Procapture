@@ -310,6 +310,17 @@ final class CameraModel {
             let t = CanonCCAPITransport(host: trimmed, model: self)
             transport = t
             t.start()
+        case .sony where trimmed == CameraEntry.usbHost:
+            guard let device = USBCameraBrowser.shared.device(id: "") else {
+                lastError = "No camera on the USB-C port. Plug in the cable and set the camera's USB mode to Remote Shooting."
+                return
+            }
+            connection = .connecting
+            let t = SonyPTPTransport(usbDevice: PTPUSBClient(device: device), model: self)
+            transport = t
+            t.start()
+        case .canon where trimmed == CameraEntry.usbHost:
+            lastError = "Canon over USB-C is coming next. Use Canon over WiFi (CCAPI) for now."
         case .sony:
             connection = .connecting
             let t = SonyPTPTransport(host: trimmed, model: self)

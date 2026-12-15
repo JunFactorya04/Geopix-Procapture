@@ -16,7 +16,7 @@ final class SonyPTPTransport: CameraTransport {
 
     private weak var model: CameraModel?
     private let host: String
-    private let client = PTPIPClient()
+    private let client: PTPChannel
     private var runTask: Task<Void, Never>?
     private var props: [UInt16: SonyProp] = [:]
     private var nudgeRemainder = 0.0
@@ -26,6 +26,14 @@ final class SonyPTPTransport: CameraTransport {
     init(host: String, model: CameraModel) {
         self.host = host.isEmpty ? Self.defaultHost : host
         self.model = model
+        client = .ip(PTPIPClient())
+    }
+
+    /// Over the USB-C cable (ImageCaptureCore) instead of WiFi.
+    init(usbDevice: PTPUSBClient, model: CameraModel) {
+        host = CameraEntry.usbHost
+        self.model = model
+        client = .usb(usbDevice)
     }
 
     /// One fetch at a time: the app's own shutter and the props poll can both start one.
@@ -46,9 +54,16 @@ final class SonyPTPTransport: CameraTransport {
 
     private func run() async {
         do {
-            try await client.connect(host: host, name: "Geopix " + UIDevice.current.name.prefix(20))
-            let name = await client.cameraName
-            model?.cameraName = name.isEmpty ? "Sony" : "Sony \(name)"
+            let name: String
+            switch client {
+            case .ip(let ip):
+                try await ip.connect(host: host, name: "Geopix " + UIDevice.current.name.prefix(20))
+                name = await ip.cameraName
+            case .usb(let cable):
+                try await cable.open()
+                name = await cable.cameraName
+            }
+            model?.cameraName = name.isEmpty ? "Sony" : (name.hasPrefix("Sony") ? name : "Sony \(name)")
             try await handshake()
             model?.connection = .connected
             await refreshProps()
@@ -217,7 +232,7 @@ final class SonyPTPTransport: CameraTransport {
         }
     }
 
-    private nonisolated static func button(_ client: PTPIPClient, _ code: UInt16, down: Bool) async throws {
+    private nonisolated static func button(_ client: PTPChannel, _ code: UInt16, down: Bool) async throws {
         _ = try await client.transaction(SonyOp.controlDevice, params: [UInt32(code)],
                                          dataOut: SonyPTP.encode(down ? 2 : 1, type: 0x0004), name: "Button")
     }
