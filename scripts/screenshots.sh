@@ -61,3 +61,11 @@ shot 19_live_console_dark    dark  live ""  "AUTO SHOOT" -demoCamera sony
 shot 21_live_grid_two_dark   dark  live ""  "AUTO SHOOT" -demoCamera two
 # Review of the shots pulled from the camera (demo photos).
 shot 20_photo_review         light live ""  "AUTO SHOOT" -demoReview YES
+# Video mode recording, landscape full screen (one camera, then two split), the box sheet with
+# one-tap Auto Shoot, and the Device tab in dark mode.
+shot 22_live_video           light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo YES
+shot 23_live_fullscreen      dark  live ""  "AUTO SHOOT" -demoCamera sony -demoFullScreen YES
+shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFullScreen YES
+shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A
+shot 26_device_dark          dark  device ""   "AUTO SHOOT"
+shot 27_auto_shoot_dark      dark  control as  "AUTO SHOOT"

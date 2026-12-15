@@ -154,16 +154,16 @@ struct StatGrid: View {
                 if index > 0 { Divider() }
                 VStack(spacing: 2) {
                     Text(item.value)
-                        .font(.title3.weight(.bold))
+                        .font(.headline.weight(.bold))
                         .monospacedDigit()
                         .rollingNumber(item.value)
                         .foregroundStyle(item.warn ? Color.orange : Color.primary)
                     Text(item.label)
-                        .font(.footnote)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -185,7 +185,7 @@ struct StartButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 40)
         }
         .primaryActionStyle()
         .tint(tint)
@@ -230,7 +230,7 @@ struct TwoTapStopButton: View {
                 .contentTransition(.interpolate)
                 .animation(.snappy, value: armed)
                 .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 40)
         }
         .secondaryActionStyle()
         .tint(.red)

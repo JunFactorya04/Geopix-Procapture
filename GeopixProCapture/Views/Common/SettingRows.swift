@@ -41,6 +41,7 @@ struct SettingRow: View {
                     Spacer()
                     Button(item.format(value)) { showWheel = true }
                         .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .monospacedDigit()
                         .accessibilityLabel("\(item.label), \(item.format(value))")
                         .accessibilityHint("Opens a picker")
@@ -71,6 +72,8 @@ struct SettingRow: View {
         }
         .opacity(pending ? 0.5 : 1)
         .disabled(!store.isLive)
+        // Tighter rows so a mode's settings fit one iPhone screen.
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
     }
 
     @ViewBuilder private var actionRow: some View {

@@ -18,6 +18,9 @@ protocol CameraTransport: AnyObject {
     var canBrowseCard: Bool { get }
     func listCard(limit: Int) async throws -> [CardFile]
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data
+    /// Video: switch the body to movie mode where the remote API allows it (Canon), start / stop recording.
+    func setMovieMode(_ on: Bool)
+    func record(_ start: Bool)
 }
 
 /// Camera makers. Canon is first (official CCAPI); the others plug in later as their own transport.
@@ -83,7 +86,7 @@ final class CameraModel {
     }
 
     enum Setting: String, CaseIterable, Identifiable {
-        case mode = "Mode", shutter = "Shutter", aperture = "Aperture", iso = "ISO", ev = "EV", wb = "WB"
+        case mode = "Mode", shutter = "Shutter", aperture = "Aperture", iso = "ISO", ev = "EV", wb = "WB", drive = "Drive"
         var id: String { rawValue }
 
         var options: [String] {
@@ -95,6 +98,7 @@ final class CameraModel {
             case .iso: return ["Auto", "100", "200", "400", "800", "1600", "3200", "6400", "12800"]
             case .ev: return stride(from: -9, through: 9, by: 1).map { $0 == 0 ? "±0" : String(format: "%+.1f", Double($0) / 3) }
             case .wb: return ["Auto", "Daylight", "Shade", "Cloudy", "Tungsten", "Fluor.", "Flash"]
+            case .drive: return ["Single", "Cont. Lo", "Cont. Mid", "Cont. Hi", "Timer 2s", "Timer 10s"]
             }
         }
     }
@@ -139,7 +143,20 @@ final class CameraModel {
     var loupe = false
     var grid = true
     var marks: [String: Double] = [:]
-    var settings: [Setting: Int] = [.mode: 0, .shutter: 14, .aperture: 2, .iso: 2, .ev: 9, .wb: 0]
+    var settings: [Setting: Int] = [.mode: 0, .shutter: 14, .aperture: 2, .iso: 2, .ev: 9, .wb: 0, .drive: 0]
+
+    // MARK: Photo / video
+
+    enum CaptureMode: String, CaseIterable { case photo = "Photo", video = "Video" }
+    var captureMode: CaptureMode = .photo
+    var recording = false
+    var recordStart: Date?
+    /// "4K 25p" etc. when the camera reports it.
+    var movieFormat: String?
+    /// The body itself is set to movie (Sony: mode dial on movie). nil = unknown.
+    var cameraInMovieMode: Bool?
+    /// Digital zoom steps of the live picture.
+    static let zoomLevels: [Double] = [1, 2, 5, 10]
     var shots = 0
     var flash = false
     /// Latest live-view frame from a real camera (nil in demo).
@@ -407,6 +424,28 @@ final class CameraModel {
             transport?.focusNudge(Double(diff) * CanonCCAPITransport.nudgePerFineStep)
             focusSteps = Int(v)
         }
+    }
+
+    func setCaptureMode(_ mode: CaptureMode) {
+        guard mode != captureMode else { return }
+        if recording { toggleRecording() }
+        captureMode = mode
+        transport?.setMovieMode(mode == .video)
+    }
+
+    /// Video: REC button. Demo / no transport just runs the timer.
+    func toggleRecording() {
+        recording.toggle()
+        recordStart = recording ? Date() : nil
+        flash.toggle()
+        transport?.record(recording)
+    }
+
+    /// Zoom −/+ through 1×, 2×, 5×, 10×.
+    func zoom(_ direction: Int) {
+        let levels = Self.zoomLevels
+        let i = levels.lastIndex { $0 <= magnification } ?? 0
+        magnification = levels[min(max(i + direction, 0), levels.count - 1)]
     }
 
     func shoot() {

@@ -6,12 +6,12 @@ struct AutoShootCard: View {
 
     var body: some View {
         let box = store.box
-        VStack(spacing: 12) {
-        VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 8) {
+        VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(box.shots)")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.system(size: 30, weight: .bold))
                         .monospacedDigit()
                         .rollingNumber(box.shots)
                     Text("shots").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
@@ -22,7 +22,8 @@ struct AutoShootCard: View {
                 DistanceBar(distance: box.distance, background: box.background,
                             filter: (box.cfg["as.filt"] ?? 0) != 0 ? (box.cfg["as.rmin"], box.cfg["as.rmax"]) : nil)
             }
-            .padding([.horizontal, .top])
+            .padding(.horizontal)
+            .padding(.top, 10)
 
             Divider()
             StatGrid(items: [

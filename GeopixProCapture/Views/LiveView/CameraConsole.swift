@@ -5,12 +5,15 @@ enum DialTarget: Hashable {
     case focus
     case setting(CameraModel.Setting)
     case peaking
+    /// Video format (read only).
+    case format
 
     var title: String {
         switch self {
         case .focus: return "Focus"
         case .setting(let s): return s.rawValue
         case .peaking: return "Peaking"
+        case .format: return "Format"
         }
     }
 }
@@ -25,25 +28,38 @@ struct CameraConsole: View {
     @State private var dial: DialTarget = .focus
     @State private var touches = 0
     @State private var showAssist = false
-    @State private var showBig = false
+    // `-demoFullScreen YES` opens the landscape monitor straight away (screenshots).
+    @State private var showBig = UserDefaults.standard.bool(forKey: "demoFullScreen")
+
+    /// Below this height (iPhone SE) the console scrolls instead of shrinking the picture further.
+    static let minimumHeight: CGFloat = 600
 
     var body: some View {
         let camera = slot.model
-        ScrollView {
-            VStack(spacing: 8) {
-                ConsoleStatusLine(slot: slot)
-                Viewfinder(badge: detectBadge(slot: slot, store: store),
-                           onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
-                    .frame(maxHeight: 184)
-                ShootRow()
-                SettingCells(dial: $dial)
-                CentralDial(target: $dial) { touches += 1 }
-                BoxRow(slot: slot)
+        // Everything fits one screen: the live picture takes whatever height is left. Only a very
+        // short screen (iPhone SE) scrolls, with the picture at its smallest useful size.
+        GeometryReader { geo in
+            let height = max(geo.size.height, Self.minimumHeight)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ConsoleStatusLine(slot: slot)
+                    Viewfinder(badge: detectBadge(slot: slot, store: store),
+                               onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil,
+                               fill: true)
+                        .frame(maxHeight: .infinity)
+                    ShootRow()
+                    SettingCells(dial: $dial)
+                    CentralDial(target: $dial) { touches += 1 }
+                    BoxRow(slot: slot)
+                }
+                .padding(.horizontal)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                .frame(height: height)
             }
-            .padding(.horizontal)
-            .padding(.bottom, 12)
+            .scrollDisabled(geo.size.height >= Self.minimumHeight)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .background(Color(.systemGroupedBackground))
         .environment(camera)
         .navigationTitle(slot.title)
@@ -92,7 +108,17 @@ struct CameraConsole: View {
             .presentationDetents([.medium, .large])
         }
         .fullScreenCover(isPresented: $showBig) {
-            BigMonitor(slot: slot).environment(camera)
+            LandscapeMonitor(slots: [slot])
+        }
+        .onAppear {
+            // `-demoVideo YES`: video mode, recording (screenshots).
+            if UserDefaults.standard.bool(forKey: "demoVideo"), camera.captureMode == .photo {
+                camera.setCaptureMode(.video)
+                camera.toggleRecording()
+            }
+        }
+        .onChange(of: camera.captureMode) { _, mode in
+            if mode == .video, dial == .setting(.drive) { dial = .focus }
         }
         .onChange(of: camera.cameraName) { _, _ in rig.cameraNameChanged(slot) }
         // The ring goes back to focus after 5 s without touching a setting.
@@ -126,17 +152,18 @@ private struct ConsoleStatusLine: View {
                     .monospacedDigit()
             }
             .frame(width: 74, alignment: .leading)
-            Text(slot.entry?.detail ?? "Built-in demo lens")
-                .lineLimit(1)
-                .foregroundStyle(.secondary)
             Spacer(minLength: 4)
-            Text(camera.focusMode.rawValue)
-                .font(.caption2.weight(.bold))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Color(.tertiarySystemFill), in: Capsule())
+            Picker("Capture", selection: Binding(get: { camera.captureMode }, set: { camera.setCaptureMode($0) })) {
+                Text("Photo").tag(CameraModel.CaptureMode.photo)
+                Text("Video").tag(CameraModel.CaptureMode.video)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 150)
+            .controlSize(.small)
+            Spacer(minLength: 4)
             Text("\(camera.shots)")
                 .monospacedDigit()
-                .frame(minWidth: 28, alignment: .trailing)
+                .frame(width: 74, alignment: .trailing)
                 .accessibilityLabel("\(camera.shots) shots")
         }
         .font(.caption.weight(.semibold))
@@ -151,30 +178,71 @@ private struct ConsoleStatusLine: View {
 
 // MARK: - Shutter row
 
-/// Last shot · zoom · half press (AF) · shoot.
+/// Last shot · AF (focus once, like half-pressing the shutter) · Shoot, or REC in video.
 struct ShootRow: View {
     @Environment(CameraModel.self) private var camera
 
     var body: some View {
         HStack(spacing: 8) {
             LastShotButton()
-            ActionTile(symbol: "plus.magnifyingglass", title: camera.magnification > 1 ? "×\(Int(camera.magnification))" : "Zoom") {
-                camera.magnification = camera.magnification >= 5 ? 1 : (camera.magnification >= 2 ? 5 : 2)
-            }
-            ActionTile(symbol: "scope", title: "Half press") { camera.autofocusOnce() }
-            Button {
-                camera.shoot()
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "circle.inset.filled").font(.title3)
-                    Text("Shoot").font(.caption.weight(.bold))
+            ActionTile(symbol: "scope", title: "AF") { camera.autofocusOnce() }
+                .accessibilityLabel("Autofocus once")
+            if camera.captureMode == .video {
+                RecordButton()
+            } else {
+                Button {
+                    camera.shoot()
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "circle.inset.filled").font(.title3)
+                        Text("Shoot").font(.caption.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
                 }
-                .frame(maxWidth: .infinity, minHeight: 46)
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
+                .accessibilityLabel("Take a photo")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .sensoryFeedback(.impact(weight: .heavy), trigger: camera.shots)
-            .accessibilityLabel("Take a photo")
+        }
+    }
+}
+
+/// Video: REC starts, the same button shows the running time and stops.
+struct RecordButton: View {
+    @Environment(CameraModel.self) private var camera
+    var compact = false
+
+    var body: some View {
+        Button {
+            camera.toggleRecording()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: camera.recording ? "stop.fill" : "record.circle").font(.title3)
+                if camera.recording {
+                    RecordTimer().font(.caption.weight(.bold))
+                } else {
+                    Text("REC").font(.caption.weight(.bold))
+                }
+            }
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: 46)
+            .frame(width: compact ? 64 : nil)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(camera.recording ? Color(.darkGray) : .red)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: camera.recording)
+        .accessibilityLabel(camera.recording ? "Stop recording" : "Start recording")
+    }
+}
+
+/// mm:ss since recording started (fixed width digits).
+struct RecordTimer: View {
+    @Environment(CameraModel.self) private var camera
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let seconds = Int(context.date.timeIntervalSince(camera.recordStart ?? context.date))
+            Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)).monospacedDigit()
         }
     }
 }
@@ -199,19 +267,23 @@ private struct ActionTile: View {
 
 // MARK: - Setting cells
 
-/// Eight cells, four across; tapping one hands the ring to it (tap again for focus).
+/// Eight cells, four across; tapping one hands the ring to it (tap again for focus). The exposure
+/// mode is not here: it is set on the camera's dial and cannot be changed remotely.
 struct SettingCells: View {
     @Environment(CameraModel.self) private var camera
     @Binding var dial: DialTarget
 
-    private let targets: [DialTarget] = [.focus, .setting(.iso), .setting(.aperture), .setting(.shutter),
-                                         .setting(.ev), .setting(.wb), .setting(.mode), .peaking]
+    private var targets: [DialTarget] {
+        [.setting(.iso), .setting(.aperture), .setting(.shutter), .setting(.ev),
+         .setting(.wb), .focus, .peaking, camera.captureMode == .video ? .format : .setting(.drive)]
+    }
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
             ForEach(targets, id: \.self) { t in
                 let selected = dial == t
                 Button {
+                    guard t != .format else { return }
                     withAnimation(.snappy) { dial = (selected || t == .focus) ? .focus : t }
                 } label: {
                     VStack(spacing: 1) {
@@ -226,7 +298,7 @@ struct SettingCells: View {
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(t == .peaking && camera.peaking ? camera.peakingColor.color : Color.primary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity, minHeight: 38)
                     .background(selected ? Color.accentColor.opacity(0.18) : Color(.secondarySystemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -244,14 +316,16 @@ struct SettingCells: View {
         case .focus: return camera.focusMode == .mf ? "MF \(camera.focusDistanceText)" : camera.focusMode.rawValue
         case .setting(let s): return camera.value(s)
         case .peaking: return camera.peaking ? camera.peakingColor.rawValue : "Off"
+        case .format: return camera.movieFormat ?? "--"
         }
     }
 }
 
 // MARK: - Central ring
 
-/// The toothed ring: manual focus by default (steps, A/B marks, focus confirmation); after a cell is
-/// tapped, the same ring steps through that setting's values.
+/// The toothed ring: manual focus by default (fine/coarse steps, focus confirmation); after a cell is
+/// tapped, the same ring steps through that setting's values, one value per tooth. Drag right = higher.
+/// Zoom −/+ of the live picture sits under the ring in both cases.
 struct CentralDial: View {
     @Environment(CameraModel.self) private var camera
     @Binding var target: DialTarget
@@ -259,8 +333,9 @@ struct CentralDial: View {
     @State private var accumulated = 0.0
     @State private var settingKick = 0.0
 
-    /// Ring travel (focus units) per value step: about 21 pt of drag.
-    private static let stepTravel = 0.035
+    /// Ring travel (focus units) per value step: exactly one tooth passing the needle.
+    /// (FocusRing.toothTravel / FocusRing.fullRange = 27 pt of 600 pt.)
+    private static let stepTravel = 27.0 / 600.0
 
     var body: some View {
         VStack(spacing: 6) {
@@ -272,11 +347,13 @@ struct CentralDial: View {
                 focusButtons
             } else {
                 ValueStrip(options: options, index: index)
-                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34) { delta in
+                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34,
+                          detents: true, onEnd: { accumulated = 0 }) { delta in
                     onTouch()
                     accumulated += delta
-                    while accumulated >= Self.stepTravel { accumulated -= Self.stepTravel; move(1, roll: false) }
-                    while accumulated <= -Self.stepTravel { accumulated += Self.stepTravel; move(-1, roll: false) }
+                    // Round to the nearest tooth: the ring snaps to the same tooth when let go.
+                    while accumulated >= Self.stepTravel / 2 { accumulated -= Self.stepTravel; move(1, roll: false) }
+                    while accumulated <= -Self.stepTravel / 2 { accumulated += Self.stepTravel; move(-1, roll: false) }
                 }
                 settingButtons
             }
@@ -285,6 +362,7 @@ struct CentralDial: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
         .onChange(of: target) { _, _ in accumulated = 0 }
+        .sensoryFeedback(.selection, trigger: index)
     }
 
     private var header: some View {
@@ -339,34 +417,15 @@ struct CentralDial: View {
                 .buttonStyle(.bordered)
                 .tint(.primary)
                 .accessibilityLabel(step.label)
+                .disabled(camera.focusMode != .mf)
             }
-            markButton("A")
-            markButton("B")
+            ZoomButtons()
         }
-        .disabled(camera.focusMode != .mf)
         .sensoryFeedback(.selection, trigger: camera.focusPosition)
     }
 
-    private func markButton(_ name: String) -> some View {
-        let saved = camera.marks[name] != nil
-        return Button {
-            if saved { camera.recall(name) } else { camera.mark(name) }
-        } label: {
-            Text(name).font(.footnote.weight(.bold)).frame(maxWidth: .infinity, minHeight: 30)
-        }
-        .buttonStyle(.bordered)
-        .tint(saved ? .purple : .secondary)
-        .contextMenu {
-            Button("Save current focus as \(name)", systemImage: "pin") { camera.mark(name) }
-            if saved {
-                Button("Clear \(name)", systemImage: "xmark", role: .destructive) { camera.marks[name] = nil }
-            }
-        }
-        .accessibilityLabel(saved ? "Go to focus mark \(name)" : "Save focus mark \(name)")
-    }
-
     private var settingButtons: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             ForEach([-3, -1, 1, 3], id: \.self) { n in
                 Button {
                     onTouch()
@@ -381,15 +440,15 @@ struct CentralDial: View {
                 .tint(.primary)
                 .accessibilityLabel(n < 0 ? "Lower by \(-n)" : "Higher by \(n)")
             }
+            ZoomButtons()
         }
-        .sensoryFeedback(.selection, trigger: index)
     }
 
     // MARK: Values of the selected setting
 
     private var options: [String] {
         switch target {
-        case .focus: return []
+        case .focus, .format: return []
         case .setting(let s): return camera.options(s)
         case .peaking: return ["Off"] + CameraModel.PeakingColor.allCases.map(\.rawValue)
         }
@@ -397,7 +456,7 @@ struct CentralDial: View {
 
     private var index: Int {
         switch target {
-        case .focus: return 0
+        case .focus, .format: return 0
         case .setting(let s): return camera.settings[s] ?? 0
         case .peaking:
             guard camera.peaking else { return 0 }
@@ -410,9 +469,9 @@ struct CentralDial: View {
     private func move(_ n: Int, roll: Bool) {
         let new = min(max(index + n, 0), max(options.count - 1, 0))
         guard new != index else { return }
-        if roll { settingKick += Double(n) * Self.stepTravel }
+        if roll { settingKick += Double(new - index) * Self.stepTravel }
         switch target {
-        case .focus:
+        case .focus, .format:
             break
         case .setting(let s):
             camera.setSoon(s, index: new)
@@ -424,6 +483,32 @@ struct CentralDial: View {
                 camera.peakingColor = CameraModel.PeakingColor.allCases[new - 1]
             }
         }
+    }
+}
+
+/// Zoom −/+ of the live picture (1×, 2×, 5×, 10×); the level shows on the picture.
+struct ZoomButtons: View {
+    @Environment(CameraModel.self) private var camera
+    var tint: Color = .primary
+    var height: CGFloat = 30
+
+    var body: some View {
+        Button { camera.zoom(-1) } label: {
+            Image(systemName: "minus.magnifyingglass").font(.footnote.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: height)
+        }
+        .buttonStyle(.bordered)
+        .tint(camera.magnification > 1 ? .accentColor : tint)
+        .disabled(camera.magnification <= 1)
+        .accessibilityLabel("Zoom out")
+        Button { camera.zoom(1) } label: {
+            Image(systemName: "plus.magnifyingglass").font(.footnote.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: height)
+        }
+        .buttonStyle(.bordered)
+        .tint(camera.magnification > 1 ? .accentColor : tint)
+        .disabled(camera.magnification >= (CameraModel.zoomLevels.last ?? 10))
+        .accessibilityLabel("Zoom in, now \(Int(camera.magnification)) times")
     }
 }
 
@@ -459,7 +544,8 @@ struct BoxRow: View {
     @Environment(CameraRig.self) private var rig
     @Environment(BoxStore.self) private var store
     let slot: CameraSlot
-    @State private var detail: String?
+    // `-demoBoxSheet A` opens that box's sheet (screenshots).
+    @State private var detail: String? = UserDefaults.standard.string(forKey: "demoBoxSheet")
 
     private var labels: [String] {
         let all = Set(["A", "B", "C"]).union(store.knownLabels).union(slot.boxes)
@@ -470,11 +556,6 @@ struct BoxRow: View {
         let assigned = slot.boxes.filter { labels.contains($0) }
         let free = labels.filter { !assigned.contains($0) }
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Boxes for this camera").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-                Spacer()
-                Text(assigned.isEmpty ? "Tap to assign" : "Tap a box for details").font(.caption).foregroundStyle(.secondary)
-            }
             HStack(spacing: 8) {
                 if assigned.isEmpty {
                     ForEach(free, id: \.self) { label in
@@ -536,10 +617,7 @@ struct BoxTile: View {
             if !assigned {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Box \(label)").font(.subheadline.weight(.bold))
-                    Text("Not assigned").font(.caption2).foregroundStyle(.secondary)
-                    Image(systemName: "plus").font(.title3).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 2)
+                    Label("Tap to assign", systemImage: "plus").font(.caption2).foregroundStyle(.secondary)
                 }
             } else if wide {
                 HStack(alignment: .center, spacing: 12) {
@@ -550,12 +628,15 @@ struct BoxTile: View {
                                 .padding(.horizontal, 6).padding(.vertical, 1)
                                 .background(Color(.tertiarySystemFill), in: Capsule())
                         }
-                        Text(status.text).font(.title3.weight(.heavy)).foregroundStyle(status.color)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text(box.distance.map { String(format: "%.2f m · %d shots", $0, box.shots) } ?? "\(box.shots) shots")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(status.text).font(.headline.weight(.heavy)).foregroundStyle(status.color)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                            Text("\(box.shots) shots")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
-                    .frame(width: 150, alignment: .leading)
+                    .frame(width: 160, alignment: .leading)
                     if let index {
                         DistanceTrace(samples: store.sensorHistory[index] ?? [])
                     }
@@ -576,7 +657,7 @@ struct BoxTile: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .topLeading)
         .background(assigned ? Color(.secondarySystemGroupedBackground) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
@@ -626,31 +707,71 @@ private struct DistanceTrace: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 48)
+        .frame(maxWidth: .infinity, minHeight: 40)
         .accessibilityHidden(true)
     }
 }
 
-/// Sensor chart, Start/Stop and unassign for one box assigned to a camera.
+/// A box mode that can be started from Live View.
+enum LiveBoxMode: String, CaseIterable, Identifiable {
+    case autoShoot = "Auto Shoot", trail = "Trail", timelapse = "Timelapse"
+    var id: String { rawValue }
+    /// `open` launch number and the mode name the box reports.
+    var launch: Int { switch self { case .autoShoot: 0; case .trail: 8; case .timelapse: 2 } }
+    var boxMode: String { switch self { case .autoShoot: "AUTO SHOOT"; case .trail: "TRAIL MODE"; case .timelapse: "TIMELAPSE" } }
+
+    init?(boxMode: String) {
+        guard let m = Self.allCases.first(where: { $0.boxMode == boxMode }) else { return nil }
+        self = m
+    }
+}
+
+/// Sensor chart and one-tap Start for one box assigned to a camera: Auto Shoot is chosen by default,
+/// and Start switches the box to the chosen mode itself (no need to open it in Control first).
 private struct BoxDetailSheet: View {
     @Environment(CameraRig.self) private var rig
     @Environment(BoxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let label: String
     let slot: CameraSlot
+    @State private var mode: LiveBoxMode = .autoShoot
+    @State private var starting = false
 
     var body: some View {
         let index = store.index(ofLabel: label)
         let box = index.map { store.state($0) } ?? BoxState()
+        let online = index.map { store.isOnline($0) } ?? false
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
                     BoxTile(label: label, assigned: true)
                     if let index {
+                        Picker("Mode", selection: $mode) {
+                            ForEach(LiveBoxMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(box.running || starting)
+                        if box.running {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("\(box.shots)").font(.system(size: 34, weight: .bold).monospacedDigit())
+                                    .contentTransition(.numericText())
+                                Text("shots").foregroundStyle(.secondary)
+                                Spacer()
+                                Label("Running", systemImage: "circle.fill").font(.caption.weight(.bold)).foregroundStyle(.green)
+                            }
+                        }
                         SensorChart(detectCm: Self.detectCm(box), box: index)
-                        HStack(spacing: 12) {
-                            StartButton(disabled: box.running || !store.isOnline(index)) { store.act("start", box: index) }
-                            TwoTapStopButton(disabled: !box.running || !store.isOnline(index)) { store.act("stop", box: index) }
+                        if box.running {
+                            TwoTapStopButton(disabled: !online) { store.act("stop", box: index) }
+                        } else {
+                            StartButton(title: starting ? "Starting…" : "Start \(mode.rawValue)", disabled: !online || starting) {
+                                start(index)
+                            }
+                        }
+                        if box.mode != mode.boxMode && !box.running {
+                            Text("The box is in \(BoxTile.modeTitle(box.mode)). Start switches it to \(mode.rawValue) first.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
                         Text("Box \(label) is not linked. Add it in Control › Boxes, or connect the phone to it.")
@@ -670,6 +791,26 @@ private struct BoxDetailSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            if let index, let current = LiveBoxMode(boxMode: store.state(index).mode) { mode = current }
+        }
+    }
+
+    /// Opens the chosen mode on the box if needed, waits for it (up to 4 s), then starts it.
+    private func start(_ index: Int) {
+        let target = mode
+        starting = true
+        Task {
+            if store.state(index).mode != target.boxMode {
+                store.open(launch: target.launch, box: index)
+                for _ in 0..<20 where store.state(index).mode != target.boxMode {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            store.act("start", box: index)
+            starting = false
+        }
     }
 
     static func detectCm(_ box: BoxState) -> Double? {
@@ -679,68 +820,5 @@ private struct BoxDetailSheet: View {
         case "MULTI BOX": return box.cfg["mb.det"]
         default: return nil
         }
-    }
-}
-
-// MARK: - Full screen
-
-/// The live picture as large as the phone allows (turn the phone for landscape), with the shutter.
-private struct BigMonitor: View {
-    @Environment(CameraModel.self) private var camera
-    @Environment(BoxStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let slot: CameraSlot
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Viewfinder(badge: detectBadge(slot: slot, store: store))
-                Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    overlayToggle("Peaking", "scope", camera.peaking) { camera.peaking.toggle() }
-                    overlayToggle("Histogram", "chart.bar", camera.showHistogram) { camera.showHistogram.toggle() }
-                    overlayToggle("Zebra", "line.diagonal", camera.zebra) { camera.zebra.toggle() }
-                    overlayToggle(camera.magnification > 1 ? "×\(Int(camera.magnification))" : "Zoom", "plus.magnifyingglass",
-                                  camera.magnification > 1) {
-                        camera.magnification = camera.magnification >= 5 ? 1 : (camera.magnification >= 2 ? 5 : 2)
-                    }
-                }
-                HStack(spacing: 24) {
-                    Button { camera.autofocusOnce() } label: { Label("Half press", systemImage: "scope") }
-                        .buttonStyle(.bordered).tint(.white)
-                    Button { camera.shoot() } label: {
-                        Circle().fill(Color.white).frame(width: 64, height: 64)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.2), lineWidth: 3).padding(4))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Take a photo")
-                    Text(String(format: "%.1f fps", camera.fps)).monospacedDigit().foregroundStyle(.white)
-                        .frame(width: 80)
-                }
-                .padding(.bottom, 8)
-            }
-            .padding(.horizontal)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.headline).padding(12)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .padding()
-            .accessibilityLabel("Close")
-        }
-    }
-
-    private func overlayToggle(_ title: String, _ symbol: String, _ on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: symbol)
-                Text(title).font(.caption2.weight(.bold)).lineLimit(1).fixedSize()
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.bordered)
-        .tint(on ? .yellow : .white)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
