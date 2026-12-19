@@ -92,3 +92,21 @@ final class LinkRecoveryTests: XCTestCase {
         model.disconnect()
     }
 }
+
+@MainActor
+final class ShotHintTests: XCTestCase {
+    func testHintsNameTheCameraSetting() {
+        XCTAssertTrue(CameraModel.missingShotHint(.sony).contains("PC+Camera"))
+        XCTAssertTrue(CameraModel.missingShotHint(.canon).contains("card"))
+    }
+
+    func testRawOnlyThenPictureClearsHint() {
+        let model = CameraModel()
+        model.receivedRawOnly()
+        XCTAssertNotNil(model.shotHint)
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }.jpegData(compressionQuality: 0.8)!
+        model.received(photo: jpeg, name: "Shot 1")
+        XCTAssertNil(model.shotHint)
+        XCTAssertEqual(model.photos.count, 1)
+    }
+}

@@ -422,13 +422,17 @@ private struct LinkBanner: View {
                 }
             } else if camera.suggestCable {
                 Label("Weak WiFi. A USB-C cable gives a steadier picture.", systemImage: "cable.connector")
+            } else if let hint = camera.shotHint {
+                Label(hint, systemImage: "photo.badge.exclamationmark")
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: 320)
             }
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(.white)
         .padding(.horizontal, 10).padding(.vertical, 4)
         .background(.black.opacity(0.6), in: Capsule())
-        .opacity(camera.linkHealth == .reconnecting && camera.frame != nil || camera.suggestCable ? 1 : 0)
+        .opacity(camera.linkHealth == .reconnecting && camera.frame != nil || camera.suggestCable || camera.shotHint != nil ? 1 : 0)
         .animation(.easeInOut(duration: 0.2), value: camera.linkHealth)
         .accessibilityElement(children: .combine)
     }

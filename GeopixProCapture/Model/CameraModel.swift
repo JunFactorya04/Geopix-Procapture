@@ -662,6 +662,43 @@ final class CameraModel {
         flash.toggle()
         transport?.shoot(autofocus: focusMode != .mf)
         if transport == nil, isDemo { addDemoPhoto() }
+        if transport != nil, !isSimulated { watchForShot() }
+    }
+
+    // MARK: Shot feedback
+
+    /// Why the last shot did not show up for review (camera setting, RAW only …); nil when fine.
+    var shotHint: String?
+    @ObservationIgnored private var shotWatch: Task<Void, Never>?
+    static let shotWaitSeconds = 8.0
+
+    /// After the app's own shutter: if no picture arrives in time, say what to check on the camera.
+    private func watchForShot() {
+        let before = photos.count
+        shotWatch?.cancel()
+        shotWatch = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.shotWaitSeconds))
+            guard !Task.isCancelled, let self, self.photos.count == before, self.connection == .connected else { return }
+            CameraLog.add("No picture \(Int(Self.shotWaitSeconds)) s after the shot")
+            self.shotHint = Self.missingShotHint(self.linkBrand)
+        }
+    }
+
+    static func missingShotHint(_ brand: CameraBrand?) -> String {
+        switch brand {
+        case .sony:
+            return "No picture came back. On the camera: Network › Transfer/Remote › PC Remote Function › Still Img. Save Dest. › PC+Camera, and shoot JPEG or RAW+JPEG."
+        case .canon:
+            return "No picture came back. Check the camera has a card and is in photo mode."
+        default:
+            return "No picture came back from the camera."
+        }
+    }
+
+    /// The camera sent a RAW file only: there is no JPEG to show.
+    func receivedRawOnly() {
+        CameraLog.add("Shot is RAW only: no preview")
+        shotHint = "RAW-only shot: no preview here. Shoot RAW+JPEG to review shots in the app."
     }
 
     /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.

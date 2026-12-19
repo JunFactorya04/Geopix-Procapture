@@ -58,6 +58,7 @@ extension CameraModel {
     func received(photo data: Data, name: String) {
         guard let photo = CameraPhoto(data: data, name: name) else { return }
         photos.append(photo)
+        shotHint = nil
         if photos.count > Self.keptPhotos { photos.removeFirst(photos.count - Self.keptPhotos) }
     }
 

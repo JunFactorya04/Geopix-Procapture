@@ -222,18 +222,28 @@ final class SonyPTPTransport: CameraTransport {
             model?.endTransfer()
         }
         var got = 0
+        var rawOnly = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
             guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
             let waiting = SonyPTP.parseAllProps(r.data)[SonyPropCode.objectInMemory]?.current ?? 0
             if waiting > 0x8000 {
                 if let obj = try? await client.transaction(PTPIP.Op.getObject, params: [Self.shotHandle], name: "GetShot", timeout: 20),
-                   obj.ok, obj.data.le16(at: 0) == 0xD8FF {
-                    got += 1
-                    model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                   obj.ok {
+                    if obj.data.le16(at: 0) == 0xD8FF {
+                        got += 1
+                        model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                    } else {
+                        CameraLog.step("Sony shot", "\(obj.data.count) bytes, not a JPEG (RAW?)")
+                        rawOnly += 1
+                    }
                 }
                 continue
             }
             if got > 0 { return }
+            if rawOnly > 0 {
+                model?.receivedRawOnly()
+                return
+            }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
