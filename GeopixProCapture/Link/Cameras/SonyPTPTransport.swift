@@ -229,7 +229,7 @@ final class SonyPTPTransport: CameraTransport {
                 if let obj = try? await client.transaction(PTPIP.Op.getObject, params: [Self.shotHandle], name: "GetShot", timeout: 20),
                    obj.ok, obj.data.le16(at: 0) == 0xD8FF {
                     got += 1
-                    model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                    model?.received(photo: obj.data, name: CameraModel.shotFileName())
                 }
                 continue
             }

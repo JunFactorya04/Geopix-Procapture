@@ -14,12 +14,30 @@ final class DemoUITests: XCTestCase {
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
-        for name in ["Control", "Live View", "Device", "Dashboard"] {
+        for name in ["Control", "Live View", "Media", "Device", "Dashboard"] {
             let button = tabs.buttons[name]
             XCTAssertTrue(button.waitForExistence(timeout: 5), "tab \(name) missing")
             button.tap()
             XCTAssertTrue(button.isSelected, "tab \(name) did not open")
         }
+    }
+
+    /// Media opens on the demo library; Import lists the demo card, where picking shots enables Import.
+    func testMediaLibraryAndCardPick() {
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01284'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "demo library shows its shots")
+        app.buttons["Import photos"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Demo camera'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "import sheet lists the demo card")
+        card.tap()
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01296'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "card shows its shots")
+        let importButton = app.buttons["Import selected"]
+        XCTAssertTrue(importButton.exists)
+        XCTAssertFalse(importButton.isEnabled, "nothing is imported before a pick")
+        first.tap()
+        XCTAssertTrue(importButton.isEnabled, "a picked shot can be imported")
     }
 
     func testDeviceScreenOffersLeavingTheDemo() {

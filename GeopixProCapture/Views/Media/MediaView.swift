@@ -1,0 +1,299 @@
+import SwiftUI
+
+/// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
+/// from a camera card, from each new shot, or from iPhone Photos.
+struct MediaView: View {
+    enum Filter: String, CaseIterable { case all = "All", raw = "RAW", notInPhotos = "Not in Photos", inPhotos = "In Photos" }
+
+    private let library = MediaLibrary.shared
+    @State private var filter = Filter.all
+    @State private var selecting = false
+    @State private var selection = Set<MediaShot.ID>()
+    @State private var showImport = UserDefaults.standard.bool(forKey: "demoMediaImport")
+    @State private var confirmRemove = false
+    @State private var note: String?
+
+    private var shown: [MediaShot] {
+        switch filter {
+        case .all: return library.shots
+        case .raw: return library.shots.filter(\.hasRaw)
+        case .notInPhotos: return library.shots.filter { !$0.inPhotos }
+        case .inPhotos: return library.shots.filter(\.inPhotos)
+        }
+    }
+
+    /// Consecutive shots of one camera on one day share a header ("Today · ILCE-7M4").
+    private struct Group: Identifiable {
+        let id: MediaShot.ID
+        let title: String
+        var shots: [MediaShot]
+    }
+
+    private var groups: [Group] {
+        var out: [Group] = []
+        for shot in shown {
+            let title = "\(Self.day(shot.date)) · \(shot.camera)"
+            if let last = out.last, last.title == title {
+                out[out.count - 1].shots.append(shot)
+            } else {
+                out.append(Group(id: shot.id, title: title, shots: [shot]))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Filter", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+
+                if let transfer = library.transfer {
+                    TransferStrip(transfer: transfer).padding(.horizontal)
+                }
+
+                if library.shots.isEmpty {
+                    empty
+                } else if shown.isEmpty {
+                    ContentUnavailableView("Nothing here", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("No shots match “\(filter.rawValue)”."))
+                        .padding(.top, 40)
+                } else {
+                    summary.padding(.horizontal)
+                    ForEach(groups) { group in
+                        Text(group.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal)
+                            .padding(.top, 6)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                            ForEach(group.shots) { shot in tile(shot) }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, selecting ? 90 : 24)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Media")
+        .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if !library.shots.isEmpty {
+                    Button(selecting ? "Done" : "Select") {
+                        selecting.toggle()
+                        selection = []
+                    }
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showImport = true
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                }
+                .accessibilityIdentifier("Import photos")
+            }
+        }
+        .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
+        .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove from Geopix", role: .destructive) {
+                library.remove(selection)
+                selection = []
+                selecting = false
+            }
+        } message: {
+            Text("Only the copies in this app are deleted. The camera card and iPhone Photos are not touched.")
+        }
+        .overlay(alignment: .bottom) {
+            if let note {
+                Text(note)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, selecting ? 100 : 20)
+                    .task {
+                        try? await Task.sleep(for: .seconds(2.5))
+                        self.note = nil
+                    }
+            }
+        }
+    }
+
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("No photos yet", systemImage: "photo.on.rectangle")
+        } description: {
+            Text("Import from a camera card or iPhone Photos. Shots taken from Live View are added here as they arrive.")
+        } actions: {
+            Button("Import photos") { showImport = true }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(.top, 40)
+    }
+
+    private var summary: some View {
+        HStack {
+            Text("\(shown.count) shots")
+            Spacer()
+            Text(ByteCountFormatter.string(fromByteCount: library.totalBytes, countStyle: .file) + " in Geopix")
+        }
+        .font(.footnote.monospacedDigit())
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func tile(_ shot: MediaShot) -> some View {
+        let tileView = MediaTile(shot: shot, selecting: selecting, selected: selection.contains(shot.id))
+        if selecting {
+            tileView
+                .onTapGesture {
+                    if selection.contains(shot.id) { selection.remove(shot.id) } else { selection.insert(shot.id) }
+                }
+                .accessibilityAddTraits(selection.contains(shot.id) ? [.isButton, .isSelected] : .isButton)
+        } else {
+            NavigationLink(value: shot.id) { tileView }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private var selectedShots: [MediaShot] { library.shots.filter { selection.contains($0.id) } }
+
+    private var selectionBar: some View {
+        HStack(spacing: 0) {
+            ShareLink(items: selectedShots.flatMap(\.files).map(library.url(of:))) {
+                barLabel("Share", "square.and.arrow.up")
+            }
+            .disabled(selection.isEmpty)
+            Button {
+                let shots = selectedShots
+                Task {
+                    var ok = 0
+                    for shot in shots where (try? await library.saveToPhotos(shot)) != nil { ok += 1 }
+                    note = ok == shots.count ? "Saved \(ok) to Photos" : "Allow Photos access in Settings › Geopix"
+                }
+            } label: {
+                barLabel("Save to Photos", "photo.badge.plus")
+            }
+            .disabled(selection.isEmpty)
+            Button(role: .destructive) {
+                confirmRemove = true
+            } label: {
+                barLabel("Remove", "trash")
+            }
+            .disabled(selection.isEmpty)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .floatingGlass(in: Capsule())
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+    }
+
+    private func barLabel(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.title3)
+            Text(title).font(.caption2)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    static func day(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) { return "Today" }
+        if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+/// One shot: thumbnail, a format badge bottom left and a fixed-size state mark bottom right.
+struct MediaTile: View {
+    let shot: MediaShot
+    var selecting = false
+    var selected = false
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color(.tertiarySystemFill)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
+            }
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                Text(shot.badge)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(4)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: shot.inPhotos ? "star.circle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 17))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, shot.inPhotos ? Color.orange : Color.green)
+                    .frame(width: 20, height: 20)
+                    .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if selecting {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
+                        .shadow(radius: 2)
+                        .frame(width: 24, height: 24)
+                        .padding(5)
+                }
+            }
+            .contentShape(Rectangle())
+            .task(id: shot.previewFile?.storedName) {
+                image = await MediaLibrary.shared.image(for: shot, maxPixels: 360)
+            }
+            .accessibilityElement()
+            .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.inPhotos ? ", in Photos" : "")")
+    }
+}
+
+/// The batch in progress: fixed height, counters in monospaced digits, so nothing jumps as files land.
+struct TransferStrip: View {
+    let transfer: MediaTransfer
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: transfer.finished ? (transfer.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                                : "arrow.down.circle")
+                .font(.title3)
+                .foregroundStyle(transfer.finished ? (transfer.failed == 0 ? Color.green : Color.orange) : Color.accentColor)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(transfer.finished ? (transfer.message ?? "Done") : transfer.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                ProgressView(value: Double(transfer.done + transfer.failed), total: Double(max(transfer.total, 1)))
+            }
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(transfer.done)/\(transfer.total)")
+                Text(transfer.bytesPerSecond > 0
+                     ? ByteCountFormatter.string(fromByteCount: Int64(transfer.bytesPerSecond), countStyle: .file) + "/s"
+                     : " ")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .frame(width: 86, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 58)
+        .card()
+        .accessibilityElement(children: .combine)
+    }
+}

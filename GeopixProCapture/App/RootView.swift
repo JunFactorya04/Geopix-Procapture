@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: String {
-    case dashboard, control, live, device
+    case dashboard, control, live, media, device
 }
 
 enum Route: Hashable {
@@ -61,6 +61,12 @@ struct RootView: View {
             }
             .tabItem { Label("Live View", systemImage: "camera.viewfinder") }
             .tag(AppTab.live)
+
+            NavigationStack {
+                MediaView()
+            }
+            .tabItem { Label("Media", systemImage: "photo.on.rectangle") }
+            .tag(AppTab.media)
 
             NavigationStack {
                 DeviceView()

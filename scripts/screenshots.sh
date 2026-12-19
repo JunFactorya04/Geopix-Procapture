@@ -69,3 +69,8 @@ shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFu
 shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A
 shot 26_device_dark          dark  device ""   "AUTO SHOOT"
 shot 27_auto_shoot_dark      dark  control as  "AUTO SHOOT"
+# Media tab: the library (with a transfer running), the import sheet's card picker, dark mode.
+shot 28_media                light media ""   "AUTO SHOOT" -demoTransfer YES
+shot 29_media_card           light media ""   "AUTO SHOOT" -demoMediaImport YES -demoMediaCard YES
+shot 30_media_import         light media ""   "AUTO SHOOT" -demoMediaImport YES
+shot 31_media_dark           dark  media ""   "AUTO SHOOT"
