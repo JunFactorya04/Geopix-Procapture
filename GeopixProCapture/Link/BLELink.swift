@@ -52,6 +52,8 @@ final class BLELink: NSObject {
     @ObservationIgnored private var peripheral: CBPeripheral?
     @ObservationIgnored private var rx: CBCharacteristic?
     @ObservationIgnored private var tx: CBCharacteristic?
+    @ObservationIgnored private var info: CBCharacteristic?
+    @ObservationIgnored private var verifyRetries = 0
     @ObservationIgnored private var incoming = Data()
     @ObservationIgnored private var notifyRetries = 0
 
@@ -170,6 +172,7 @@ final class BLELink: NSObject {
         isOpen = true
         connectingID = nil
         notifyRetries = 0
+        verifyRetries = 0
         incoming.removeAll()
         onEvent?(.open)
     }
@@ -177,6 +180,8 @@ final class BLELink: NSObject {
     private func linkLost(_ reason: String?) {
         rx = nil
         tx = nil
+        info = nil
+        verifyRetries = 0
         incoming.removeAll()
         let wasOpen = isOpen
         isOpen = false
@@ -184,6 +189,36 @@ final class BLELink: NSObject {
         // Pending connect: iOS completes it whenever the box comes back in range.
         if let p = peripheral, p.identifier == rememberedID, radio == .on { central?.connect(p, options: nil) }
     }
+
+    /// Result of the encrypted read after subscribing. A cancelled or wrong passkey fails it:
+    /// then the link is dropped instead of showing a box that sends nothing.
+    private func pairingChecked(_ peripheral: CBPeripheral, ok: Bool, reason: String?) {
+        if ok {
+            linkReady()
+        } else if verifyRetries < 1, let info, peripheral.state == .connected {
+            // iOS can report the first read before its pairing finishes: ask once more.
+            verifyRetries += 1
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, peripheral.state == .connected else { return }
+                peripheral.readValue(for: info)
+            }
+        } else {
+            pairError = Self.wrongCodeHelp
+            CameraLog.add("Box pairing not completed: \(reason ?? "no reason")")
+            // A new pairing from the sheet: do not keep reconnecting (and prompting) on its own.
+            if connectingID != nil {
+                connectingID = nil
+                remember(nil)
+            }
+            central?.cancelPeripheralConnection(peripheral)
+            linkLost(reason ?? "Pairing failed")
+        }
+    }
+
+    static let wrongCodeHelp = "Pairing was not completed. Enter the 6-digit code shown on the box. "
+        + "If it keeps failing, open Settings › Bluetooth, tap ⓘ next to GEOPIX, choose Forget This Device, "
+        + "then pair again here."
 
     /// TX notifications: 1 header byte (0x01 more, 0x00 last) + payload.
     private func receive(_ data: Data) {
@@ -283,7 +318,7 @@ extension BLELink: CBPeripheralDelegate {
                 linkLost(error?.localizedDescription ?? "This box has no Geopix Bluetooth service (update its firmware)")
                 return
             }
-            peripheral.discoverCharacteristics([Self.rxUUID, Self.txUUID], for: service)
+            peripheral.discoverCharacteristics([Self.rxUUID, Self.txUUID, Self.infoUUID], for: service)
         }
     }
 
@@ -291,6 +326,7 @@ extension BLELink: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             rx = service.characteristics?.first { $0.uuid == Self.rxUUID }
             tx = service.characteristics?.first { $0.uuid == Self.txUUID }
+            info = service.characteristics?.first { $0.uuid == Self.infoUUID }
             guard let tx, rx != nil else {
                 linkLost("Bluetooth service incomplete")
                 return
@@ -305,7 +341,10 @@ extension BLELink: CBPeripheralDelegate {
         let isNotifying = characteristic.isNotifying
         MainActor.assumeIsolated {
             if !failed, isNotifying {
-                linkReady()
+                // Subscribing alone does not need pairing on the box, so it proves nothing.
+                // Read the encrypted info characteristic: it succeeds only once the passkey was
+                // accepted (or a bonded phone restored encryption).
+                if let info { peripheral.readValue(for: info) } else { linkReady() }
             } else if notifyRetries < 3, let tx {
                 // Usually "insufficient authentication" while the pairing dialog is up: try again.
                 notifyRetries += 1
@@ -322,10 +361,15 @@ extension BLELink: CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil, let data = characteristic.value else { return }
         let uuid = characteristic.uuid
+        let data = characteristic.value
+        let reason = error?.localizedDescription
         MainActor.assumeIsolated {
-            guard uuid == Self.txUUID else { return }
+            if uuid == Self.infoUUID {
+                pairingChecked(peripheral, ok: reason == nil, reason: reason)
+                return
+            }
+            guard reason == nil, let data, uuid == Self.txUUID, isOpen else { return }
             receive(data)
         }
     }
