@@ -36,6 +36,9 @@ extension CameraTransport {
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
         throw NSError(domain: "Camera", code: 0, userInfo: [NSLocalizedDescriptionKey: "This camera can't browse its card yet"])
     }
+    func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
+        throw NSError(domain: "Camera", code: 0, userInfo: [NSLocalizedDescriptionKey: "This camera can't send originals yet"])
+    }
 }
 
 extension CameraModel {
@@ -54,7 +57,24 @@ extension CameraModel {
         return try await transport.cardImage(file, thumbnail: thumbnail)
     }
 
-    /// Called by a transport when a just-taken photo arrived.
+    func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
+        guard let transport else { throw URLError(.notConnectedToInternet) }
+        return try await transport.cardOriginal(file)
+    }
+
+    /// The camera's name as the Media library groups it.
+    var mediaCameraName: String { cameraName.isEmpty ? "Camera" : cameraName }
+
+    /// A unique name for a shot that arrives without one (Sony's new-shot object): "SHOT_20261219_211405_123.JPG".
+    static func shotFileName(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd_HHmmss_SSS"
+        return "SHOT_\(f.string(from: date)).JPG"
+    }
+
+    /// Called by a transport when a just-taken photo arrived. It stays in memory for review; it goes
+    /// into the Media library only when the person picks it there (Media › Import › New shots).
     func received(photo data: Data, name: String) {
         guard let photo = CameraPhoto(data: data, name: name) else { return }
         photos.append(photo)

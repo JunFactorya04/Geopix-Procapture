@@ -189,7 +189,7 @@ private struct SessionGrid: View {
 }
 
 /// Pinch to zoom, drag to pan when zoomed, double-tap to toggle 1× / 3×.
-private struct ZoomableImage: View {
+struct ZoomableImage: View {
     let image: UIImage
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1

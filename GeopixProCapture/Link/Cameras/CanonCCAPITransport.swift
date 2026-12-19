@@ -14,6 +14,7 @@ final class CanonCCAPITransport: CameraTransport {
     private weak var model: CameraModel?
     private let base: URL
     private let session: URLSession
+    private let downloadSession: URLSession
     private var liveTask: Task<Void, Never>?
     private var eventTask: Task<Void, Never>?
     private var fetching = false
@@ -31,6 +32,11 @@ final class CanonCCAPITransport: CameraTransport {
         config.allowsCellularAccess = false
         config.httpMaximumConnectionsPerHost = 2
         session = URLSession(configuration: config)
+        let download = URLSessionConfiguration.ephemeral
+        download.timeoutIntervalForRequest = 30
+        download.timeoutIntervalForResource = 600
+        download.allowsCellularAccess = false
+        downloadSession = URLSession(configuration: download)
     }
 
     // MARK: Lifecycle
@@ -239,6 +245,7 @@ final class CanonCCAPITransport: CameraTransport {
 
     /// Newest files on the first card: storage → last folder → last pages of that folder.
     func listCard(limit: Int) async throws -> [CardFile] {
+        // Every page of every folder, newest first, until `limit` (CCAPI pages hold about 100 files).
         let storages = try await getJSON(absolute: "/ccapi/ver100/contents").arr("path")?.compactMap { $0 as? String } ?? []
         guard let storage = storages.first else { return [] }
         let folders = try await getJSON(absolute: storage).arr("path")?.compactMap { $0 as? String } ?? []
@@ -257,6 +264,22 @@ final class CanonCCAPITransport: CameraTransport {
 
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
         try await getData(absolute: file.path + (thumbnail ? "?kind=thumbnail" : "?kind=display"))
+    }
+
+    /// The original file (CR3 / JPEG, full size) downloaded to a temporary file, with its size when
+    /// the camera sent a Content-Length. Own session: a 40 MB RAW needs more than the 5 s live timeout.
+    func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
+        guard let url = URL(string: file.path, relativeTo: base) else { throw URLError(.badURL) }
+        let (tmp, response) = try await downloadSession.download(from: url)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            try? FileManager.default.removeItem(at: tmp)
+            throw URLError(.badServerResponse)
+        }
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".partial")
+        try FileManager.default.moveItem(at: tmp, to: kept)
+        let length = response.expectedContentLength
+        return (kept, length > 0 ? length : nil)
     }
 
     // MARK: Focus queue (one drivefocus at a time, capped so the lens never lags far behind)

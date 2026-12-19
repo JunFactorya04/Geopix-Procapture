@@ -244,7 +244,7 @@ final class SonyPTPTransport: CameraTransport {
                 guard obj.ok else { return }
                 if obj.data.le16(at: 0) == 0xD8FF {
                     got += 1
-                    model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                    model?.received(photo: obj.data, name: CameraModel.shotFileName())
                 } else {
                     CameraLog.step("Sony shot", "\(obj.data.count) bytes, not a JPEG (RAW?): skipped")
                     rawOnly += 1
