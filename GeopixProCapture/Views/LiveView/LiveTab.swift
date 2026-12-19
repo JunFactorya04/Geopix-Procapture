@@ -64,7 +64,7 @@ struct CameraDiscoveryView: View {
                 Section("Connected") {
                     ForEach(rig.slots) { slot in
                         HStack(spacing: 12) {
-                            CameraIcon(brand: slot.entry?.cameraBrand, online: !slot.isOffline)
+                            CameraIcon(name: slot.reportedName, brand: slot.entry?.brand, online: !slot.isOffline)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(slot.title).font(.body.weight(.semibold))
                                 Text(slot.entry?.detail ?? "Built-in demo lens").font(.caption).foregroundStyle(.secondary)
@@ -218,11 +218,12 @@ private struct DiscoveryHeader: View {
 
 /// The camera's own body (from its reported name) on a soft tile, dimmed when offline.
 private struct CameraIcon: View {
-    let entry: CameraEntry
+    let name: String
+    let brand: String?
     let online: Bool
 
     var body: some View {
-        CameraPicture(name: entry.name, brand: entry.brand, height: 36, dimmed: !online)
+        CameraPicture(name: name, brand: brand, height: 36, dimmed: !online)
             .frame(width: 60, height: 46)
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
@@ -238,7 +239,7 @@ private struct CameraRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CameraIcon(entry: entry, online: online)
+            CameraIcon(name: entry.name, brand: entry.brand, online: online)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name.isEmpty ? "\(entry.brand) camera" : CameraCatalog.friendlyName(entry.name))
                     .font(.body.weight(.semibold)).lineLimit(1)
