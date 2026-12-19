@@ -43,12 +43,15 @@ final class CameraSlot: Identifiable {
     var storageKey: String { entry?.id ?? "demo" }
 
     var title: String {
-        if !model.cameraName.isEmpty { return model.cameraName }
-        if let entry, !entry.name.isEmpty { return entry.name }
+        if !model.cameraName.isEmpty { return CameraCatalog.friendlyName(model.cameraName) }
+        if let entry, !entry.name.isEmpty { return CameraCatalog.friendlyName(entry.name) }
         return isDemo ? "Demo camera" : "Camera"
     }
 
     var isOffline: Bool { model.isDemo && !model.demoAllowed }
+
+    /// Name as the camera reports it ("ILCE-7M4"), for the body picture.
+    var reportedName: String { model.cameraName.isEmpty ? (entry?.name ?? "") : model.cameraName }
 }
 
 /// Up to two cameras at once (Canon CCAPI and/or Sony PTP-IP), each on its own link. The phone,
@@ -84,6 +87,13 @@ final class CameraRig {
             addSimulated(name: "Sony ILCE-7M4", loupe: false)
         default:
             break
+        }
+        // Screenshots of the camera list: a few bodies used before (memory only, never saved).
+        if DemoMode.launched, recents.isEmpty {
+            recents = [CameraEntry(brand: "Sony", host: "192.168.122.1", name: "ILCE-7M4"),
+                       CameraEntry(brand: "Canon", host: "172.20.10.4", name: "Canon EOS R6 Mark III"),
+                       CameraEntry(brand: "Sony", host: CameraEntry.usbHost, name: "Sony ZV-E1"),
+                       CameraEntry(brand: "Canon", host: "172.20.10.6", name: "Canon EOS R5")]
         }
         if UserDefaults.standard.bool(forKey: "demoReview") {
             addDemo()?.model.loadDemoReviewPhotos()

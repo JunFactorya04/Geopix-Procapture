@@ -92,3 +92,39 @@ final class LinkRecoveryTests: XCTestCase {
         model.disconnect()
     }
 }
+
+@MainActor
+final class ShotHintTests: XCTestCase {
+    func testHintsNameTheCameraSetting() {
+        XCTAssertTrue(CameraModel.missingShotHint(.sony).contains("PC+Camera"))
+        XCTAssertTrue(CameraModel.missingShotHint(.canon).contains("card"))
+    }
+
+    func testRawOnlyThenPictureClearsHint() {
+        let model = CameraModel()
+        model.receivedRawOnly()
+        XCTAssertNotNil(model.shotHint)
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }.jpegData(compressionQuality: 0.8)!
+        model.received(photo: jpeg, name: "Shot 1")
+        XCTAssertNil(model.shotHint)
+        XCTAssertEqual(model.photos.count, 1)
+    }
+}
+
+final class SonyShotInfoTests: XCTestCase {
+    func testObjectInfoReadsFormatAndSize() {
+        var d = Data(count: 52)
+        d[4] = 0x01; d[5] = 0x38                       // 0x3801 JPEG
+        d[8] = 0x00; d[9] = 0x00; d[10] = 0x40; d[11] = 0x01 // 0x01400000 = 20 971 520 bytes
+        let info = SonyPTP.objectInfo(d)
+        XCTAssertEqual(info?.format, 0x3801)
+        XCTAssertEqual(info?.size, 20_971_520)
+        XCTAssertEqual(info?.isJPEG, true)
+        XCTAssertNil(SonyPTP.objectInfo(Data(count: 6)))
+    }
+
+    func testBigRawGetsMoreTime() {
+        XCTAssertEqual(SonyPTPTransport.shotTimeout(bytes: 2_000_000), 20)
+        XCTAssertGreaterThan(SonyPTPTransport.shotTimeout(bytes: 45_000_000), 80)
+    }
+}

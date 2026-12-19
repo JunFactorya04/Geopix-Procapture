@@ -82,7 +82,7 @@ struct PhotoReviewSheet: View {
                     strip
                 } else {
                     ContentUnavailableView("No photos yet", systemImage: "camera",
-                                           description: Text("Shots taken from Live View show up here."))
+                                           description: Text(camera.shotHint ?? "Shots taken from Live View show up here."))
                 }
             }
             .padding(.vertical, 8)
@@ -158,13 +158,14 @@ struct PhotoReviewSheet: View {
 
 /// The shots pulled from the camera this session (up to 60), newest first; tap one to open it.
 private struct SessionGrid: View {
+    @Environment(CameraModel.self) private var camera
     let photos: [CameraPhoto]
     let onOpen: (CameraPhoto) -> Void
 
     var body: some View {
         if photos.isEmpty {
             ContentUnavailableView("No photos yet", systemImage: "camera",
-                                   description: Text("Shots taken from Live View show up here."))
+                                   description: Text(camera.shotHint ?? "Shots taken from Live View show up here."))
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 4)], spacing: 4) {
