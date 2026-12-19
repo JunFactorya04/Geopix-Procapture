@@ -52,6 +52,13 @@ private struct PeerCard: View {
     let forgetKey: String
     @Binding var forget: String?
 
+    /// "Sony α7 IV" when the box names the paired body, else "Camera".
+    private func cameraTitle(_ box: BoxState) -> String {
+        if let m = CameraCatalog.model(id: box.st.str("bsP")) { return m.displayName }
+        if let n = box.st.str("bsN"), !n.isEmpty { return CameraCatalog.friendlyName(n) }
+        return title
+    }
+
     var body: some View {
         let box = store.box
         let busy = store.isBusy(pairKey)
@@ -68,8 +75,8 @@ private struct PeerCard: View {
 
         VStack(alignment: .leading, spacing: 10) {
             if isCamera {
-                // The paired body when the box reports it (bsP profile ID, bsB maker), else a Sony body.
-                CameraPicture(brand: box.st.str("bsB") ?? "Sony", profileID: box.st.str("bsP"), height: 36,
+                // The paired body when the box reports it (bsP profile ID, bsN model, bsB maker S/C/N).
+                CameraPicture(name: box.st.str("bsN"), brand: box.st.str("bsB") ?? "Sony", profileID: box.st.str("bsP"), height: 36,
                               dimmed: link == .off)
                     .overlay(alignment: .bottomTrailing) {
                         Circle().fill(link == .linked ? Color.green : (link == .waiting ? Color.blue : Color.gray))
@@ -81,7 +88,7 @@ private struct PeerCard: View {
                     .symbolEffect(.pulse, isActive: link == .waiting)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                Text(isCamera ? cameraTitle(box) : title).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                 Text(state).font(.footnote).foregroundStyle(link == .linked ? Color.green : Color.secondary)
                     .lineLimit(2).minimumScaleFactor(0.8)
             }

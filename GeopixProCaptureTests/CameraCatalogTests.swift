@@ -45,3 +45,13 @@ final class CameraCatalogTests: XCTestCase {
         }
     }
 }
+
+final class CameraCatalogMakerTests: XCTestCase {
+    func testBoxMakerLetters() {
+        XCTAssertEqual(CameraCatalog.maker("S"), .sony)
+        XCTAssertEqual(CameraCatalog.maker("c"), .canon)
+        XCTAssertEqual(CameraCatalog.maker("Nikon"), .nikon)
+        XCTAssertNil(CameraCatalog.maker("Fujifilm"))
+        XCTAssertEqual(CameraCatalog.fallbackAsset(brand: "N"), "camera_nikon")
+    }
+}

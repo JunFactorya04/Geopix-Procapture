@@ -144,14 +144,19 @@ enum CameraCatalog {
         return byKey[key(name)]
     }
 
+    /// "Sony", "sony" or the box's letter "S" → .sony.
+    static func maker(_ brand: String?) -> Maker? {
+        switch brand.map(key) {
+        case "SONY", "S": return .sony
+        case "CANON", "C": return .canon
+        case "NIKON", "N": return .nikon
+        default: return nil
+        }
+    }
+
     /// Brand-wide picture when the exact body is unknown.
     static func fallbackAsset(brand: String?) -> String {
-        switch brand.map(key) {
-        case "SONY", "S": return "camera_sony"
-        case "CANON", "C": return "camera_canon"
-        case "NIKON", "N": return "camera_nikon"
-        default: return "camera_unknown"
-        }
+        maker(brand).map { "camera_" + $0.rawValue.lowercased() } ?? "camera_unknown"
     }
 
     /// Friendly name for a reported one: "ILCE-7M4" → "Sony α7 IV"; unknown names are kept.
@@ -177,7 +182,8 @@ struct CameraPicture: View {
     var body: some View {
         let m = model
         // A profile that contradicts a known maker falls back to the maker's picture.
-        let fits = m.map { brand == nil || CameraCatalog.key(brand!) == CameraCatalog.key($0.brand.rawValue) } ?? false
+        let known = CameraCatalog.maker(brand)
+        let fits = m.map { known == nil || known == $0.brand } ?? false
         Image(fits ? m!.asset : CameraCatalog.fallbackAsset(brand: brand ?? m?.brand.rawValue))
             .renderingMode(.original)
             .resizable()
