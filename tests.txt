@@ -1,0 +1,71 @@
+Test Case '-[GeopixProCaptureTests.BoxStoreDemoTests testDemoBoxSendsSnapshot]' passed (0.294 seconds).
+Test Case '-[GeopixProCaptureTests.BoxStoreDemoTests testSetIsPessimisticUntilAck]' passed (0.325 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.619 (0.620) seconds
+Test Case '-[GeopixProCaptureTests.CameraCatalogMakerTests testBoxMakerLetters]' passed (0.012 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.012 (0.014) seconds
+Test Case '-[GeopixProCaptureTests.CameraCatalogTests testCanonAndNikonNames]' passed (0.008 seconds).
+Test Case '-[GeopixProCaptureTests.CameraCatalogTests testEightyEightProfilesWithUniqueIDs]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.CameraCatalogTests testEveryProfileHasItsPicture]' passed (0.139 seconds).
+Test Case '-[GeopixProCaptureTests.CameraCatalogTests testSonyProductCodes]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.CameraCatalogTests testUnknownNamesStayAsTheyAre]' passed (0.001 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.150 (0.204) seconds
+Test Case '-[GeopixProCaptureTests.CameraLogTests testStepLogsOnlyChanges]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[GeopixProCaptureTests.CameraPhotoTests testCardFileNames]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.CameraPhotoTests testPhotoNeedsImageData]' passed (0.071 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.072 (0.073) seconds
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testDemoSceneRendersAndPeaksOnSubjectInFocus]' passed (1.397 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testDownscalesToMaxWidth]' passed (0.020 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testHistogramSumsToOneAndFindsClipping]' passed (0.021 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testPeakingPaintsEdgesButNotFlatOrBlurredAreas]' passed (0.122 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testPercentileKeepsTopFraction]' passed (0.003 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testSharpScoresHigherThanBlurred]' passed (0.099 seconds).
+Test Case '-[GeopixProCaptureTests.FocusAnalyzerTests testZebraOnlyOnHighlights]' passed (0.021 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 1.683 (1.689) seconds
+Test Case '-[GeopixProCaptureTests.JSONTests testAccessorsReadNumbersAndFlags]' passed (0.005 seconds).
+Test Case '-[GeopixProCaptureTests.JSONTests testNumbersAreWrittenLikeTheBox]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.JSONTests testStringsAreEscaped]' passed (0.000 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Case '-[GeopixProCaptureTests.LinkRecoveryTests testFailureBeforeAnyPictureShowsTheError]' passed (0.003 seconds).
+Test Case '-[GeopixProCaptureTests.LinkRecoveryTests testGivesUpAfterMaxRetries]' passed (0.006 seconds).
+Test Case '-[GeopixProCaptureTests.LinkRecoveryTests testLostLinkKeepsThePictureAndRetries]' passed (0.003 seconds).
+Test Case '-[GeopixProCaptureTests.LinkRecoveryTests testPictureBackClearsReconnecting]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.LinkRecoveryTests testStatusColour]' passed (0.001 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.013 (0.015) seconds
+Test Case '-[GeopixProCaptureTests.LiveActivityTests testJobActiveOnlyWhileRunningInAJobMode]' passed (0.002 seconds).
+Test Case '-[GeopixProCaptureTests.LiveActivityTests testStateCarriesShotsAndBattery]' passed (0.004 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.024) seconds
+Test Case '-[GeopixProCaptureTests.PTPIPPacketTests testDataOutPhases]' passed (0.004 seconds).
+Test Case '-[GeopixProCaptureTests.PTPIPPacketTests testInitCommandRequestAndAck]' passed (0.003 seconds).
+Test Case '-[GeopixProCaptureTests.PTPIPPacketTests testOperationRequestLayout]' passed (0.001 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.008 (0.043) seconds
+Test Case '-[GeopixProCaptureTests.PTPUSBTests testCommandContainer]' passed (0.002 seconds).
+Test Case '-[GeopixProCaptureTests.PTPUSBTests testResponseEitherOrderAndHeader]' passed (0.077 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.078 (0.080) seconds
+Test Case '-[GeopixProCaptureTests.RouterStateTests testBluetoothPeersLegacyAndMultiLink]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.RouterStateTests testRouterStateText]' passed (0.001 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[GeopixProCaptureTests.SchemaTests testDemoSectionsParse]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.030) seconds
+Test Case '-[GeopixProCaptureTests.ShotHintTests testHintsNameTheCameraSetting]' passed (0.002 seconds).
+Test Case '-[GeopixProCaptureTests.ShotHintTests testRawOnlyThenPictureClearsHint]' passed (0.012 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.014 (0.015) seconds
+Test Case '-[GeopixProCaptureTests.SonyPTPParserTests testLiveViewJPEG]' passed (0.003 seconds).
+Test Case '-[GeopixProCaptureTests.SonyPTPParserTests testParsesPropsWithAndWithoutSecondEnumList]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.SonyPTPParserTests testValueFormattingRoundTrips]' passed (0.002 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.008) seconds
+Test Case '-[GeopixProCaptureTests.SonyShotInfoTests testBigRawGetsMoreTime]' passed (0.001 seconds).
+Test Case '-[GeopixProCaptureTests.SonyShotInfoTests testObjectInfoReadsFormatAndSize]' passed (0.001 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+	 Executed 43 tests, with 0 failures (0 unexpected) in 2.672 (2.894) seconds
+	 Executed 43 tests, with 0 failures (0 unexpected) in 2.672 (2.897) seconds
+Test Case '-[GeopixProCaptureUITests.DemoUITests testDeviceScreenOffersLeavingTheDemo]' passed (17.643 seconds).
+Test Case '-[GeopixProCaptureUITests.DemoUITests testEveryTabOpens]' passed (24.126 seconds).
+Test Case '-[GeopixProCaptureUITests.DemoUITests testLiveViewDemoCameraConsole]' passed (17.588 seconds).
+/Users/runner/work/Geopix-Procapture/Geopix-Procapture/GeopixProCaptureUITests/DemoUITests.swift:60: error: -[GeopixProCaptureUITests.DemoUITests testLiveViewVideoSwitch] : XCTAssertTrue failed - video mode shows REC
+Test Case '-[GeopixProCaptureUITests.DemoUITests testLiveViewVideoSwitch]' failed (22.218 seconds).
+Test Case '-[GeopixProCaptureUITests.DemoUITests testTwoTapStopThenStart]' passed (22.846 seconds).
+	 Executed 5 tests, with 1 failure (0 unexpected) in 104.422 (104.426) seconds
+	 Executed 5 tests, with 1 failure (0 unexpected) in 104.422 (104.427) seconds
+	 Executed 5 tests, with 1 failure (0 unexpected) in 104.422 (104.428) seconds
+** TEST FAILED **
