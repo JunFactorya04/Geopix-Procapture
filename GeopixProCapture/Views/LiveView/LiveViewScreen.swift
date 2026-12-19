@@ -26,8 +26,13 @@ struct Viewfinder: View {
                         } else {
                             ZStack {
                                 Color.black
-                                ProgressView("Connecting to \(camera.cameraName.isEmpty ? "camera" : camera.cameraName)…")
-                                    .tint(.white).foregroundStyle(.white)
+                                VStack(spacing: 10) {
+                                    if !camera.cameraName.isEmpty {
+                                        CameraPicture(name: camera.cameraName, height: 54)
+                                    }
+                                    ProgressView("Connecting to \(camera.cameraName.isEmpty ? "camera" : CameraCatalog.friendlyName(camera.cameraName))…")
+                                        .tint(.white).foregroundStyle(.white)
+                                }
                             }
                         }
                     } else {

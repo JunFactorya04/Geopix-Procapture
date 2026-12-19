@@ -135,7 +135,10 @@ private struct MonitorTopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(slot.title).fontWeight(.bold).lineLimit(1)
+            HStack(spacing: 5) {
+                CameraPicture(name: slot.reportedName, brand: slot.entry?.brand, height: 15)
+                Text(slot.title).fontWeight(.bold).lineLimit(1)
+            }
             HStack(spacing: 4) {
                 Circle().fill(camera.statusColor(offline: slot.isOffline)).frame(width: 7, height: 7)
                 Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps)).monospacedDigit()

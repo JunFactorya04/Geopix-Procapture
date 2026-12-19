@@ -67,8 +67,19 @@ private struct PeerCard: View {
         }()
 
         VStack(alignment: .leading, spacing: 10) {
-            IconTile(symbol: symbol, color: link == .linked ? .green : (link == .waiting ? .blue : .gray), size: 36)
-                .symbolEffect(.pulse, isActive: link == .waiting)
+            if isCamera {
+                // The paired body when the box reports it (bsP profile ID, bsB maker), else a Sony body.
+                CameraPicture(brand: box.st.str("bsB") ?? "Sony", profileID: box.st.str("bsP"), height: 36,
+                              dimmed: link == .off)
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(link == .linked ? Color.green : (link == .waiting ? Color.blue : Color.gray))
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(Color(.secondarySystemGroupedBackground), lineWidth: 1.5))
+                    }
+            } else {
+                IconTile(symbol: symbol, color: link == .linked ? .green : (link == .waiting ? .blue : .gray), size: 36)
+                    .symbolEffect(.pulse, isActive: link == .waiting)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 Text(state).font(.footnote).foregroundStyle(link == .linked ? Color.green : Color.secondary)
