@@ -687,7 +687,7 @@ final class CameraModel {
     static func missingShotHint(_ brand: CameraBrand?) -> String {
         switch brand {
         case .sony:
-            return "No picture came back. On the camera: Network › Transfer/Remote › PC Remote Function › Still Img. Save Dest. › PC+Camera, and shoot JPEG or RAW+JPEG."
+            return "No picture came back. On the camera: Network › Transfer/Remote › PC Remote Function › Still Img. Save Dest. › PC+Camera, RAW+J PC Save Img › JPEG Only, and shoot JPEG or RAW+JPEG."
         case .canon:
             return "No picture came back. Check the camera has a card and is in photo mode."
         default:
@@ -698,7 +698,7 @@ final class CameraModel {
     /// The camera sent a RAW file only: there is no JPEG to show.
     func receivedRawOnly() {
         CameraLog.add("Shot is RAW only: no preview")
-        shotHint = "RAW-only shot: no preview here. Shoot RAW+JPEG to review shots in the app."
+        shotHint = "RAW shot: no preview here. Shoot RAW+JPEG and set PC Remote Function › RAW+J PC Save Img › JPEG Only."
     }
 
     /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.
