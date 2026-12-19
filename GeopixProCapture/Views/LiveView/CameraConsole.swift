@@ -68,6 +68,13 @@ struct CameraConsole: View {
         .navigationTitle(slot.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 6) {
+                    CameraPicture(name: slot.reportedName, brand: slot.entry?.brand, height: 20)
+                    Text(slot.title).font(.headline).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
             if let onCameras {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: onCameras) { Label("Cameras", systemImage: "camera.on.rectangle") }

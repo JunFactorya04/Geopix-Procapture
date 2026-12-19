@@ -54,9 +54,12 @@ private struct CameraTile: View {
         let badge = detectBadge(slot: slot, store: store)
         VStack(spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
-                Circle().fill(camera.statusColor(offline: slot.isOffline))
-                    .frame(width: 8, height: 8)
-                    .padding(.top, 6)
+                CameraPicture(name: slot.reportedName, brand: slot.entry?.brand, height: 34, dimmed: slot.isOffline)
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(camera.statusColor(offline: slot.isOffline))
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
+                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(slot.title).font(.headline).lineLimit(1)
                     Text([CameraModel.Setting.iso, .shutter, .aperture, .wb].map { camera.value($0) }.joined(separator: " · "))

@@ -222,20 +222,48 @@ final class SonyPTPTransport: CameraTransport {
             model?.endTransfer()
         }
         var got = 0
+        var rawOnly = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
             guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
             let waiting = SonyPTP.parseAllProps(r.data)[SonyPropCode.objectInMemory]?.current ?? 0
             if waiting > 0x8000 {
-                if let obj = try? await client.transaction(PTPIP.Op.getObject, params: [Self.shotHandle], name: "GetShot", timeout: 20),
-                   obj.ok, obj.data.le16(at: 0) == 0xD8FF {
+                // Read the object's format and size first: a big RAW needs more time than a JPEG, and a
+                // timed-out read leaves the stream out of step, so never ask again after a timeout.
+                let info = try? await client.transaction(PTPIP.Op.getObjectInfo, params: [Self.shotHandle], name: "ShotInfo", timeout: 5)
+                let parsed = info.flatMap { $0.ok ? SonyPTP.objectInfo($0.data) : nil }
+                if let parsed { CameraLog.step("Sony shot", "format 0x\(String(parsed.format, radix: 16)), \(parsed.size / 1024) KB") }
+                let wait = Self.shotTimeout(bytes: parsed?.size ?? 0)
+                let obj: PTPIPClient.Response
+                do {
+                    obj = try await client.transaction(PTPIP.Op.getObject, params: [Self.shotHandle], name: "GetShot", timeout: wait)
+                } catch {
+                    CameraLog.add("Sony shot download stopped: \(error.localizedDescription)")
+                    if parsed?.isJPEG == false { model?.receivedRawOnly() }
+                    return
+                }
+                guard obj.ok else { return }
+                if obj.data.le16(at: 0) == 0xD8FF {
                     got += 1
                     model?.received(photo: obj.data, name: "Shot \((model?.photos.count ?? 0) + 1)")
+                } else {
+                    CameraLog.step("Sony shot", "\(obj.data.count) bytes, not a JPEG (RAW?): skipped")
+                    rawOnly += 1
                 }
                 continue
             }
             if got > 0 { return }
+            if rawOnly > 0 {
+                model?.receivedRawOnly()
+                return
+            }
             try? await Task.sleep(for: .milliseconds(250))
         }
+    }
+
+    /// Time allowed to download one shot: 20 s, plus 2 s per MB past the first 4 MB (slow Wi-Fi).
+    nonisolated static func shotTimeout(bytes: UInt32) -> Double {
+        let mb = Double(bytes) / 1_000_000
+        return 20 + max(0, mb - 4) * 2
     }
 
     func record(_ start: Bool) {
@@ -340,6 +368,18 @@ enum SonyPTP {
     /// Reply of GetAllExtDevicePropInfo (0x9209): u64 count, then Sony property descriptors.
     /// Newer bodies append a second enumeration list; it is detected by checking that the next
     /// descriptor starts where expected.
+    /// PTP ObjectInfo: format code at byte 4, compressed size at byte 8.
+    struct ObjectInfo: Equatable {
+        let format: UInt16
+        let size: UInt32
+        var isJPEG: Bool { format == 0x3801 }
+    }
+
+    static func objectInfo(_ d: Data) -> ObjectInfo? {
+        guard let format = d.le16(at: 4), let size = d.le32(at: 8) else { return nil }
+        return ObjectInfo(format: format, size: size)
+    }
+
     static func parseAllProps(_ d: Data) -> [UInt16: SonyProp] {
         guard let count = d.le(UInt64.self, at: 0) else { return [:] }
         var out: [UInt16: SonyProp] = [:]
