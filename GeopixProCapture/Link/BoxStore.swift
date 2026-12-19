@@ -76,6 +76,9 @@ final class BoxStore {
     @ObservationIgnored private var backoff: TimeInterval = 1
     @ObservationIgnored private var reconnectAt: Date?
     @ObservationIgnored private var lastMemberHi: [Int: Date] = [:]
+    /// Last "hi" to the hub; asked again while its first snapshot has not arrived.
+    @ObservationIgnored private var lastHubHi = Date.distantPast
+    static let hubHiInterval: TimeInterval = 4
     @ObservationIgnored private var lastStatus: [Int: Date] = [:]
     /// Member boxes whose live status is wanted besides the current one (boxes assigned to cameras).
     @ObservationIgnored private var watched: Set<Int> = []
@@ -365,6 +368,7 @@ final class BoxStore {
 
     private func sendHi(box index: Int) {
         if index == 0 {
+            lastHubHi = Date()
             sendFrame(t: "hi", k: cachedUI(box: 0), box: 0)
         } else {
             requestMemberSnapshot(index)
@@ -405,6 +409,11 @@ final class BoxStore {
             if socketOpen, now.timeIntervalSince(lastRx) > Self.deadAfter {
                 socket?.close()
                 onLink(.closed(reason: "No data from the box for 10 s"))
+            }
+            // The first "hi" can be lost (box still finishing the pairing, or a snapshot cut off
+            // over Bluetooth): ask again instead of staying on "Loading the box…".
+            if !hub.hasSnapshot, now.timeIntervalSince(lastHubHi) >= Self.hubHiInterval {
+                sendHi(box: 0)
             }
             if current > 0, !(boxes[current]?.hasSnapshot ?? false), isOnline(current),
                now.timeIntervalSince(lastMemberHi[current] ?? .distantPast) >= Self.memberHiInterval {
