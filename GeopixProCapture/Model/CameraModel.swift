@@ -18,6 +18,8 @@ protocol CameraTransport: AnyObject {
     var canBrowseCard: Bool { get }
     func listCard(limit: Int) async throws -> [CardFile]
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data
+    /// The original file (full size, RAW too) downloaded to a temporary file, with its expected size.
+    func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?)
     /// Video: switch the body to movie mode where the remote API allows it (Canon), start / stop recording.
     func setMovieMode(_ on: Bool)
     func record(_ start: Bool)
