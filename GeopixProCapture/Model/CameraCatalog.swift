@@ -127,6 +127,13 @@ enum CameraCatalog {
             var keys = [m.model, m.brand.rawValue + m.model] + m.codes
             keys += m.codes.map { m.brand.rawValue + $0 }
             if m.brand == .sony { keys.append("ALPHA" + m.model.dropFirst()) }
+            // Canon's WiFi API shortens the generation: "Canon EOS R6m2", "EOS R5mII".
+            for (roman, digit) in [(" Mark IV", "4"), (" Mark III", "3"), (" Mark II", "2")] where m.model.hasSuffix(roman) {
+                let base = String(m.model.dropLast(roman.count))
+                for short in [base + "m" + digit, base + "m" + roman.dropFirst(6), base + "Mk" + digit, base + "Mk" + roman.dropFirst(6)] {
+                    keys += [short, m.brand.rawValue + short]
+                }
+            }
             for k in keys { d[key(k)] = d[key(k)] ?? m }
         }
         return d
@@ -173,6 +180,9 @@ struct CameraPicture: View {
     var profileID: String? = nil
     var height: CGFloat = 36
     var dimmed = false
+    /// A soft shadow (light mode) or halo (dark mode) so a black body stands out on any background.
+    var lifted = true
+    @Environment(\.colorScheme) private var scheme
 
     private var model: CameraCatalog.Model? {
         if let m = CameraCatalog.model(id: profileID) { return m }
@@ -189,7 +199,12 @@ struct CameraPicture: View {
             .resizable()
             .scaledToFit()
             .frame(width: height * 4 / 3, height: height)
+            .shadow(color: lifted ? shadowColor : .clear, radius: max(1.5, height / 14), y: scheme == .dark ? 0 : max(1, height / 24))
             .opacity(dimmed ? 0.45 : 1)
             .accessibilityLabel(Text(fits ? m!.displayName : (brand.map { "\($0) camera" } ?? "Camera")))
+    }
+
+    private var shadowColor: Color {
+        scheme == .dark ? Color.white.opacity(0.38) : Color.black.opacity(0.28)
     }
 }

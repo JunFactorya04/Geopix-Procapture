@@ -129,7 +129,7 @@ struct MediaView: View {
         ContentUnavailableView {
             Label("No photos yet", systemImage: "photo.on.rectangle")
         } description: {
-            Text("Import from a camera card or iPhone Photos. Shots taken from Live View are added here as they arrive.")
+            Text("Import from a camera card, your Live View shots or iPhone Photos. Only the photos you pick are saved here.")
         } actions: {
             Button("Import photos") { showImport = true }
                 .buttonStyle(.borderedProminent)

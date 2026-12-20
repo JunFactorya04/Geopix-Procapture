@@ -216,16 +216,15 @@ private struct DiscoveryHeader: View {
     }
 }
 
-/// The camera's own body (from its reported name) on a soft tile, dimmed when offline.
+/// The camera's own body (from its reported name), flat with no tile behind it, dimmed when offline.
 private struct CameraIcon: View {
     let name: String
     let brand: String?
     let online: Bool
 
     var body: some View {
-        CameraPicture(name: name, brand: brand, height: 36, dimmed: !online)
-            .frame(width: 60, height: 46)
-            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        CameraPicture(name: name, brand: brand, height: 30, dimmed: !online)
+            .frame(width: 44, height: 30)
             .accessibilityHidden(true)
     }
 }
