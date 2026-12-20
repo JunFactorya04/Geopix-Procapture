@@ -11,7 +11,7 @@ struct BoxesView: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Add a box").font(.headline)
-                    Text("On the other box: Setting › Box Link › Join hub ON, and stay on that screen. Then search here and press OK on that box.")
+                    Text("On the other box: CONNECT › Phone Link › Join hub ON (firmware before v2.4: Setting › Box Link), and stay on that screen. Then search here and press OK on that box.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Button {
                         store.act("bl.scan", box: 0)
@@ -30,7 +30,7 @@ struct BoxesView: View {
 
             Section("Found") {
                 if hub.scanResults.isEmpty {
-                    Text("Nothing found yet. Check Join hub is ON on that box and that it shows Setting › Box Link.")
+                    Text("Nothing found yet. Check Join hub is ON on that box and that it shows CONNECT › Phone Link (before v2.4: Setting › Box Link).")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 ForEach(hub.scanResults) { found in
