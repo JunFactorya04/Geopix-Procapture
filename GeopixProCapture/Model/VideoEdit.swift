@@ -160,12 +160,12 @@ extension MediaLibrary {
     }
 }
 
-/// Demo clip for screenshots and App Review: 3 s of the demo lens racking focus, 720p, 30 fps.
+/// Demo clip for screenshots and App Review: 2 s of the demo lens racking focus, 540p, 30 fps.
 enum DemoVideo {
     static func make(at url: URL) async -> Bool {
         try? FileManager.default.removeItem(at: url)
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
-        let size = CGSize(width: 1280, height: 720)
+        let size = CGSize(width: 960, height: 540)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height,
         ])
@@ -178,11 +178,11 @@ enum DemoVideo {
         guard writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
         // The demo scene is slow to draw: 6 focus steps, each held for half a second.
-        let steps = 6, hold = 15
+        let steps = 4, hold = 15
         var scenes: [CGImage] = []
         for k in 0..<steps {
             let focus = 0.15 + 0.7 * Double(k) / Double(steps - 1)
-            if let cg = await MainActor.run(body: { CameraModel.renderDemoScene(focus: focus, scale: 0.6) }) { scenes.append(cg) }
+            if let cg = await MainActor.run(body: { CameraModel.renderDemoScene(focus: focus, scale: 0.5) }) { scenes.append(cg) }
         }
         guard scenes.count == steps else { return false }
         for i in 0..<(steps * hold) {

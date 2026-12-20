@@ -112,6 +112,8 @@ final class MediaLibrary {
         load()
         if folder == nil, DemoMode.launched {
             if shots.isEmpty { addDemoShots() }
+            // The clip is written in the background; a launch that ended before it finished retries.
+            if !shots.contains(where: \.isVideo) { addDemoClip() }
             if UserDefaults.standard.bool(forKey: "demoTransfer") {
                 transfer = MediaTransfer(title: "ILCE-7M4 · Card", done: 31, total: 50, bytesPerSecond: 18_400_000)
             }
@@ -371,7 +373,10 @@ final class MediaLibrary {
         }
         shots = made
         save()
-        // One clip, for the video editor's screenshots and test.
+    }
+
+    /// One clip, for the video editor's screenshots and test.
+    private func addDemoClip() {
         let clip = folder.appendingPathComponent(UUID().uuidString + ".MP4")
         Task { @MainActor in
             guard await DemoVideo.make(at: clip),

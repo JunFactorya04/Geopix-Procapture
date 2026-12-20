@@ -140,7 +140,7 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertTrue(copy.isVideo)
         let info = await VideoTools.info(AVURLAsset(url: lib.url(of: copy.files[0])))
         XCTAssertEqual(info.duration, 1.5, accuracy: 0.2, "only the kept part")
-        XCTAssertEqual(info.size, CGSize(width: 1280, height: 720))
+        XCTAssertEqual(info.size, CGSize(width: 960, height: 540))
     }
 
     func testProtectedFlagFromPTPObjectInfo() {
