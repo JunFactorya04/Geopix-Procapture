@@ -259,7 +259,7 @@ final class CanonCCAPITransport: CameraTransport {
                 page -= 1
             }
         }
-        return files.prefix(limit).map(CardFile.init(path:))
+        return files.prefix(limit).map { CardFile(path: $0) }
     }
 
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
