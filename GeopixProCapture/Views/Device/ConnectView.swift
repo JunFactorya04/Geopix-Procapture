@@ -22,6 +22,15 @@ struct ConnectView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
+                if store.link == .live, store.snapshotLate {
+                    Label("The box is linked but not answering. On the box open CONNECT › Connect to App; if it shows a code, tap Pair over Bluetooth and type it.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .card()
+                }
 
                 VStack(alignment: .leading, spacing: 14) {
                     step(1, "Turn the box on and open CONNECT › Connect to App.")
