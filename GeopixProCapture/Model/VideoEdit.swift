@@ -177,11 +177,17 @@ enum DemoVideo {
         writer.add(input)
         guard writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
-        let frames = 90
-        for i in 0..<frames {
-            let focus = 0.15 + 0.7 * Double(i) / Double(frames - 1)
-            guard let cg = await MainActor.run(body: { CameraModel.renderDemoScene(focus: focus, scale: 1) }),
-                  let pool = adaptor.pixelBufferPool else { break }
+        // The demo scene is slow to draw: 6 focus steps, each held for half a second.
+        let steps = 6, hold = 15
+        var scenes: [CGImage] = []
+        for k in 0..<steps {
+            let focus = 0.15 + 0.7 * Double(k) / Double(steps - 1)
+            if let cg = await MainActor.run(body: { CameraModel.renderDemoScene(focus: focus, scale: 0.6) }) { scenes.append(cg) }
+        }
+        guard scenes.count == steps else { return false }
+        for i in 0..<(steps * hold) {
+            let cg = scenes[i / hold]
+            guard let pool = adaptor.pixelBufferPool else { break }
             var buffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
             guard let buffer else { break }

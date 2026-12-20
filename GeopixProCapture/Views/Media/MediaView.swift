@@ -113,7 +113,7 @@ struct MediaView: View {
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
                 // Trim opens the demo clip (it is written a moment after the library).
                 let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
-                for _ in 0..<40 where wantsClip && !library.shots.contains(where: \.isVideo) {
+                for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 demoEditor = library.shots.first { $0.source == .demo && $0.isVideo == wantsClip }?.id

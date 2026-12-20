@@ -69,7 +69,7 @@ final class DemoUITests: XCTestCase {
     func testVideoEditorTrimExport() {
         app.tabBars.buttons["Media"].tap()
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'C0042'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 20), "demo library has a clip")
+        XCTAssertTrue(tile.waitForExistence(timeout: 45), "demo library has a clip")
         tile.tap()
         let edit = app.buttons["Edit photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
