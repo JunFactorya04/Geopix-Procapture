@@ -22,7 +22,7 @@ struct MediaFile: Codable, Hashable, Identifiable {
 
 /// One press of the shutter: usually a JPEG, a RAW or both (same name stem, same camera).
 struct MediaShot: Codable, Hashable, Identifiable {
-    enum Source: String, Codable { case camera, card, photos, demo }
+    enum Source: String, Codable { case camera, card, photos, demo, edited }
 
     var id = UUID()
     /// Camera name as reported ("ILCE-7M4", "Canon EOS R6m2"), or "iPhone Photos".
@@ -33,6 +33,10 @@ struct MediaShot: Codable, Hashable, Identifiable {
     /// When it arrived in the app (camera EXIF dates are kept inside the files).
     var date: Date
     var files: [MediaFile]
+    /// The look and adjustments the person set in the editor (the files stay as the camera wrote them).
+    var edit: PhotoRecipe?
+    /// For an exported edit: the shot it was made from.
+    var parentID: UUID?
 
     /// Name to show: the camera's file stem ("DSC01284").
     var title: String { String(stem.split(separator: "#").first ?? Substring(stem)) }
@@ -274,6 +278,13 @@ final class MediaLibrary {
             for file in shot.files { try? FileManager.default.removeItem(at: url(of: file)) }
         }
         shots.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    /// Changes one shot's entry in the manifest.
+    func updateShot(_ id: MediaShot.ID, _ change: (inout MediaShot) -> Void) {
+        guard let i = shots.firstIndex(where: { $0.id == id }) else { return }
+        change(&shots[i])
         save()
     }
 

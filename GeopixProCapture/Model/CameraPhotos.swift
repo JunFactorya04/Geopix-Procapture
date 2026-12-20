@@ -22,6 +22,8 @@ struct CameraPhoto: Identifiable, Equatable {
 /// One file on the camera's card (Canon CCAPI path).
 struct CardFile: Identifiable, Hashable {
     let path: String
+    /// Locked on the camera (Sony/Canon Protect key): the shots that matter.
+    var protected = false
     var id: String { path }
     var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     var isRaw: Bool { ["CR3", "CR2", "ARW"].contains(name.split(separator: ".").last?.uppercased() ?? "") }

@@ -11,6 +11,7 @@ struct MediaDetailView: View {
     @State private var info: [(String, String)] = []
     @State private var note: String?
     @State private var confirmRemove = false
+    @State private var editing = false
 
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
 
@@ -39,6 +40,21 @@ struct MediaDetailView: View {
                     }
                 }
                 .frame(height: 320)
+
+                if let edit = shot.edit {
+                    HStack {
+                        Label("Edited · \(LookStore.shared.name(of: edit.look))", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Spacer()
+                        Button("Revert") { library.setEdit(nil, for: shot.id) }
+                            .font(.subheadline)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .card()
+                    .padding(.horizontal)
+                }
 
                 if !info.isEmpty {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -92,6 +108,12 @@ struct MediaDetailView: View {
                         action("Share", "square.and.arrow.up")
                     }
                     Button {
+                        editing = true
+                    } label: {
+                        action("Edit", "slider.horizontal.3")
+                    }
+                    .accessibilityLabel("Edit")
+                    Button {
                         Task {
                             do {
                                 try await library.saveToPhotos(shot)
@@ -115,7 +137,8 @@ struct MediaDetailView: View {
             }
             .padding(.bottom, 24)
         }
-        .task(id: shot.previewFile?.storedName) { await load(shot) }
+        .task(id: "\(shot.previewFile?.storedName ?? "")\(shot.edit.map { "\($0.hashValue)" } ?? "")") { await load(shot) }
+        .fullScreenCover(isPresented: $editing) { PhotoEditorView(shotID: shot.id) }
         .overlay(alignment: .bottom) {
             if let note {
                 Text(note)
@@ -150,9 +173,23 @@ struct MediaDetailView: View {
 
     private func load(_ shot: MediaShot) async {
         image = await library.image(for: shot, maxPixels: 2400)
+        if let edit = shot.edit { image = await Self.rendered(shot, edit) ?? image }
         guard let file = shot.previewFile else { return }
         let url = library.url(of: file)
         info = await Task.detached(priority: .utility) { Self.exif(url) }.value
+    }
+
+    /// The shot with its edit applied (screen size), so the detail shows what Export would make.
+    private static func rendered(_ shot: MediaShot, _ edit: PhotoRecipe) async -> UIImage? {
+        let library = MediaLibrary.shared
+        let raw = edit.useRaw ? shot.files.first(where: \.isRaw) : nil
+        guard let file = raw ?? shot.previewFile else { return nil }
+        let url = library.url(of: file)
+        let cube = await LookStore.shared.cube(for: edit.look)
+        return await Task.detached(priority: .userInitiated) {
+            guard let src = PhotoRenderer.source(url, raw: raw != nil, maxPixels: 2400) else { return nil }
+            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube)).map(UIImage.init(cgImage:))
+        }.value
     }
 
     /// Camera, date, exposure and lens from the file's EXIF / TIFF tags (read only, never changed).

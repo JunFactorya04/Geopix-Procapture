@@ -12,6 +12,7 @@ struct MediaView: View {
     @State private var showImport = UserDefaults.standard.bool(forKey: "demoMediaImport")
     @State private var confirmRemove = false
     @State private var note: String?
+    @State private var demoEditor: MediaShot.ID?
 
     private var shown: [MediaShot] {
         switch filter {
@@ -101,6 +102,15 @@ struct MediaView: View {
         }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .fullScreenCover(item: $demoEditor) { id in
+            PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks)
+        }
+        .task {
+            // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
+                demoEditor = library.shots.first { $0.source == .demo }?.id
+            }
+        }
         .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove from Geopix", role: .destructive) {
                 library.remove(selection)
@@ -243,6 +253,16 @@ struct MediaTile: View {
                     .frame(width: 20, height: 20)
                     .padding(4)
             }
+            .overlay(alignment: .topLeading) {
+                if shot.edit != nil || shot.source == .edited {
+                    Image(systemName: shot.source == .edited ? "sparkles" : "slider.horizontal.3")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 18)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(4)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if selecting {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -259,7 +279,7 @@ struct MediaTile: View {
                 image = await MediaLibrary.shared.image(for: shot, maxPixels: 360)
             }
             .accessibilityElement()
-            .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.inPhotos ? ", in Photos" : "")")
+            .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.edit != nil ? ", edited" : "")\(shot.inPhotos ? ", in Photos" : "")")
     }
 }
 

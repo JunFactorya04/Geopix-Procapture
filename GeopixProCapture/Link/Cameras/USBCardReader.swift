@@ -56,7 +56,7 @@ final class USBCardReader: NSObject, ICCameraDeviceDelegate, @unchecked Sendable
         for file in sorted.prefix(limit) {
             let path = "/usb/\(file.ptpObjectHandle)/\(file.name ?? "IMG")"
             files[path] = file
-            out.append(CardFile(path: path))
+            out.append(CardFile(path: path, protected: file.isLocked))
         }
         lock.unlock()
         CameraLog.add("USB card: \(items.count) items, \(photos.count) photos")

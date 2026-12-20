@@ -50,8 +50,9 @@ struct CardSource: Identifiable {
     static let demo: CardSource = {
         let stems = (1285...1296).reversed().map { String(format: "DSC%05d", $0) }
         let files = stems.enumerated().flatMap { i, stem -> [CardFile] in
-            let jpg = CardFile(path: "/demo/100MSDCF/\(stem).JPG")
-            let raw = CardFile(path: "/demo/100MSDCF/\(stem).ARW")
+            // Every third shot is locked on the camera, like the Protect key would.
+            let jpg = CardFile(path: "/demo/100MSDCF/\(stem).JPG", protected: i % 3 == 1)
+            let raw = CardFile(path: "/demo/100MSDCF/\(stem).ARW", protected: i % 3 == 1)
             return i % 4 == 3 ? [jpg] : [raw, jpg]
         }
         func render(_ file: CardFile, scale: CGFloat) async -> Data {
