@@ -114,6 +114,8 @@ struct ConnectionCard: View {
 struct BluetoothPairSheet: View {
     @Environment(BoxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// The box tapped here; the sheet closes only when that box links, not another one.
+    @State private var tapped: UUID?
 
     var body: some View {
         let ble = store.ble
@@ -134,6 +136,7 @@ struct BluetoothPairSheet: View {
                     }
                     ForEach(ble.found) { item in
                         Button {
+                            tapped = item.id
                             ble.connect(item.id)
                         } label: {
                             HStack {
@@ -168,7 +171,9 @@ struct BluetoothPairSheet: View {
             }
             .onAppear { ble.scan() }
             .onDisappear { ble.stopScan() }
-            .onChange(of: ble.isOpen) { _, open in if open { dismiss() } }
+            .onChange(of: ble.isOpen) { _, open in
+                if open, let tapped, ble.rememberedID == tapped { dismiss() }
+            }
         }
     }
 }
