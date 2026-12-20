@@ -71,7 +71,8 @@ final class PhotoEditTests: XCTestCase {
 
     func testEditIsStoredWithoutTouchingTheFileAndNeutralClearsIt() async throws {
         let lib = MediaLibrary(folder: folder)
-        let shot = try XCTUnwrap(try await lib.add(data: try jpeg(gps: false), name: "DSC00001.JPG", camera: "ILCE-7M4", source: .card))
+        let added = try await lib.add(data: try jpeg(gps: false), name: "DSC00001.JPG", camera: "ILCE-7M4", source: .card)
+        let shot = try XCTUnwrap(added)
         let before = try MediaLibrary.digest(lib.url(of: shot.files[0]))
         var r = PhotoRecipe(); r.look = "Japan_Daylight"; r.strength = 0.75
         lib.setEdit(r, for: shot.id)
@@ -84,7 +85,8 @@ final class PhotoEditTests: XCTestCase {
 
     func testExportMakesALinkedCopyResizedWithoutLocation() async throws {
         let lib = MediaLibrary(folder: folder)
-        let shot = try XCTUnwrap(try await lib.add(data: try jpeg(gps: true), name: "DSC00002.JPG", camera: "ILCE-7M4", source: .card))
+        let added = try await lib.add(data: try jpeg(gps: true), name: "DSC00002.JPG", camera: "ILCE-7M4", source: .card)
+        let shot = try XCTUnwrap(added)
         var r = PhotoRecipe(); r.exposure = 0.5
         var options = ExportOptions(); options.size = .square; options.fill = true
         let copy = try await lib.exportEdit(of: shot, recipe: r, options: options)
