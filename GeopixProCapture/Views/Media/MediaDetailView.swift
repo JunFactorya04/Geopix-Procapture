@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import AVKit
 
 /// One shot: the picture (pinch / double-tap to zoom), what the camera wrote in EXIF, each file and
 /// where it is, and the ways out: Share, Save to Photos, Remove (the app's copy only).
@@ -12,6 +13,7 @@ struct MediaDetailView: View {
     @State private var note: String?
     @State private var confirmRemove = false
     @State private var editing = false
+    @State private var player: AVPlayer?
 
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
 
@@ -43,7 +45,9 @@ struct MediaDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 ZStack {
                     Color.black
-                    if let image {
+                    if let player {
+                        VideoPlayer(player: player)
+                    } else if let image {
                         ZoomableImage(image: image)
                     } else {
                         ProgressView().tint(.white)
@@ -181,6 +185,10 @@ struct MediaDetailView: View {
     }
 
     private func load(_ shot: MediaShot) async {
+        if let clip = shot.files.first(where: \.isVideo) {
+            if player == nil { player = AVPlayer(url: library.url(of: clip)) }
+            return
+        }
         image = await library.image(for: shot, maxPixels: 2400)
         if let edit = shot.edit { image = await Self.rendered(shot, edit) ?? image }
         guard let file = shot.previewFile else { return }

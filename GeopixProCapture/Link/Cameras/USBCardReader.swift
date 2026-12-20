@@ -46,6 +46,7 @@ final class USBCardReader: NSObject, ICCameraDeviceDelegate, @unchecked Sendable
         let photos = items.filter { file in
             let ext = ((file.name ?? "") as NSString).pathExtension.uppercased()
             return ["JPG", "JPEG", "HEIF", "HIF", "HEIC", "TIF", "TIFF"].contains(ext) || MediaFile.rawExtensions.contains(ext)
+                || MediaFile.videoExtensions.contains(ext)
         }
         let sorted = photos.sorted {
             ($0.exifCreationDate ?? $0.fileCreationDate ?? .distantPast) > ($1.exifCreationDate ?? $1.fileCreationDate ?? .distantPast)

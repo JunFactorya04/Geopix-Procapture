@@ -100,8 +100,8 @@ struct MediaImportSheet: View {
                 }
 
                 Section {
-                    PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
-                        Label("From iPhone Photos", systemImage: "photo.on.rectangle.angled")
+                    PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()) {
+                        Label("Photos and Videos from iPhone", systemImage: "photo.on.rectangle.angled")
                     }
                     .disabled(library.isImporting)
                 } header: {

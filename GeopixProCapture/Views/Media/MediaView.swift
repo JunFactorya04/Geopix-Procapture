@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
 /// from a camera card, from each new shot, or from iPhone Photos.
@@ -110,11 +111,16 @@ struct MediaView: View {
         .task {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
-                demoEditor = library.shots.first { $0.source == .demo }?.id
+                // Trim opens the demo clip (it is written a moment after the library).
+                let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
+                for _ in 0..<40 where wantsClip && !library.shots.contains(where: \.isVideo) {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                demoEditor = library.shots.first { $0.source == .demo && $0.isVideo == wantsClip }?.id
             }
             // Screenshots: -demoMediaDetail YES opens the first demo shot, shown with a look applied.
             if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoMediaDetail"), demoDetail == nil,
-               let shot = library.shots.first(where: { $0.source == .demo }) {
+               let shot = library.shots.first(where: { $0.source == .demo && !$0.isVideo }) {
                 var r = PhotoRecipe()
                 r.look = "Euro_Film"
                 r.strength = 0.7
@@ -238,6 +244,7 @@ struct MediaTile: View {
     var selecting = false
     var selected = false
     @State private var image: UIImage?
+    @State private var duration: String?
 
     var body: some View {
         Color(.tertiarySystemFill)
@@ -286,8 +293,23 @@ struct MediaTile: View {
                 }
             }
             .contentShape(Rectangle())
+            .overlay(alignment: .bottomTrailing) {
+                if let duration {
+                    Label(duration, systemImage: "play.fill")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(.trailing, 28).padding(.bottom, 4)
+                }
+            }
             .task(id: shot.previewFile?.storedName) {
                 image = await MediaLibrary.shared.image(for: shot, maxPixels: 360)
+                if let clip = shot.files.first(where: \.isVideo) {
+                    let seconds = (try? await AVURLAsset(url: MediaLibrary.shared.url(of: clip)).load(.duration).seconds) ?? 0
+                    let t = Int(seconds.rounded())
+                    duration = String(format: "%d:%02d", t / 60, t % 60)
+                }
             }
             .accessibilityElement()
             .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.edit != nil ? ", edited" : "")\(shot.inPhotos ? ", in Photos" : "")")

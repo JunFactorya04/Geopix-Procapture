@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import AVKit
 import CoreImage
 import UniformTypeIdentifiers
 
@@ -8,7 +9,7 @@ import UniformTypeIdentifiers
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
 /// Done keeps the recipe, Export writes a new copy into the library.
 struct PhotoEditorView: View {
-    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", export = "Export" }
+    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", color = "Color", trim = "Trim", export = "Export" }
 
     let shotID: MediaShot.ID
     private let library = MediaLibrary.shared
@@ -45,13 +46,28 @@ struct PhotoEditorView: View {
     @State private var exported: MediaShot?
     @State private var note: String?
 
+    // Colour mixer
+    @State private var band = ColorMix.Band.red
+    @State private var part = ColorMix.Part.hue
+
+    // Video
+    @State private var player: AVPlayer?
+    @State private var info = VideoInfo()
+    @State private var frames: [UIImage] = []
+    @State private var box = RecipeBox()
+    @State private var videoOptions = VideoExportOptions()
+    @State private var progress = 0.0
+    @State private var exportJob: Task<Void, Never>?
+
     init(shotID: MediaShot.ID, tab: Tab = .looks) {
         self.shotID = shotID
         _tab = State(initialValue: tab)
     }
 
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
-    private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) }
+    private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
+    private var isVideo: Bool { shot?.isVideo ?? false }
+    private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .export] }
     private static let panelHeight: CGFloat = 236
 
     var body: some View {
@@ -59,7 +75,7 @@ struct PhotoEditorView: View {
             topBar
             stage
             Picker("Tool", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 12)
@@ -69,7 +85,9 @@ struct PhotoEditorView: View {
                 switch tab {
                 case .looks: looksPanel
                 case .adjust: adjustPanel
-                case .export: exportPanel
+                case .color: colorPanel
+                case .trim: trimPanel
+                case .export: if isVideo { videoExportPanel } else { exportPanel }
                 }
             }
             .frame(height: Self.panelHeight, alignment: .top)
@@ -77,7 +95,7 @@ struct PhotoEditorView: View {
         .background(Color(.systemGroupedBackground))
         .task { await start() }
         .onChange(of: recipe) { old, new in
-            if old.useRaw != new.useRaw { Task { await loadBase() } } else { render() }
+            if old.useRaw != new.useRaw, !isVideo { Task { await loadBase() } } else { render() }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.lookTypes) { result in
             guard case .success(let url) = result else { return }
@@ -111,6 +129,10 @@ struct PhotoEditorView: View {
             }
         }
         .sensoryFeedback(.selection, trigger: recipe)
+        .onDisappear {
+            exportJob?.cancel()
+            player?.pause()
+        }
     }
 
     // MARK: Top bar and picture
@@ -128,10 +150,12 @@ struct PhotoEditorView: View {
             Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
                 .disabled(redoStack.isEmpty)
                 .accessibilityLabel("Redo")
-            Button { compare.toggle() } label: {
-                Image(systemName: compare ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+            if !isVideo {
+                Button { compare.toggle() } label: {
+                    Image(systemName: compare ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                }
+                .accessibilityLabel(compare ? "Hide before and after" : "Show before and after")
             }
-            .accessibilityLabel(compare ? "Hide before and after" : "Show before and after")
             if canUseRaw {
                 Button {
                     commit { $0.useRaw.toggle() }
@@ -160,7 +184,19 @@ struct PhotoEditorView: View {
     private var stage: some View {
         ZStack {
             Color.black
-            if let after {
+            if isVideo, let player {
+                VideoPlayer(player: player)
+                    .overlay(alignment: .topLeading) {
+                        if info.isHDR {
+                            Text("HDR clip · looks are made for normal video")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(.orange.opacity(0.85), in: Capsule())
+                                .padding(8)
+                        }
+                    }
+            } else if let after {
                 if compare, let before {
                     BeforeAfterView(before: before, after: after, split: $split,
                                     afterLabel: recipe.look == nil ? "Edited" : looks.name(of: recipe.look))
@@ -350,7 +386,7 @@ struct PhotoEditorView: View {
                 dragging = false
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                ForEach(EditControl.allCases) { c in cell(c) }
+                ForEach(EditControl.allCases.filter { $0 != .strength }) { c in cell(c) }
             }
         }
         .padding(10)
@@ -518,6 +554,303 @@ struct PhotoEditorView: View {
 
     // MARK: Loading and rendering
 
+    // MARK: Color (8 bands × hue / saturation / luminance, same ring)
+
+    private var mixValue: Double { (recipe.mix ?? ColorMix())[band, part] }
+
+    private var colorPanel: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(ColorMix.Band.allCases) { b in
+                    let on = band == b
+                    Button {
+                        withAnimation(.snappy) { band = b }
+                    } label: {
+                        Circle()
+                            .fill(b.color)
+                            .frame(width: 26, height: 26)
+                            .overlay(Circle().strokeBorder(Color.primary, lineWidth: on ? 2.5 : 0).padding(-4))
+                            .overlay(alignment: .bottom) {
+                                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                                    .offset(y: 9)
+                                    .opacity((recipe.mix?.changed(b) ?? false) ? 1 : 0)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(b.name)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("\(band.name) · \(part.rawValue)")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.accentColor)
+                        .textCase(.uppercase)
+                    Text(mixValue == 0 ? "0" : String(format: "%+.0f", mixValue))
+                        .font(.title3.weight(.bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+                .frame(width: 180, alignment: .leading)
+                Spacer()
+                Button {
+                    commit { $0.mix = nil }
+                } label: {
+                    Label("Reset Colors", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(recipe.mix?.isNeutral ?? true)
+            }
+            FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 34, detents: true, onEnd: {
+                accumulated = 0
+                dragging = false
+            }) { delta in
+                accumulated += delta
+                let travel = 27.0 / 600.0
+                while accumulated >= travel / 2 { accumulated -= travel; nudgeMix(1) }
+                while accumulated <= -travel / 2 { accumulated += travel; nudgeMix(-1) }
+            }
+            .accessibilityLabel("Color dial")
+            .accessibilityValue("\(band.name) \(part.rawValue) \(Int(mixValue))")
+            .accessibilityAdjustableAction { direction in
+                nudgeMix(direction == .increment ? 1 : -1)
+                dragging = false
+            }
+            HStack(spacing: 5) {
+                ForEach(ColorMix.Part.allCases) { p in
+                    let on = part == p
+                    let v = (recipe.mix ?? ColorMix())[band, p]
+                    Button {
+                        withAnimation(.snappy) { part = p }
+                    } label: {
+                        VStack(spacing: 1) {
+                            Text(p.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            Text(v == 0 ? "0" : String(format: "%+.0f", v))
+                                .font(.subheadline.weight(.bold))
+                                .monospacedDigit()
+                                .foregroundStyle(v != 0 ? Color.accentColor : Color.primary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(on ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(p.rawValue) \(Int(v))")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 12)
+    }
+
+    private func nudgeMix(_ n: Int) {
+        var mix = recipe.mix ?? ColorMix()
+        let new = min(100, max(-100, mix[band, part] + Double(n) * 2))
+        guard new != mix[band, part] else { return }
+        if !dragging { push(); dragging = true }
+        mix[band, part] = new
+        recipe.mix = mix.isNeutral ? nil : mix
+    }
+
+    // MARK: Trim (video)
+
+    private var trimPanel: some View {
+        VStack(spacing: 10) {
+            TrimBar(frames: frames, duration: info.duration,
+                    start: Binding(get: { recipe.trimStart ?? 0 }, set: { v in
+                        if !dragging { push(); dragging = true }
+                        recipe.trimStart = v <= 0.05 ? nil : v
+                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    }),
+                    end: Binding(get: { recipe.trimEnd ?? info.duration }, set: { v in
+                        if !dragging { push(); dragging = true }
+                        recipe.trimEnd = v >= info.duration - 0.05 ? nil : v
+                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    }),
+                    onEnd: { dragging = false })
+                .frame(height: 56)
+                .padding(.horizontal, 12)
+            HStack {
+                Text(VideoTools.timeText(recipe.trimStart ?? 0))
+                Spacer()
+                Text("Length \(VideoTools.timeText((recipe.trimEnd ?? info.duration) - (recipe.trimStart ?? 0)))")
+                    .fontWeight(.semibold)
+                Spacer()
+                Text(VideoTools.timeText(recipe.trimEnd ?? info.duration))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            HStack(spacing: 10) {
+                Button {
+                    guard let player else { return }
+                    if player.rate == 0 {
+                        player.seek(to: CMTime(seconds: recipe.trimStart ?? 0, preferredTimescale: 600))
+                        player.play()
+                    } else {
+                        player.pause()
+                    }
+                } label: {
+                    Label("Play Selection", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                Button {
+                    commit { $0.trimStart = nil; $0.trimEnd = nil }
+                } label: {
+                    Label("Reset Trim", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity)
+                }
+                .disabled(recipe.trimStart == nil && recipe.trimEnd == nil)
+            }
+            .buttonStyle(.bordered)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12)
+            Text(videoSummary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private var videoSummary: String {
+        var parts: [String] = []
+        if info.size != .zero { parts.append("\(Int(info.size.width))×\(Int(info.size.height))") }
+        if info.fps > 0 { parts.append(String(format: "%.0f fps", info.fps)) }
+        parts.append(info.hasAudio ? "with sound" : "no sound")
+        if info.isHDR { parts.append("HDR") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Export (video)
+
+    private var videoExportPanel: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Picker("Size", selection: $videoOptions.size) {
+                    ForEach(VideoExportOptions.Size.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Format", selection: $videoOptions.format) {
+                    ForEach(VideoExportOptions.Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 120)
+            }
+            .padding(.horizontal, 12)
+            VStack(spacing: 0) {
+                Toggle("Remove location", isOn: $videoOptions.removeLocation)
+                    .padding(.horizontal, 14).frame(height: 40)
+                Divider().padding(.leading, 14)
+                Toggle("Also save to Photos", isOn: $videoOptions.alsoToPhotos)
+                    .padding(.horizontal, 14).frame(height: 40)
+            }
+            .font(.subheadline)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 12)
+            HStack(spacing: 8) {
+                if exporting {
+                    ProgressView(value: progress)
+                        .frame(maxWidth: .infinity)
+                    Text("\(Int(progress * 100))%")
+                        .font(.subheadline.monospacedDigit())
+                        .frame(width: 44, alignment: .trailing)
+                    Button("Cancel", role: .cancel) { exportJob?.cancel() }
+                        .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        startVideoExport()
+                    } label: {
+                        Text("Export Copy")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(player == nil)
+                    .accessibilityIdentifier("Export copy")
+                    if let exported, let file = exported.files.first {
+                        ShareLink(item: library.url(of: file)) {
+                            Image(systemName: "square.and.arrow.up").frame(minWidth: 34, minHeight: 34)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Share the copy")
+                    }
+                }
+            }
+            .frame(height: 40)
+            .padding(.horizontal, 12)
+            Text(exported.map { "Saved as \($0.title) in Media. The original is unchanged." }
+                 ?? "Makes a new clip in Media with the look, colours and trim. Sound and orientation are kept.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private func startVideoExport() {
+        guard let shot, !exporting else { return }
+        player?.pause()
+        exporting = true
+        progress = 0
+        let r = recipe
+        let o = videoOptions
+        exportJob = Task {
+            defer { exporting = false }
+            do {
+                exported = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
+                note = "Copy saved in Media"
+            } catch is CancellationError {
+                note = "Export cancelled"
+            } catch {
+                note = error.localizedDescription
+            }
+        }
+    }
+
+    private func loadVideo() async {
+        guard let file = shot?.files.first(where: \.isVideo) else { failed = true; return }
+        let asset = AVURLAsset(url: library.url(of: file))
+        info = await VideoTools.info(asset)
+        guard info.duration > 0 else { failed = true; return }
+        let first = await VideoTools.frames(asset, at: [min(0.1, info.duration / 2)], maxPixels: 1600).first
+        guard let cg = first?.cgImage else { failed = true; return }
+        let big = CIImage(cgImage: cg)
+        base = big
+        let scale = 200 / max(big.extent.width, big.extent.height)
+        small = big.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        box.set(recipe, await looks.cube(for: recipe.look))
+        do {
+            let item = AVPlayerItem(asset: asset)
+            item.videoComposition = try await VideoTools.composition(asset, box: box)
+            player = AVPlayer(playerItem: item)
+        } catch {
+            failed = true
+            return
+        }
+        applyTrimToPlayer()
+        await renderThumbs()
+        let count = 8
+        frames = await VideoTools.frames(asset, at: (0..<count).map { info.duration * (Double($0) + 0.5) / Double(count) }, maxPixels: 160)
+    }
+
+    private func applyTrimToPlayer() {
+        guard let item = player?.currentItem else { return }
+        item.forwardPlaybackEndTime = recipe.trimEnd.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+        item.reversePlaybackEndTime = recipe.trimStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+    }
+
     private func start() async {
         guard let shot else { return }
         var r = shot.edit ?? PhotoRecipe()
@@ -527,11 +860,20 @@ struct PhotoEditorView: View {
                 r.look = "Japan_Daylight"
                 r.strength = 0.75
                 r.exposure = 0.3
+                if UserDefaults.standard.string(forKey: "demoEditor") == "Color" {
+                    var mix = ColorMix()
+                    mix[.orange, .saturation] = 30
+                    mix[.orange, .hue] = -10
+                    mix[.blue, .luminance] = -24
+                    r.mix = mix
+                    band = .orange
+                    part = .saturation
+                }
             }
         }
         initial = r
         recipe = r
-        await loadBase()
+        if shot.isVideo { await loadVideo() } else { await loadBase() }
     }
 
     private func loadBase() async {
@@ -553,6 +895,18 @@ struct PhotoEditorView: View {
 
     /// Latest-wins: a render that finishes after a newer change is dropped.
     private func render() {
+        if isVideo {
+            let r = recipe
+            Task {
+                box.set(r, await looks.cube(for: r.look))
+                applyTrimToPlayer()
+                // Paused: draw the current frame again with the new recipe.
+                if let player, player.rate == 0 {
+                    _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            }
+            return
+        }
         guard let base else { return }
         generation += 1
         let g = generation
@@ -670,5 +1024,69 @@ struct BeforeAfterView: View {
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(.black.opacity(0.55), in: Capsule())
             .fixedSize()
+    }
+}
+
+/// Frames of the clip with two handles: drag either end to keep only the part between them.
+struct TrimBar: View {
+    let frames: [UIImage]
+    let duration: Double
+    @Binding var start: Double
+    @Binding var end: Double
+    var onEnd: () -> Void = {}
+
+    private let handle: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width - handle * 2
+            let d = max(duration, 0.01)
+            let x0 = handle + CGFloat(start / d) * w
+            let x1 = handle + CGFloat(end / d) * w
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    ForEach(frames.indices, id: \.self) { i in
+                        Image(uiImage: frames[i]).resizable().scaledToFill()
+                            .frame(width: w / CGFloat(max(frames.count, 1)), height: proxy.size.height)
+                            .clipped()
+                    }
+                }
+                .frame(width: w, height: proxy.size.height)
+                .background(Color(.tertiarySystemFill))
+                .offset(x: handle)
+                // Dim what is cut away.
+                Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0 - handle), height: proxy.size.height).offset(x: handle)
+                Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, handle + w - x1), height: proxy.size.height).offset(x: x1)
+                // Kept part: yellow frame with a grip at each end.
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.yellow, lineWidth: 3)
+                    .frame(width: max(handle * 2, x1 - x0 + handle * 2), height: proxy.size.height)
+                    .offset(x: x0 - handle)
+                    .allowsHitTesting(false)
+                grip.offset(x: x0 - handle)
+                    .gesture(DragGesture(coordinateSpace: .named("trim")).onChanged { g in
+                        start = min(max(0, Double((g.location.x + handle / 2 - handle) / w) * d), end - 0.5)
+                    }.onEnded { _ in onEnd() })
+                    .accessibilityLabel("Start")
+                    .accessibilityValue(VideoTools.timeText(start))
+                grip.offset(x: x1)
+                    .gesture(DragGesture(coordinateSpace: .named("trim")).onChanged { g in
+                        end = max(min(d, Double((g.location.x - handle / 2 - handle) / w) * d), start + 0.5)
+                    }.onEnded { _ in onEnd() })
+                    .accessibilityLabel("End")
+                    .accessibilityValue(VideoTools.timeText(end))
+            }
+            .coordinateSpace(name: "trim")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Trim")
+    }
+
+    private var grip: some View {
+        RoundedRectangle(cornerRadius: 5)
+            .fill(Color.yellow)
+            .frame(width: handle)
+            .overlay(Capsule().fill(.black.opacity(0.6)).frame(width: 3, height: 18))
+            .contentShape(Rectangle().inset(by: -10))
     }
 }

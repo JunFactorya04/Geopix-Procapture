@@ -1,6 +1,7 @@
 import XCTest
 import ImageIO
 import CoreImage
+import AVFoundation
 import UniformTypeIdentifiers
 @testable import GeopixProCapture
 
@@ -99,6 +100,47 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertNil(props[kCGImagePropertyGPSDictionary], "location removed by default")
         XCTAssertEqual(props[kCGImagePropertyPixelWidth] as? Int, 1080)
         XCTAssertEqual(props[kCGImagePropertyPixelHeight] as? Int, 1080)
+    }
+
+    func testColorMixKeepsGreysAndMovesItsBand() {
+        var mix = ColorMix()
+        XCTAssertTrue(mix.isNeutral)
+        mix[.red, .saturation] = -100
+        let grey = mix.adjust(0.5, 0.5, 0.5)
+        XCTAssertEqual(grey.0, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(grey.2, 0.5, accuracy: 0.0001)
+        let red = mix.adjust(0.9, 0.1, 0.1)
+        XCTAssertLessThan(red.0 - red.2, 0.05, "red fully desaturated")
+        let blue = mix.adjust(0.1, 0.1, 0.9)
+        XCTAssertEqual(blue.2, 0.9, accuracy: 0.001, "other bands untouched")
+        XCTAssertEqual(mix.makeCube(size: 9).size, 9)
+    }
+
+    func testOlderRecipesStillOpen() throws {
+        let old = #"{"look":"Euro_Film","strength":0.7,"exposure":0.2,"contrast":0,"highlights":0,"shadows":0,"saturation":0,"temperature":0,"tint":0,"useRaw":false}"#
+        let r = try JSONDecoder().decode(PhotoRecipe.self, from: Data(old.utf8))
+        XCTAssertEqual(r.look, "Euro_Film")
+        XCTAssertEqual(r.vibrance, 0)
+        XCTAssertNil(r.mix)
+        let again = try JSONDecoder().decode(PhotoRecipe.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(again, r)
+    }
+
+    func testVideoExportTrimsAndKeepsALinkedCopy() async throws {
+        let clip = folder.appendingPathComponent("clip.mp4")
+        let made = await DemoVideo.make(at: clip)
+        XCTAssertTrue(made)
+        let lib = MediaLibrary(folder: folder.appendingPathComponent("lib"))
+        let added = try await lib.add(fileAt: clip, name: "C0001.MP4", camera: "ILCE-7M4", source: .card)
+        let shot = try XCTUnwrap(added)
+        XCTAssertTrue(shot.isVideo)
+        var r = PhotoRecipe(); r.look = "Euro_Film"; r.strength = 0.7; r.trimStart = 0.5; r.trimEnd = 2
+        let copy = try await lib.exportVideo(of: shot, recipe: r, options: VideoExportOptions()) { _ in }
+        XCTAssertEqual(copy.parentID, shot.id)
+        XCTAssertTrue(copy.isVideo)
+        let info = await VideoTools.info(AVURLAsset(url: lib.url(of: copy.files[0])))
+        XCTAssertEqual(info.duration, 1.5, accuracy: 0.2, "only the kept part")
+        XCTAssertEqual(info.size, CGSize(width: 1280, height: 720))
     }
 
     func testProtectedFlagFromPTPObjectInfo() {

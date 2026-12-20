@@ -65,6 +65,26 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 20), "export adds a copy to Media")
     }
 
+    /// The demo clip opens in the same editor with Trim, and Export writes a new clip.
+    func testVideoEditorTrimExport() {
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'C0042'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20), "demo library has a clip")
+        tile.tap()
+        let edit = app.buttons["Edit photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        let trim = app.buttons["Trim"]
+        XCTAssertTrue(trim.waitForExistence(timeout: 10), "clips get a Trim tab")
+        XCTAssertTrue(app.buttons["Color"].exists, "and the Color tab")
+        app.buttons["Export"].tap()
+        let export = app.buttons["Export copy"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        export.tap()
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 60), "export adds a clip to Media")
+    }
+
     func testDeviceScreenOffersLeavingTheDemo() {
         app.tabBars.buttons["Device"].tap()
         let leave = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Leave demo'")).firstMatch

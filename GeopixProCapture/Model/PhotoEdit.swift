@@ -22,6 +22,11 @@ struct LUTCube: Equatable, @unchecked Sendable {
     let size: Int
     let data: Data
 
+    init(size: Int, data: Data) {
+        self.size = size
+        self.data = data
+    }
+
     init(text: String) throws {
         var n = 0
         var values: [Float] = []
@@ -68,14 +73,45 @@ struct PhotoRecipe: Codable, Hashable {
     var highlights = 0.0
     var shadows = 0.0
     var saturation = 0.0
+    var vibrance = 0.0
     var temperature = 0.0
     var tint = 0.0
+    /// Per-colour hue / saturation / luminance (Color tab). nil = untouched.
+    var mix: ColorMix?
     /// Develop from the RAW file instead of the camera JPEG.
     var useRaw = false
+    /// Video only: the part of the clip to keep, in seconds (nil = from the start / to the end).
+    var trimStart: Double?
+    var trimEnd: Double?
 
     var isNeutral: Bool {
-        look == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
-            && saturation == 0 && temperature == 0 && tint == 0
+        look == nil && trimStart == nil && trimEnd == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+            && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
+    }
+
+    init() {}
+
+    // Every key is optional when reading, so recipes saved by older versions still open.
+    enum CodingKeys: String, CodingKey {
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, useRaw, trimStart, trimEnd
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        look = try c.decodeIfPresent(String.self, forKey: .look)
+        strength = try c.decodeIfPresent(Double.self, forKey: .strength) ?? 1
+        exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+        highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
+        shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+        vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
+        tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+        mix = try c.decodeIfPresent(ColorMix.self, forKey: .mix)
+        useRaw = try c.decodeIfPresent(Bool.self, forKey: .useRaw) ?? false
+        trimStart = try c.decodeIfPresent(Double.self, forKey: .trimStart)
+        trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEnd)
     }
 
     /// Same adjustments, ignoring which file it is developed from.
@@ -88,7 +124,7 @@ struct PhotoRecipe: Codable, Hashable {
 
 /// One adjustable value of the recipe: what the setting cells and the ring work on.
 enum EditControl: String, CaseIterable, Identifiable {
-    case strength, exposure, contrast, highlights, shadows, saturation, temperature, tint
+    case strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint
     var id: String { rawValue }
 
     var title: String {
@@ -99,6 +135,7 @@ enum EditControl: String, CaseIterable, Identifiable {
         case .highlights: return "Highlights"
         case .shadows: return "Shadows"
         case .saturation: return "Saturation"
+        case .vibrance: return "Vibrance"
         case .temperature: return "Temp"
         case .tint: return "Tint"
         }
@@ -131,6 +168,7 @@ enum EditControl: String, CaseIterable, Identifiable {
         case .highlights: return \.highlights
         case .shadows: return \.shadows
         case .saturation: return \.saturation
+        case .vibrance: return \.vibrance
         case .temperature: return \.temperature
         case .tint: return \.tint
         }
@@ -142,6 +180,135 @@ enum EditControl: String, CaseIterable, Identifiable {
         case .exposure: return v == 0 ? "0.0" : String(format: "%+.1f", v)
         default: return v == 0 ? "0" : String(format: "%+.0f", v)
         }
+    }
+}
+
+// MARK: - Color mixer
+
+/// Hue / saturation / luminance per colour band, −100…+100 each (Lightroom's Color Mixer idea).
+/// Applied as a 3D LUT computed once per setting; greys are never touched.
+struct ColorMix: Codable, Hashable, Sendable {
+    enum Band: Int, CaseIterable, Identifiable {
+        case red, orange, yellow, green, aqua, blue, purple, magenta
+        var id: Int { rawValue }
+        var name: String { ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"][rawValue] }
+        /// Centre hue in degrees.
+        var hue: Double { [0, 30, 60, 120, 180, 230, 270, 315][rawValue] }
+        var color: Color { Color(hue: hue / 360, saturation: 0.85, brightness: 0.95) }
+    }
+    enum Part: String, CaseIterable, Identifiable {
+        case hue = "Hue", saturation = "Saturation", luminance = "Luminance"
+        var id: String { rawValue }
+    }
+
+    var hue = [Double](repeating: 0, count: 8)
+    var saturation = [Double](repeating: 0, count: 8)
+    var luminance = [Double](repeating: 0, count: 8)
+
+    var isNeutral: Bool { (hue + saturation + luminance).allSatisfy { $0 == 0 } }
+
+    subscript(band: Band, part: Part) -> Double {
+        get {
+            switch part {
+            case .hue: return hue[band.rawValue]
+            case .saturation: return saturation[band.rawValue]
+            case .luminance: return luminance[band.rawValue]
+            }
+        }
+        set {
+            switch part {
+            case .hue: hue[band.rawValue] = newValue
+            case .saturation: saturation[band.rawValue] = newValue
+            case .luminance: luminance[band.rawValue] = newValue
+            }
+        }
+    }
+
+    func changed(_ band: Band) -> Bool {
+        hue[band.rawValue] != 0 || saturation[band.rawValue] != 0 || luminance[band.rawValue] != 0
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [ColorMix: LUTCube] = [:]
+
+    static func cube(for mix: ColorMix) -> LUTCube {
+        lock.lock()
+        if let hit = cache[mix] { lock.unlock(); return hit }
+        lock.unlock()
+        let c = mix.makeCube(size: 33)
+        lock.lock()
+        if cache.count > 8 { cache.removeAll() }
+        cache[mix] = c
+        lock.unlock()
+        return c
+    }
+
+    /// Weight of each band for a hue: 1 at its centre, fading to 0 at the neighbouring centres.
+    private func weights(_ h: Double) -> [Double] {
+        let centres = Band.allCases.map(\.hue)
+        var w = [Double](repeating: 0, count: 8)
+        for i in 0..<8 {
+            let prev = centres[(i + 7) % 8], next = centres[(i + 1) % 8], c = centres[i]
+            var d = h - c
+            if d > 180 { d -= 360 }
+            if d < -180 { d += 360 }
+            var span = d >= 0 ? next - c : c - prev
+            if span <= 0 { span += 360 }
+            let x = abs(d) / span
+            if x < 1 { w[i] = 0.5 + 0.5 * cos(.pi * x) }
+        }
+        return w
+    }
+
+    func makeCube(size n: Int) -> LUTCube {
+        var values = [Float]()
+        values.reserveCapacity(n * n * n * 4)
+        for bi in 0..<n {
+            for gi in 0..<n {
+                for ri in 0..<n {
+                    let r = Double(ri) / Double(n - 1), g = Double(gi) / Double(n - 1), b = Double(bi) / Double(n - 1)
+                    let (o0, o1, o2) = adjust(r, g, b)
+                    values += [Float(o0), Float(o1), Float(o2), 1]
+                }
+            }
+        }
+        return LUTCube(size: n, data: values.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+
+    /// One colour through the mixer (HSV, effect scaled by how saturated the colour already is).
+    func adjust(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        let mx = max(r, g, b), mn = min(r, g, b), delta = mx - mn
+        guard delta > 0.0001 else { return (r, g, b) }
+        var h: Double
+        if mx == r { h = 60 * ((g - b) / delta).truncatingRemainder(dividingBy: 6) }
+        else if mx == g { h = 60 * ((b - r) / delta + 2) }
+        else { h = 60 * ((r - g) / delta + 4) }
+        if h < 0 { h += 360 }
+        var s = delta / mx
+        var v = mx
+        let w = weights(h)
+        var dh = 0.0, ds = 0.0, dl = 0.0
+        for i in 0..<8 where w[i] > 0 {
+            dh += w[i] * hue[i]
+            ds += w[i] * saturation[i]
+            dl += w[i] * luminance[i]
+        }
+        h += dh * 0.3                       // ±100 = ±30°
+        if h < 0 { h += 360 }
+        if h >= 360 { h -= 360 }
+        s = min(1, max(0, s * (1 + ds / 100)))
+        v = min(1, max(0, v * (1 + dl / 100 * 0.6 * s)))
+        let c = v * s, x = c * (1 - abs((h / 60).truncatingRemainder(dividingBy: 2) - 1)), m = v - c
+        let (r1, g1, b1): (Double, Double, Double)
+        switch h {
+        case ..<60: (r1, g1, b1) = (c, x, 0)
+        case ..<120: (r1, g1, b1) = (x, c, 0)
+        case ..<180: (r1, g1, b1) = (0, c, x)
+        case ..<240: (r1, g1, b1) = (0, x, c)
+        case ..<300: (r1, g1, b1) = (x, 0, c)
+        default: (r1, g1, b1) = (c, 0, x)
+        }
+        return (r1 + m, g1 + m, b1 + m)
     }
 }
 
@@ -256,6 +423,8 @@ final class LookStore {
     func savePreset(name: String, recipe: PhotoRecipe) -> UserLook {
         var r = recipe
         r.useRaw = false
+        r.trimStart = nil
+        r.trimEnd = nil
         let entry = UserLook(name: name, recipe: r)
         user.append(entry)
         save()
@@ -395,11 +564,20 @@ enum PhotoRenderer {
                 kCIInputSaturationKey: max(0, 1 + r.saturation / 100),
             ])
         }
+        if r.vibrance != 0 {
+            image = image.applyingFilter("CIVibrance", parameters: ["inputAmount": r.vibrance / 100])
+        }
         if r.temperature != 0 || r.tint != 0 {
             // A higher source neutral makes the picture warmer; tint + = magenta.
             image = image.applyingFilter("CITemperatureAndTint", parameters: [
                 "inputNeutral": CIVector(x: 6500 + r.temperature * 35, y: r.tint),
                 "inputTargetNeutral": CIVector(x: 6500, y: 0),
+            ])
+        }
+        if let mix = r.mix, !mix.isNeutral {
+            let c = ColorMix.cube(for: mix)
+            image = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+                "inputCubeDimension": c.size, "inputCubeData": c.data, "inputColorSpace": sRGB,
             ])
         }
         if let cube, r.strength > 0 {

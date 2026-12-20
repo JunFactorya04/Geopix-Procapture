@@ -137,7 +137,7 @@ extension MediaLibrary {
                 }
                 updateTransfer(done: done, failed: failed, bytesPerSecond: 0)
             }
-            endTransfer(message: failed == 0 ? "\(done) photos in Media" : "\(done) imported, \(failed) failed")
+            endTransfer(message: failed == 0 ? "\(done) items in Media" : "\(done) imported, \(failed) failed")
         }
     }
 }
@@ -148,11 +148,15 @@ struct PickedPhoto: Transferable {
     let name: String
 
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .image) { received in
-            let name = received.file.lastPathComponent
-            let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".partial")
-            try FileManager.default.copyItem(at: received.file, to: copy)
-            return PickedPhoto(url: copy, name: name)
-        }
+        FileRepresentation(importedContentType: .image) { received in try copy(received.file) }
+        // Clips too (copied straight away: the picker's file is gone after this call).
+        FileRepresentation(importedContentType: .movie) { received in try copy(received.file) }
+    }
+
+    private static func copy(_ file: URL) throws -> PickedPhoto {
+        let name = file.lastPathComponent
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".partial")
+        try FileManager.default.copyItem(at: file, to: copy)
+        return PickedPhoto(url: copy, name: name)
     }
 }
