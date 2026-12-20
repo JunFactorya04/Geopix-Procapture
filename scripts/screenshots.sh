@@ -74,3 +74,12 @@ shot 28_media                light media ""   "AUTO SHOOT" -demoTransfer YES
 shot 29_media_card           light media ""   "AUTO SHOOT" -demoMediaImport YES -demoMediaCard YES
 shot 30_media_import         light media ""   "AUTO SHOOT" -demoMediaImport YES
 shot 31_media_dark           dark  media ""   "AUTO SHOOT"
+# Photo editor (looks + before/after, Adjust cells + ring, Export), and the card picker's Protected filter.
+shot 32_editor_looks         light media ""   "AUTO SHOOT" -demoEditor Looks
+shot 33_editor_adjust        dark  media ""   "AUTO SHOOT" -demoEditor Adjust
+shot 34_editor_export        light media ""   "AUTO SHOOT" -demoEditor Export
+shot 35_media_detail_edited  light media ""   "AUTO SHOOT" -demoMediaDetail YES
+shot 36_media_card_protected light media ""   "AUTO SHOOT" -demoMediaImport YES -demoMediaCard YES -demoCardShow Protected
+shot 37_editor_looks_dark    dark  media ""   "AUTO SHOOT" -demoEditor Looks
+shot 38_editor_color         light media ""   "AUTO SHOOT" -demoEditor Color
+shot 39_editor_video_trim    light media ""   "AUTO SHOOT" -demoEditor Trim

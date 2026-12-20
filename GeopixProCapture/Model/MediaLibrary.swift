@@ -17,12 +17,14 @@ struct MediaFile: Codable, Hashable, Identifiable {
     var id: String { storedName }
     var ext: String { (name as NSString).pathExtension.uppercased() }
     var isRaw: Bool { MediaFile.rawExtensions.contains(ext) }
+    var isVideo: Bool { MediaFile.videoExtensions.contains(ext) }
+    static let videoExtensions: Set<String> = ["MP4", "MOV", "M4V"]
     static let rawExtensions: Set<String> = ["ARW", "CR3", "CR2", "NEF", "RAF", "DNG", "ORF", "RW2", "SRW"]
 }
 
 /// One press of the shutter: usually a JPEG, a RAW or both (same name stem, same camera).
 struct MediaShot: Codable, Hashable, Identifiable {
-    enum Source: String, Codable { case camera, card, photos, demo }
+    enum Source: String, Codable { case camera, card, photos, demo, edited }
 
     var id = UUID()
     /// Camera name as reported ("ILCE-7M4", "Canon EOS R6m2"), or "iPhone Photos".
@@ -33,11 +35,16 @@ struct MediaShot: Codable, Hashable, Identifiable {
     /// When it arrived in the app (camera EXIF dates are kept inside the files).
     var date: Date
     var files: [MediaFile]
+    /// The look and adjustments the person set in the editor (the files stay as the camera wrote them).
+    var edit: PhotoRecipe?
+    /// For an exported edit: the shot it was made from.
+    var parentID: UUID?
 
     /// Name to show: the camera's file stem ("DSC01284").
     var title: String { String(stem.split(separator: "#").first ?? Substring(stem)) }
     var hasRaw: Bool { files.contains { $0.isRaw } }
-    var hasJPEG: Bool { files.contains { !$0.isRaw } }
+    var hasJPEG: Bool { files.contains { !$0.isRaw && !$0.isVideo } }
+    var isVideo: Bool { files.contains(where: \.isVideo) }
     var inPhotos: Bool { !files.isEmpty && files.allSatisfy(\.inPhotos) }
     var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
     /// "RAW+JPG", "ARW", "JPG" for the tile badge.
@@ -105,6 +112,8 @@ final class MediaLibrary {
         load()
         if folder == nil, DemoMode.launched {
             if shots.isEmpty { addDemoShots() }
+            // The clip is written in the background; a launch that ended before it finished retries.
+            if !shots.contains(where: \.isVideo) { addDemoClip() }
             if UserDefaults.standard.bool(forKey: "demoTransfer") {
                 transfer = MediaTransfer(title: "ILCE-7M4 · Card", done: 31, total: 50, bytesPerSecond: 18_400_000)
             }
@@ -129,7 +138,12 @@ final class MediaLibrary {
         let key = "\(file.storedName)#\(maxPixels)" as NSString
         if let hit = thumbCache.object(forKey: key) { return hit }
         let url = url(of: file)
-        let image = await Task.detached(priority: .utility) { Self.downsample(url, maxPixels: maxPixels) }.value
+        let image: UIImage?
+        if file.isVideo {
+            image = await Self.videoFrame(url, maxPixels: maxPixels)
+        } else {
+            image = await Task.detached(priority: .utility) { Self.downsample(url, maxPixels: maxPixels) }.value
+        }
         if let image { thumbCache.setObject(image, forKey: key) }
         return image
     }
@@ -251,11 +265,14 @@ final class MediaLibrary {
         let raw = shot.files.first { $0.isRaw }
         let jpegURL = jpeg.map(url(of:))
         let rawURL = raw.map(url(of:))
+        let videoURL = shot.files.first(where: \.isVideo).map(url(of:))
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             let options = PHAssetResourceCreationOptions()
             options.shouldMoveFile = false
-            if let jpegURL {
+            if let videoURL {
+                request.addResource(with: .video, fileURL: videoURL, options: options)
+            } else if let jpegURL {
                 request.addResource(with: .photo, fileURL: jpegURL, options: options)
                 if let rawURL { request.addResource(with: .alternatePhoto, fileURL: rawURL, options: options) }
             } else if let rawURL {
@@ -274,6 +291,13 @@ final class MediaLibrary {
             for file in shot.files { try? FileManager.default.removeItem(at: url(of: file)) }
         }
         shots.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    /// Changes one shot's entry in the manifest.
+    func updateShot(_ id: MediaShot.ID, _ change: (inout MediaShot) -> Void) {
+        guard let i = shots.firstIndex(where: { $0.id == id }) else { return }
+        change(&shots[i])
         save()
     }
 
@@ -349,5 +373,17 @@ final class MediaLibrary {
         }
         shots = made
         save()
+    }
+
+    /// One clip, for the video editor's screenshots and test.
+    private func addDemoClip() {
+        let clip = folder.appendingPathComponent(UUID().uuidString + ".MP4")
+        Task { @MainActor in
+            guard await DemoVideo.make(at: clip),
+                  let size = (try? FileManager.default.attributesOfItem(atPath: clip.path)[.size] as? Int64) ?? nil else { return }
+            let file = MediaFile(name: "C0042.MP4", storedName: clip.lastPathComponent, bytes: size, sha256: "")
+            shots.insert(MediaShot(camera: "ILCE-7M4", source: .demo, stem: "C0042", date: Date(), files: [file]), at: 0)
+            save()
+        }
     }
 }

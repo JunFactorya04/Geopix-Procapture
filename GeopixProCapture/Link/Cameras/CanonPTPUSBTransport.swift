@@ -252,7 +252,7 @@ final class CanonPTPUSBTransport: CameraTransport {
         var files: [CardFile] = []
         for handle in EOS.u32Array(h.data).reversed() where files.count < limit {
             guard let info = await objectInfo(handle), !info.isFolder else { continue }
-            files.append(CardFile(path: "ptp/\(handle)/\(info.name)"))
+            files.append(CardFile(path: "ptp/\(handle)/\(info.name)", protected: info.protected))
         }
         return files
     }
@@ -373,11 +373,13 @@ enum EOS {
         let format: UInt16
         let size: UInt32
         let name: String
+        /// PTP ProtectionStatus 0x0001 = read-only (locked with the camera's Protect key).
+        var protected = false
         var isJPEG: Bool { format == 0x3801 }
         var isFolder: Bool { format == 0x3001 }
     }
 
-    /// PTP ObjectInfo: format at 4, size at 8, file name (PTP string) at 52.
+    /// PTP ObjectInfo: format at 4, protection at 6, size at 8, file name (PTP string) at 52.
     static func objectInfo(_ d: Data) -> ObjectInfo? {
         guard let format = d.le16(at: 4), let size = d.le32(at: 8) else { return nil }
         var name = ""
@@ -385,7 +387,7 @@ enum EOS {
             let chars = Int(d[d.startIndex + 52])
             if chars > 0 { name = d.utf16Z(at: 53) }
         }
-        return ObjectInfo(format: format, size: size, name: name)
+        return ObjectInfo(format: format, size: size, name: name, protected: d.le16(at: 6) == 0x0001)
     }
 
     static func handle(of file: CardFile) -> UInt32? {

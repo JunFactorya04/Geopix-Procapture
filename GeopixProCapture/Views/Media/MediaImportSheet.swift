@@ -100,8 +100,8 @@ struct MediaImportSheet: View {
                 }
 
                 Section {
-                    PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
-                        Label("From iPhone Photos", systemImage: "photo.on.rectangle.angled")
+                    PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()) {
+                        Label("Photos and Videos from iPhone", systemImage: "photo.on.rectangle.angled")
                     }
                     .disabled(library.isImporting)
                 } header: {
@@ -158,7 +158,7 @@ struct MediaImportSheet: View {
 /// A camera card as one tile per shot (RAW+JPEG together). Opens on "Not imported"; pick, choose
 /// JPEG / RAW / both and whether to also copy to iPhone Photos. Thumbnails only until Import.
 struct CardImportView: View {
-    enum Show: String, CaseIterable { case notImported = "Not imported", all = "All" }
+    enum Show: String, CaseIterable { case notImported = "Not imported", protected = "Protected", all = "All" }
     enum Format: String, CaseIterable { case jpeg = "JPEG", raw = "RAW", both = "RAW + JPEG" }
 
     struct CardShot: Identifiable {
@@ -170,6 +170,8 @@ struct CardImportView: View {
             return exts.sorted { MediaFile.rawExtensions.contains($0) && !MediaFile.rawExtensions.contains($1) }
                 .map { $0 == "JPEG" ? "JPG" : $0 }.joined(separator: "+")
         }
+        /// Locked on the camera (any of its files).
+        var protected: Bool { files.contains(where: \.protected) }
         /// Thumbnail source: the JPEG when there is one (CCAPI thumbnails work for both).
         var preview: CardFile { files.first { !$0.isRaw } ?? files[0] }
     }
@@ -182,7 +184,7 @@ struct CardImportView: View {
     @State private var thumbs: [String: UIImage] = [:]
     @State private var loading = true
     @State private var error: String?
-    @State private var show = Show.notImported
+    @State private var show = Show(rawValue: UserDefaults.standard.string(forKey: "demoCardShow") ?? "") ?? .notImported
     @State private var format = Format.both
     @State private var alsoToPhotos = false
     @State private var selection = Set<String>()
@@ -203,7 +205,11 @@ struct CardImportView: View {
     }
 
     private var shown: [CardShot] {
-        show == .all ? shots : shots.filter { !imported($0) && !wanted($0).isEmpty }
+        switch show {
+        case .all: return shots
+        case .protected: return shots.filter { $0.protected && !wanted($0).isEmpty }
+        case .notImported: return shots.filter { !imported($0) && !wanted($0).isEmpty }
+        }
     }
 
     private var chosenFiles: [CardFile] {
@@ -221,6 +227,7 @@ struct CardImportView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Picker("Show", selection: $show) {
                             Text("Not imported").tag(Show.notImported)
+                            Text("🔒 \(shots.filter(\.protected).count)").tag(Show.protected)
                             Text("All \(shots.count)").tag(Show.all)
                         }
                         .pickerStyle(.segmented)
@@ -234,9 +241,16 @@ struct CardImportView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
                         if shown.isEmpty {
-                            ContentUnavailableView("All imported", systemImage: "checkmark.circle",
-                                                   description: Text("Everything on this card is already in Media."))
-                                .padding(.top, 30)
+                            Group {
+                            if show == .protected {
+                                ContentUnavailableView("No protected shots", systemImage: "lock",
+                                                       description: Text("Lock the shots that matter with the camera's Protect key; they show here."))
+                            } else {
+                                ContentUnavailableView("All imported", systemImage: "checkmark.circle",
+                                                       description: Text("Everything on this card is already in Media."))
+                            }
+                            }
+                            .padding(.top, 30)
                         }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                             ForEach(shown) { shot in tile(shot) }
@@ -282,6 +296,17 @@ struct CardImportView: View {
                     .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
                     .padding(4)
             }
+            .overlay(alignment: .topLeading) {
+                if shot.protected {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 18)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(4)
+                        .accessibilityLabel("Protected")
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 22))
@@ -307,7 +332,7 @@ struct CardImportView: View {
             }
             .task { await thumb(shot.preview) }
             .accessibilityElement()
-            .accessibilityLabel("\(shot.stem), \(shot.badge)")
+            .accessibilityLabel("\(shot.stem), \(shot.badge)\(shot.protected ? ", protected" : "")")
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
 /// from a camera card, from each new shot, or from iPhone Photos.
@@ -12,6 +13,8 @@ struct MediaView: View {
     @State private var showImport = UserDefaults.standard.bool(forKey: "demoMediaImport")
     @State private var confirmRemove = false
     @State private var note: String?
+    @State private var demoEditor: MediaShot.ID?
+    @State private var demoDetail: MediaShot.ID?
 
     private var shown: [MediaShot] {
         switch filter {
@@ -81,6 +84,7 @@ struct MediaView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Media")
         .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
+        .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if !library.shots.isEmpty {
@@ -101,6 +105,29 @@ struct MediaView: View {
         }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
+            if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
+        }
+        .task {
+            // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
+                // Trim opens the demo clip (it is written a moment after the library).
+                let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
+                for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                demoEditor = library.shots.first { $0.source == .demo && $0.isVideo == wantsClip }?.id
+            }
+            // Screenshots: -demoMediaDetail YES opens the first demo shot, shown with a look applied.
+            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoMediaDetail"), demoDetail == nil,
+               let shot = library.shots.first(where: { $0.source == .demo && !$0.isVideo }) {
+                var r = PhotoRecipe()
+                r.look = "Euro_Film"
+                r.strength = 0.7
+                library.setEdit(r, for: shot.id)
+                demoDetail = shot.id
+            }
+        }
         .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove from Geopix", role: .destructive) {
                 library.remove(selection)
@@ -217,6 +244,7 @@ struct MediaTile: View {
     var selecting = false
     var selected = false
     @State private var image: UIImage?
+    @State private var duration: String?
 
     var body: some View {
         Color(.tertiarySystemFill)
@@ -243,6 +271,16 @@ struct MediaTile: View {
                     .frame(width: 20, height: 20)
                     .padding(4)
             }
+            .overlay(alignment: .topLeading) {
+                if shot.edit != nil || shot.source == .edited {
+                    Image(systemName: shot.source == .edited ? "sparkles" : "slider.horizontal.3")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 18)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(4)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if selecting {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -255,11 +293,26 @@ struct MediaTile: View {
                 }
             }
             .contentShape(Rectangle())
+            .overlay(alignment: .bottomTrailing) {
+                if let duration {
+                    Label(duration, systemImage: "play.fill")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(.trailing, 28).padding(.bottom, 4)
+                }
+            }
             .task(id: shot.previewFile?.storedName) {
                 image = await MediaLibrary.shared.image(for: shot, maxPixels: 360)
+                if let clip = shot.files.first(where: \.isVideo) {
+                    let seconds = (try? await AVURLAsset(url: MediaLibrary.shared.url(of: clip)).load(.duration).seconds) ?? 0
+                    let t = Int(seconds.rounded())
+                    duration = String(format: "%d:%02d", t / 60, t % 60)
+                }
             }
             .accessibilityElement()
-            .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.inPhotos ? ", in Photos" : "")")
+            .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.edit != nil ? ", edited" : "")\(shot.inPhotos ? ", in Photos" : "")")
     }
 }
 
