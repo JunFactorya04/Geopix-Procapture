@@ -13,6 +13,7 @@ struct MediaView: View {
     @State private var confirmRemove = false
     @State private var note: String?
     @State private var demoEditor: MediaShot.ID?
+    @State private var demoDetail: MediaShot.ID?
 
     private var shown: [MediaShot] {
         switch filter {
@@ -82,6 +83,7 @@ struct MediaView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Media")
         .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
+        .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if !library.shots.isEmpty {
@@ -109,6 +111,15 @@ struct MediaView: View {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
                 demoEditor = library.shots.first { $0.source == .demo }?.id
+            }
+            // Screenshots: -demoMediaDetail YES opens the first demo shot, shown with a look applied.
+            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoMediaDetail"), demoDetail == nil,
+               let shot = library.shots.first(where: { $0.source == .demo }) {
+                var r = PhotoRecipe()
+                r.look = "Euro_Film"
+                r.strength = 0.7
+                library.setEdit(r, for: shot.id)
+                demoDetail = shot.id
             }
         }
         .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {

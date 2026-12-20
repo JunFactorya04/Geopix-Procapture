@@ -184,7 +184,7 @@ struct CardImportView: View {
     @State private var thumbs: [String: UIImage] = [:]
     @State private var loading = true
     @State private var error: String?
-    @State private var show = Show.notImported
+    @State private var show = Show(rawValue: UserDefaults.standard.string(forKey: "demoCardShow") ?? "") ?? .notImported
     @State private var format = Format.both
     @State private var alsoToPhotos = false
     @State private var selection = Set<String>()
