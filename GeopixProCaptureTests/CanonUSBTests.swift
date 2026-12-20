@@ -63,4 +63,13 @@ final class CanonUSBTests: XCTestCase {
         XCTAssertEqual(EOS.handle(of: CardFile(path: "ptp/36865/IMG_0001.JPG")), 36865)
         XCTAssertEqual(CardFile(path: "ptp/36865/IMG_0001.JPG").name, name)
     }
+
+    /// Movie: REC writes EVFRecordStatus 4 (card) / 0 (stop) with SetDevicePropValueEx, as libgphoto2 does.
+    func testMovieRecordPayload() {
+        let start = EOS.propPayload(EOSProp.recordStatus, 4)
+        XCTAssertEqual(start.count, 12)
+        XCTAssertEqual(Array(start), [12, 0, 0, 0, 0xB8, 0xD1, 0, 0, 4, 0, 0, 0])
+        XCTAssertEqual(EOSOp.movieSelectOn, 0x9133)
+        XCTAssertEqual(EOSOp.movieSelectOff, 0x9134)
+    }
 }
