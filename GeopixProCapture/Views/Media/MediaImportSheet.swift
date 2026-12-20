@@ -241,6 +241,7 @@ struct CardImportView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
                         if shown.isEmpty {
+                            Group {
                             if show == .protected {
                                 ContentUnavailableView("No protected shots", systemImage: "lock",
                                                        description: Text("Lock the shots that matter with the camera's Protect key; they show here."))
@@ -248,7 +249,8 @@ struct CardImportView: View {
                                 ContentUnavailableView("All imported", systemImage: "checkmark.circle",
                                                        description: Text("Everything on this card is already in Media."))
                             }
-                                .padding(.top, 30)
+                            }
+                            .padding(.top, 30)
                         }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                             ForEach(shown) { shot in tile(shot) }

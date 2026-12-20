@@ -104,8 +104,8 @@ struct MediaView: View {
         }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $showImport) { MediaImportSheet() }
-        .fullScreenCover(item: $demoEditor) { id in
-            PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks)
+        .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
+            if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
         }
         .task {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.

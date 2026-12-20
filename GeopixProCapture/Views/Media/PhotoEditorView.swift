@@ -630,7 +630,7 @@ struct BeforeAfterView: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let fitted = AVMakeRect(aspect: after.size, inside: CGRect(origin: .zero, size: size))
+            let fitted = AVMakeRect(aspectRatio: after.size, insideRect: CGRect(origin: .zero, size: size))
             let x = fitted.minX + split * fitted.width
             ZStack(alignment: .topLeading) {
                 Image(uiImage: after).resizable().scaledToFit().frame(width: size.width, height: size.height)
