@@ -73,8 +73,15 @@ final class DemoUITests: XCTestCase {
         demo.tap()
         XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Zoom out"].exists, "zoom buttons under the ring")
-        app.buttons["Video"].tap()
+        // The small segmented control can miss a tap while the console is still laying out
+        // (demo feed starting): wait until it is hittable, and tap once more if REC is not up yet.
+        let video = app.buttons["Video"]
+        XCTAssertTrue(video.waitForExistence(timeout: 5))
+        let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: video)
+        wait(for: [hittable], timeout: 5)
+        video.tap()
         let rec = app.buttons["Start recording"]
+        if !rec.waitForExistence(timeout: 3) { video.tap() }
         XCTAssertTrue(rec.waitForExistence(timeout: 5), "video mode shows REC")
         rec.tap()
         XCTAssertTrue(app.buttons["Stop recording"].waitForExistence(timeout: 5))
