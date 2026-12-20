@@ -348,7 +348,14 @@ final class CameraModel {
         CameraLog.add("Connect \(brand.rawValue) host \"\(trimmed)\"")
         switch brand {
         case .canon where trimmed == CameraEntry.usbHost:
-            lastError = "Canon over USB-C is coming next. Use Canon over WiFi (CCAPI) for now."
+            guard let device = USBCameraBrowser.shared.device(id: "") else {
+                lastError = "No camera on the USB-C port. Plug in a data cable and turn the camera on (Wi-Fi off)."
+                return
+            }
+            connection = .connecting
+            let t = CanonPTPUSBTransport(usbDevice: PTPUSBClient(device: device), model: self)
+            transport = t
+            t.start()
         case .canon:
             connection = .connecting
             let t = CanonCCAPITransport(host: trimmed, model: self)

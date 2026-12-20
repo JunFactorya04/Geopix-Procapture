@@ -17,11 +17,11 @@ struct LiveTabRoot: View {
                 NavigationStack { CameraDiscoveryView(inSheet: true) }
             }
             .onChange(of: rig.assignedBoxLabels, initial: true) { _, labels in store.watch(labels: labels) }
-            // A Sony on the USB-C port connects by itself ("plug in and go").
+            // A Sony or Canon on the USB-C port connects by itself ("plug in and go").
             .task { if USBCameraBrowser.isAllowed { USBCameraBrowser.shared.start() } }
             .onChange(of: USBCameraBrowser.shared.found) { old, found in
                 for item in found where !old.contains(item) {
-                    guard let entry = item.entry, entry.cameraBrand == .sony, !rig.isFull, !rig.isConnected(entry) else { continue }
+                    guard let entry = item.entry, [.sony, .canon].contains(entry.cameraBrand), !rig.isFull, !rig.isConnected(entry) else { continue }
                     rig.connect(entry)
                 }
             }
@@ -145,7 +145,7 @@ struct CameraDiscoveryView: View {
             Section {
                 CopyLogButton()
             } footer: {
-                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. Sony by cable: set USB Connection Mode to Remote Shooting and plug it into the iPhone's USB-C port; it connects by itself. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
+                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. By cable (USB-C, or Lightning with Apple's USB 3 Camera Adapter): Sony needs USB Connection Mode › Remote Shooting; Canon just needs a data cable with the camera's Wi-Fi off. Both connect by themselves. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
             }
         }
         .listStyle(.insetGrouped)
