@@ -86,7 +86,8 @@ final class BLELink: NSObject {
         guard let central, let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
         stopScan()
         if let old = peripheral, old.identifier != id { central.cancelPeripheralConnection(old) }
-        remember(id)
+        // Remembered only once the box accepted the pairing code (linkReady), so a half-done
+        // pairing never shows up as "paired" in the Device tab.
         attach(p)
         connectingID = id
         pairError = nil
@@ -96,9 +97,9 @@ final class BLELink: NSObject {
             try? await Task.sleep(for: .seconds(Self.pairTimeout))
             guard let self, self.connectingID == id, !self.isOpen else { return }
             self.connectingID = nil
-            self.remember(nil)
             central.cancelPeripheralConnection(p)
             self.pairError = Self.pairHelp
+            self.backToRemembered()
         }
     }
 
@@ -133,6 +134,12 @@ final class BLELink: NSObject {
     private func remember(_ id: UUID?) {
         rememberedID = id
         UserDefaults.standard.set(id?.uuidString, forKey: Self.peripheralKey)
+    }
+
+    /// A pairing with another box failed: go back to the box this phone was paired with.
+    private func backToRemembered() {
+        guard let id = rememberedID, peripheral?.identifier != id else { return }
+        reconnectRemembered()
     }
 
     private func attach(_ p: CBPeripheral) {
@@ -171,6 +178,8 @@ final class BLELink: NSObject {
         guard !isOpen else { return }
         isOpen = true
         connectingID = nil
+        pairError = nil
+        if let p = peripheral, p.identifier != rememberedID { remember(p.identifier) }
         notifyRetries = 0
         verifyRetries = 0
         incoming.removeAll()
@@ -186,9 +195,20 @@ final class BLELink: NSObject {
         let wasOpen = isOpen
         isOpen = false
         if wasOpen { onEvent?(.closed(reason: reason)) }
+        // A new box dropped the link before pairing finished: usually it is not showing a code
+        // (Connect to App not open) or the code was wrong. Say so now instead of after the timeout.
+        if !wasOpen, connectingID != nil, let p = peripheral, p.identifier != rememberedID {
+            connectingID = nil
+            if pairError == nil { pairError = Self.boxEndedHelp }
+            backToRemembered()
+            return
+        }
         // Pending connect: iOS completes it whenever the box comes back in range.
         if let p = peripheral, p.identifier == rememberedID, radio == .on { central?.connect(p, options: nil) }
     }
+
+    static let boxEndedHelp = "The box ended the pairing. On the box open CONNECT › Connect to App so it shows "
+        + "a 6-digit code, then tap the box here again and type that code."
 
     /// Result of the encrypted read after subscribing. A cancelled or wrong passkey fails it:
     /// then the link is dropped instead of showing a box that sends nothing.
@@ -206,13 +226,13 @@ final class BLELink: NSObject {
         } else {
             pairError = Self.wrongCodeHelp
             CameraLog.add("Box pairing not completed: \(reason ?? "no reason")")
-            // A new pairing from the sheet: do not keep reconnecting (and prompting) on its own.
-            if connectingID != nil {
-                connectingID = nil
-                remember(nil)
-            }
+            // Do not keep reconnecting (and prompting) on its own: a box that lost this phone's
+            // bond is forgotten here; a new box was never remembered.
+            connectingID = nil
+            if peripheral.identifier == rememberedID { remember(nil) }
             central?.cancelPeripheralConnection(peripheral)
             linkLost(reason ?? "Pairing failed")
+            backToRemembered()
         }
     }
 

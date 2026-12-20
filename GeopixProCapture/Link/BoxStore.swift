@@ -52,6 +52,10 @@ final class BoxStore {
     private(set) var link: LinkState = .connecting
     private(set) var lastLinkError: String?
     private(set) var everConnected = false
+    /// Linked for a while but no snapshot yet: the box is not answering (e.g. pairing not finished on the box).
+    private(set) var snapshotLate = false
+    @ObservationIgnored private var liveSince = Date.distantPast
+    static let snapshotLateAfter: TimeInterval = 10
     private(set) var boxes: [Int: BoxState] = [0: BoxState()]
     private(set) var current = 0
     private(set) var pendingKeys: Set<String> = []
@@ -212,6 +216,8 @@ final class BoxStore {
         isDemo = true
         link = .live
         everConnected = true
+        liveSince = Date()
+        snapshotLate = false
         let demo = DemoBox { [weak self] msg, index in
             MainActor.assumeIsolated { self?.handle(msg, box: index) }
         }
@@ -415,6 +421,8 @@ final class BoxStore {
             if !hub.hasSnapshot, now.timeIntervalSince(lastHubHi) >= Self.hubHiInterval {
                 sendHi(box: 0)
             }
+            let late = !hub.hasSnapshot && now.timeIntervalSince(liveSince) >= Self.snapshotLateAfter
+            if late != snapshotLate { snapshotLate = late }
             if current > 0, !(boxes[current]?.hasSnapshot ?? false), isOnline(current),
                now.timeIntervalSince(lastMemberHi[current] ?? .distantPast) >= Self.memberHiInterval {
                 requestMemberSnapshot(current)
