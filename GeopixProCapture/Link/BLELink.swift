@@ -56,6 +56,7 @@ final class BLELink: NSObject {
     @ObservationIgnored private var verifyRetries = 0
     @ObservationIgnored private var incoming = Data()
     @ObservationIgnored private var notifyRetries = 0
+    @ObservationIgnored private var returnPending = false
 
     // MARK: Control
 
@@ -80,6 +81,12 @@ final class BLELink: NSObject {
     func stopScan() {
         isScanning = false
         central?.stopScan()
+        // The pair sheet closed: now go back to the box this phone was paired with, if a
+        // pairing with another box failed while the sheet was open.
+        if returnPending {
+            returnPending = false
+            if !isOpen { reconnectRemembered() }
+        }
     }
 
     func connect(_ id: UUID) {
@@ -91,6 +98,7 @@ final class BLELink: NSObject {
         attach(p)
         connectingID = id
         pairError = nil
+        returnPending = false
         central.connect(p, options: nil)
         // A pending connect never times out; when pairing from the sheet, give up and say why.
         Task { @MainActor [weak self] in
@@ -137,8 +145,11 @@ final class BLELink: NSObject {
     }
 
     /// A pairing with another box failed: go back to the box this phone was paired with.
+    /// While the pair sheet is open this waits until it closes, so a failed pairing with box A does
+    /// not quietly link box B again (and close the sheet as if A had paired).
     private func backToRemembered() {
         guard let id = rememberedID, peripheral?.identifier != id else { return }
+        if isScanning { returnPending = true; return }
         reconnectRemembered()
     }
 
