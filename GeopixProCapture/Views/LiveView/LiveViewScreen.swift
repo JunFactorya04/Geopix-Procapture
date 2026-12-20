@@ -103,7 +103,7 @@ struct Viewfinder: View {
             }
             Spacer()
             if camera.captureMode == .video, camera.cameraInMovieMode == false {
-                Label("Turn the camera's mode dial to Movie", systemImage: "video.slash")
+                Label("Set the camera's Photo/Movie switch to Movie", systemImage: "video.slash")
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .foregroundStyle(.black)
@@ -142,7 +142,7 @@ struct Viewfinder: View {
             }
             Spacer()
             if camera.captureMode == .video, camera.cameraInMovieMode == false {
-                Label("Turn the camera's mode dial to Movie", systemImage: "video.slash")
+                Label("Set the camera's Photo/Movie switch to Movie", systemImage: "video.slash")
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .foregroundStyle(.black)

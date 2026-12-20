@@ -129,8 +129,10 @@ final class SonyPTPTransport: CameraTransport {
             model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
         }
         if let program = props[SonyPropCode.exposureProgram]?.current {
-            // Movie exposure modes are 0x8050…0x8059 (dial on the movie position).
-            model.cameraInMovieMode = (0x8050...0x805F).contains(program)
+            // Movie exposure modes are 0x8050…0x8059 (dial on the movie position). In Photo the
+            // MOVIE button (REC below) still records on the supported bodies, so the dial need not
+            // move: only report movie, never "turn the dial".
+            model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
         }
         if let fm = props[SonyPropCode.focusMode]?.current {
             model.focusMode = fm == 1 ? .mf : (fm == 0x8004 ? .afc : .afs)

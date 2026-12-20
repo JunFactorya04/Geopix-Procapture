@@ -104,6 +104,7 @@ final class CanonPTPUSBTransport: CameraTransport {
 
     private func applySettings() {
         guard let model else { return }
+        if let movie = values[EOSProp.fixedMovie] { model.cameraInMovieMode = movie != 0 }
         for setting in CameraModel.Setting.allCases {
             guard let code = EOS.prop(for: setting) else { continue }
             let ability = (lists[code] ?? []).compactMap { EOS.format(setting, $0) }
@@ -113,6 +114,24 @@ final class CanonPTPUSBTransport: CameraTransport {
     }
 
     // MARK: Settings
+
+    /// Video in the app switches the body to movie on its own (bodies with a stills/movie
+    /// switch ignore it; then the live hint asks to move the switch).
+    func setMovieMode(_ on: Bool) {
+        let client = client
+        Task {
+            _ = try? await client.transaction(on ? EOSOp.movieSelectOn : EOSOp.movieSelectOff, name: on ? "Movie mode" : "Stills mode")
+        }
+    }
+
+    func record(_ start: Bool) {
+        let client = client
+        Task {
+            _ = try? await client.transaction(EOSOp.setDevicePropValueEx,
+                                              dataOut: EOS.propPayload(EOSProp.recordStatus, start ? 4 : 0),
+                                              name: start ? "Record start" : "Record stop")
+        }
+    }
 
     func set(_ setting: CameraModel.Setting, value: String) {
         guard let code = EOS.prop(for: setting), let raw = EOS.parse(setting, value) else { return }
@@ -275,6 +294,8 @@ enum EOSOp {
     static let remoteReleaseOff: UInt16 = 0x9129
     static let getViewFinderData: UInt16 = 0x9153
     static let driveLens: UInt16 = 0x9155
+    static let movieSelectOn: UInt16 = 0x9133   // stills → movie, no parameters (libgphoto2 "eosmoviemode")
+    static let movieSelectOff: UInt16 = 0x9134
 }
 
 enum EOSProp {
@@ -285,6 +306,8 @@ enum EOSProp {
     static let mode: UInt32 = 0xD105
     static let wb: UInt32 = 0xD109
     static let evfOutput: UInt32 = 0xD1B0
+    static let recordStatus: UInt32 = 0xD1B8   // EVFRecordStatus: 4 = record to card, 0 = stop
+    static let fixedMovie: UInt32 = 0xD1C2     // body is in movie mode (switch or remote)
 }
 
 enum EOS {

@@ -20,7 +20,7 @@ protocol CameraTransport: AnyObject {
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data
     /// The original file (full size, RAW too) downloaded to a temporary file, with its expected size.
     func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?)
-    /// Video: switch the body to movie mode where the remote API allows it (Canon), start / stop recording.
+    /// Video: switch the body to movie mode where the remote API allows it (Canon WiFi + USB; Sony records from Photo via its MOVIE button), start / stop recording.
     func setMovieMode(_ on: Bool)
     func record(_ start: Bool)
 }
@@ -157,7 +157,7 @@ final class CameraModel {
     var recordStart: Date?
     /// "4K 25p" etc. when the camera reports it.
     var movieFormat: String?
-    /// The body itself is set to movie (Sony: mode dial on movie). nil = unknown.
+    /// The body itself is set to movie. false only when the app cannot switch it and REC would not work (Canon body switch); nil = unknown / not needed.
     var cameraInMovieMode: Bool?
     /// Digital zoom steps of the live picture.
     static let zoomLevels: [Double] = [1, 2, 5, 10]
