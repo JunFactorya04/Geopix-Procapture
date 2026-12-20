@@ -41,8 +41,11 @@ enum PTPIP {
     enum Op {
         static let openSession: UInt16 = 0x1002
         static let closeSession: UInt16 = 0x1003
+        static let getStorageIDs: UInt16 = 0x1004
+        static let getObjectHandles: UInt16 = 0x1007
         static let getObjectInfo: UInt16 = 0x1008
         static let getObject: UInt16 = 0x1009
+        static let getThumb: UInt16 = 0x100A
     }
 
     static let responseOK: UInt16 = 0x2001
