@@ -503,7 +503,7 @@ final class BoxStore {
             switch msg.str("r") {
             case "P": showToast("Box \(n) added")
             case "N": showToast("Box \(n) declined")
-            case "S": showToast("On box \(n): open CONNECT › Phone Link (before v2.4: Setting › Box Link) and stay on that screen, then add again")
+            case "S": showToast("On box \(n): open CONNECT › Multi Box (older firmware: CONNECT › Phone Link or Setting › Box Link) and stay on that screen, then add again")
             case "J": showToast("Turn on Join hub on box \(n) first")
             default: break
             }
