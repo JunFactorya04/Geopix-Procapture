@@ -173,6 +173,9 @@ struct CameraPicture: View {
     var profileID: String? = nil
     var height: CGFloat = 36
     var dimmed = false
+    /// A soft shadow (light mode) or halo (dark mode) so a black body stands out on any background.
+    var lifted = true
+    @Environment(\.colorScheme) private var scheme
 
     private var model: CameraCatalog.Model? {
         if let m = CameraCatalog.model(id: profileID) { return m }
@@ -189,7 +192,12 @@ struct CameraPicture: View {
             .resizable()
             .scaledToFit()
             .frame(width: height * 4 / 3, height: height)
+            .shadow(color: lifted ? shadowColor : .clear, radius: max(1.5, height / 14), y: scheme == .dark ? 0 : max(1, height / 24))
             .opacity(dimmed ? 0.45 : 1)
             .accessibilityLabel(Text(fits ? m!.displayName : (brand.map { "\($0) camera" } ?? "Camera")))
+    }
+
+    private var shadowColor: Color {
+        scheme == .dark ? Color.white.opacity(0.38) : Color.black.opacity(0.28)
     }
 }
