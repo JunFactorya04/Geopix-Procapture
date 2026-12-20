@@ -223,8 +223,8 @@ private struct CameraIcon: View {
     let online: Bool
 
     var body: some View {
-        CameraPicture(name: name, brand: brand, height: 46, dimmed: !online)
-            .frame(width: 62, height: 46)
+        CameraPicture(name: name, brand: brand, height: 30, dimmed: !online)
+            .frame(width: 44, height: 30)
             .accessibilityHidden(true)
     }
 }
