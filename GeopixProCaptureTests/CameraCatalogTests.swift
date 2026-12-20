@@ -22,6 +22,9 @@ final class CameraCatalogTests: XCTestCase {
 
     func testCanonAndNikonNames() {
         XCTAssertEqual(CameraCatalog.match("Canon EOS R6 Mark II")?.id, "C10")
+        XCTAssertEqual(CameraCatalog.match("Canon EOS R6m2")?.id, "C10", "CCAPI short name")
+        XCTAssertEqual(CameraCatalog.match("Canon EOS R6m3")?.id, "C11")
+        XCTAssertEqual(CameraCatalog.match("EOS 6D Mark II")?.id, "C20")
         XCTAssertEqual(CameraCatalog.match("Canon EOS R")?.id, "C01")
         XCTAssertEqual(CameraCatalog.match("EOS R5")?.id, "C06")
         XCTAssertEqual(CameraCatalog.match("Nikon Z6 III")?.id, "N03")

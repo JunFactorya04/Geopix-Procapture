@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 /// A camera card the Media tab can browse: list, thumbnail, original. Canon CCAPI today; USB
 /// (ImageCaptureCore) and others plug in the same way.
+@MainActor private var usbReaders: [String: USBCardReader] = [:]
+
 struct CardSource: Identifiable {
     let id: String
     /// Camera name as the library groups it.
@@ -23,6 +25,25 @@ struct CardSource: Identifiable {
                           list: { try await model.listCard(limit: $0) },
                           thumbnail: { try await model.cardImage($0, thumbnail: true) },
                           original: { try await model.cardOriginal($0) })
+    }
+
+    /// A camera on the USB-C cable (or Lightning + camera adapter), read with ImageCaptureCore.
+    @MainActor
+    static func usb(_ found: USBCameraBrowser.Found) -> CardSource? {
+        guard let device = USBCameraBrowser.shared.device(id: found.id) else { return nil }
+        // One reader per plugged-in camera: the views are rebuilt often, the card catalog must not be.
+        let reader: USBCardReader
+        if let cached = usbReaders[found.id], cached.device === device {
+            reader = cached
+        } else {
+            reader = USBCardReader(device: device)
+            usbReaders[found.id] = reader
+        }
+        return CardSource(id: "usb|" + found.id, camera: found.name,
+                          detail: "\(found.brand?.rawValue ?? "Camera") · USB cable",
+                          list: { try await reader.list(limit: $0) },
+                          thumbnail: { try await reader.thumbnail($0) },
+                          original: { try await reader.original($0) })
     }
 
     /// Screenshots and App Review: a card of rendered demo scenes.

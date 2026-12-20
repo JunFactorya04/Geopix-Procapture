@@ -13,15 +13,19 @@ struct MediaImportSheet: View {
     private let library = MediaLibrary.shared
 
     private var cameras: [CameraSlot] { rig.slots.filter { !$0.isDemo && !$0.isOffline } }
+    private var usbCameras: [USBCameraBrowser.Found] { USBCameraBrowser.shared.found }
+
+    /// The camera on the cable when Live View drives it (Remote Shooting mode).
+    private var usbSlot: CameraSlot? { rig.slots.first { $0.entry?.isUSB == true && !$0.isOffline } }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if cameras.isEmpty && !DemoMode.launched {
+                    if cameras.isEmpty && usbCameras.isEmpty && !DemoMode.launched {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No camera connected").font(.headline)
-                            Text("Connect a Canon or Sony camera in Live View, then come back here.")
+                            Text("Plug a Sony or Canon camera into the iPhone with a data cable (camera USB mode: MTP / transfer), or connect one over WiFi in Live View.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                             Button("Open Live View") {
@@ -37,23 +41,37 @@ struct MediaImportSheet: View {
                             NavigationLink {
                                 CardImportView(source: .camera(slot)) { dismiss() }
                             } label: {
-                                cameraRow(slot.title, slot.entry?.detail ?? "", brand: slot.entry?.cameraBrand, fullCard: true)
+                                cameraRow(slot.title, slot.entry?.detail ?? "", brand: slot.entry?.cameraBrand, tag: .fullCard)
                             }
                         } else {
-                            cameraRow(slot.title, slot.entry?.detail ?? "", brand: slot.entry?.cameraBrand, fullCard: false)
+                            cameraRow(slot.title, slot.entry?.detail ?? "", brand: slot.entry?.cameraBrand, tag: .newShots)
+                        }
+                    }
+                    ForEach(usbCameras) { found in
+                        if let slot = usbSlot, slot.model.canBrowseCard {
+                            // Its Live View transport reads the card itself (row above).
+                            EmptyView()
+                        } else if usbSlot != nil {
+                            cameraRow(found.name, "USB cable · in Live View (Remote Shooting)", brand: found.brand, tag: .remote)
+                        } else if let source = CardSource.usb(found) {
+                            NavigationLink {
+                                CardImportView(source: source) { dismiss() }
+                            } label: {
+                                cameraRow(found.name, "\(found.brand?.rawValue ?? "Camera") · USB cable", brand: found.brand, tag: .fullCard)
+                            }
                         }
                     }
                     if DemoMode.launched {
                         NavigationLink {
                             CardImportView(source: .demo) { dismiss() }
                         } label: {
-                            cameraRow("ILCE-7M4", "Demo camera · card", brand: .sony, fullCard: true)
+                            cameraRow("ILCE-7M4", "Demo camera · card", brand: .sony, tag: .fullCard)
                         }
                     }
                 } header: {
                     Text("Connected cameras")
                 } footer: {
-                    Text("Full card: browse everything on the card and pick. New shots: only photos taken while connected (Sony over WiFi). Thumbnails are for browsing; only what you pick is saved.")
+                    Text("Full card: browse everything on the card and pick. New shots: only photos taken while connected (Sony over WiFi). Remote: the cable is in Remote Shooting mode for Live View; set the camera's USB mode to MTP to read its card. Thumbnails are for browsing; only what you pick is saved.")
                 }
 
                 // Canon sends review-size JPEGs after each shot; its originals come from the card above.
@@ -92,6 +110,7 @@ struct MediaImportSheet: View {
                     Text("Camera switched off? Import with Sony Creators' App or Canon Camera Connect first, then pick the photos here. Geopix can't wake a switched-off camera.")
                 }
             }
+            .task { if USBCameraBrowser.isAllowed { USBCameraBrowser.shared.start() } }
             .navigationTitle("Import from")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -107,7 +126,13 @@ struct MediaImportSheet: View {
         }
     }
 
-    private func cameraRow(_ title: String, _ detail: String, brand: CameraBrand?, fullCard: Bool) -> some View {
+    enum Tag {
+        case fullCard, newShots, remote
+        var text: String { self == .fullCard ? "Full card" : (self == .newShots ? "New shots" : "Remote") }
+        var color: Color { self == .fullCard ? .green : (self == .newShots ? .orange : .gray) }
+    }
+
+    private func cameraRow(_ title: String, _ detail: String, brand: CameraBrand?, tag: Tag) -> some View {
         HStack(spacing: 12) {
             Text(String((brand?.rawValue ?? "?").prefix(1)))
                 .font(.headline)
@@ -119,12 +144,12 @@ struct MediaImportSheet: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text(fullCard ? "Full card" : "New shots")
+            Text(tag.text)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(fullCard ? Color.green : Color.orange)
+                .foregroundStyle(tag.color)
                 .frame(width: 76)
                 .padding(.vertical, 3)
-                .background((fullCard ? Color.green : Color.orange).opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                .background(tag.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
         }
         .accessibilityElement(children: .combine)
     }
