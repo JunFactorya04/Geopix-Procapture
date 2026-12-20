@@ -26,6 +26,16 @@ struct MediaDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(shot?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // Edit up top as in Photos: the action row can sit under the tab bar until scrolled.
+            if shot != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Edit") { editing = true }
+                        .accessibilityIdentifier("Edit photo")
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $editing) { PhotoEditorView(shotID: shotID) }
     }
 
     private func content(_ shot: MediaShot) -> some View {
@@ -112,7 +122,7 @@ struct MediaDetailView: View {
                     } label: {
                         action("Edit", "slider.horizontal.3")
                     }
-                    .accessibilityLabel("Edit")
+                    .accessibilityLabel("Edit in editor")
                     Button {
                         Task {
                             do {
@@ -138,7 +148,6 @@ struct MediaDetailView: View {
             .padding(.bottom, 24)
         }
         .task(id: "\(shot.previewFile?.storedName ?? "")\(shot.edit.map { "\($0.hashValue)" } ?? "")") { await load(shot) }
-        .fullScreenCover(isPresented: $editing) { PhotoEditorView(shotID: shot.id) }
         .overlay(alignment: .bottom) {
             if let note {
                 Text(note)

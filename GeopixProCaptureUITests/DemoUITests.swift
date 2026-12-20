@@ -46,7 +46,7 @@ final class DemoUITests: XCTestCase {
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01284'")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 10))
         tile.tap()
-        let edit = app.buttons["Edit"]
+        let edit = app.buttons["Edit photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5), "detail offers Edit")
         edit.tap()
         let look = app.buttons["Japan Daylight"]
