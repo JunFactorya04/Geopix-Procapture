@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
 /// Done keeps the recipe, Export writes a new copy into the library.
 struct PhotoEditorView: View {
-    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", color = "Color", trim = "Trim", export = "Export" }
+    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", color = "Color", frame = "Frame", trim = "Trim", export = "Export" }
 
     let shotID: MediaShot.ID
     private let library = MediaLibrary.shared
@@ -58,6 +58,14 @@ struct PhotoEditorView: View {
     @State private var videoOptions = VideoExportOptions()
     @State private var progress = 0.0
     @State private var exportJob: Task<Void, Never>?
+    // Frame and signature
+    enum FramePart: String, CaseIterable { case frame = "Style", signature = "Signature" }
+    @State private var framePart = FramePart(rawValue: UserDefaults.standard.string(forKey: "demoFramePart") ?? "") ?? .frame
+    @State private var framed: UIImage?
+    @State private var frameGeneration = 0
+    @State private var signature = SignatureInfo()
+    @State private var logoImage: UIImage?
+    @State private var choosingLogo = false
 
     init(shotID: MediaShot.ID, tab: Tab = .looks) {
         self.shotID = shotID
@@ -67,7 +75,7 @@ struct PhotoEditorView: View {
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
-    private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .export] }
+    private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .frame, .export] }
     private static let panelHeight: CGFloat = 236
 
     var body: some View {
@@ -87,6 +95,7 @@ struct PhotoEditorView: View {
                 case .adjust: adjustPanel
                 case .color: colorPanel
                 case .trim: trimPanel
+                case .frame: framePanel
                 case .export: if isVideo { videoExportPanel } else { exportPanel }
                 }
             }
@@ -94,6 +103,12 @@ struct PhotoEditorView: View {
         }
         .background(Color(.systemGroupedBackground))
         .task { await start() }
+        .onChange(of: options.frame) { _, new in
+            new.save()
+            renderFrame()
+        }
+        .onChange(of: options.size) { _, _ in renderFrame() }
+        .onChange(of: after) { _, _ in renderFrame() }
         .onChange(of: recipe) { old, new in
             if old.useRaw != new.useRaw, !isVideo { Task { await loadBase() } } else { render() }
         }
@@ -196,6 +211,12 @@ struct PhotoEditorView: View {
                                 .padding(8)
                         }
                     }
+            } else if options.frame.isActive, let framed {
+                Image(uiImage: framed)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(6)
+                    .accessibilityLabel("Photo with frame")
             } else if let after {
                 if compare, let before {
                     BeforeAfterView(before: before, after: after, split: $split,
@@ -433,6 +454,151 @@ struct PhotoEditorView: View {
         guard snapped != recipe[keyPath: kp] else { return }
         if !dragging { push(); dragging = true }
         recipe[keyPath: kp] = snapped
+    }
+
+    // MARK: Frame and signature
+
+    private var framePanel: some View {
+        VStack(spacing: 8) {
+            Picker("Part", selection: $framePart) {
+                ForEach(FramePart.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            if framePart == .frame { frameControls } else { signatureControls }
+        }
+        .fileImporter(isPresented: $choosingLogo, allowedContentTypes: [.png, .image]) { result in
+            guard case .success(let url) = result else { return }
+            if FrameOptions.saveLogo(from: url) {
+                logoImage = FrameOptions.loadLogo().map(UIImage.init(cgImage:))
+                options.frame.mark = .logo
+                renderFrame()
+            } else {
+                note = "That file isn't an image"
+            }
+        }
+    }
+
+    private var frameControls: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Picker("Style", selection: $options.frame.style) {
+                    ForEach(FrameOptions.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Paper", selection: $options.frame.paper) {
+                    ForEach(FrameOptions.Paper.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(options.frame.style == .none)
+            }
+            .padding(.horizontal, 12)
+            if options.frame.style == .float3D {
+                HStack(spacing: 10) {
+                    Text("Backdrop")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 62, alignment: .leading)
+                    Picker("Backdrop", selection: $options.frame.backdrop) {
+                        ForEach(FrameOptions.Backdrop.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(.horizontal, 16)
+            }
+            frameSlider("Border", $options.frame.border, 0.01...0.12, text: "\(Int((options.frame.border * 100).rounded()))%")
+                .disabled(options.frame.style == .none)
+                .opacity(options.frame.style == .none ? 0.4 : 1)
+            if options.frame.style == .float3D {
+                frameSlider("Shadow", $options.frame.shadow, 0...1, text: "\(Int((options.frame.shadow * 100).rounded()))")
+                frameSlider("Turn", $options.frame.tilt, -1...1, text: String(format: "%+.0f", options.frame.tilt * 100))
+            }
+            Text(options.size.hasShape ? "Shape from Export: \(options.size.rawValue)" : "Pick Story or 4:5 in Export for a fixed shape.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private var signatureControls: some View {
+        VStack(spacing: 6) {
+            Picker("Signature", selection: $options.frame.mark) {
+                ForEach(FrameOptions.Mark.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            Group {
+                switch options.frame.mark {
+                case .off:
+                    Text("Camera writes the model, lens and exposure from the photo's EXIF.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .exif:
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(signature.camera.isEmpty ? "No camera in EXIF" : signature.camera).font(.subheadline.weight(.semibold))
+                        Text(signature.details.isEmpty ? "No exposure in EXIF" : signature.details).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                case .text:
+                    TextField("Signature", text: $options.frame.text)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                case .logo:
+                    HStack(spacing: 10) {
+                        if let logoImage {
+                            Image(uiImage: logoImage).resizable().scaledToFit()
+                                .frame(width: 64, height: 30)
+                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        Button(logoImage == nil ? "Choose PNG Logo…" : "Change Logo…") { choosingLogo = true }
+                            .buttonStyle(.bordered)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .frame(height: 34)
+            .padding(.horizontal, 12)
+            HStack(spacing: 4) {
+                ForEach(FrameOptions.Place.allCases, id: \.self) { place in
+                    let on = options.frame.place == place
+                    Button { options.frame.place = place } label: {
+                        Image(systemName: place.symbol)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .background(on ? Color.accentColor : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(place.label)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    if place == .stripRight { Divider().frame(height: 22).padding(.horizontal, 2) }
+                }
+            }
+            .padding(.horizontal, 12)
+            .disabled(options.frame.mark == .off)
+            frameSlider("Size", $options.frame.markSize, 0.015...0.08, text: "\(Int((options.frame.markSize * 1000).rounded()))")
+                .disabled(options.frame.mark == .off)
+            frameSlider("Opacity", $options.frame.markOpacity, 0.1...1, text: "\(Int((options.frame.markOpacity * 100).rounded()))%")
+                .disabled(options.frame.mark == .off)
+        }
+    }
+
+    private func frameSlider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, text: String) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 62, alignment: .leading)
+            Slider(value: value, in: range)
+                .accessibilityLabel(title)
+            Text(text)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .frame(width: 42, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 30)
     }
 
     // MARK: Export
@@ -873,6 +1039,22 @@ struct PhotoEditorView: View {
         }
         initial = r
         recipe = r
+        if !shot.isVideo {
+            var frame = FrameOptions.load()
+            if DemoMode.launched, let demo = UserDefaults.standard.string(forKey: "demoFrame") {
+                frame = FrameOptions()
+                frame.style = demo == "Border" ? .border : .float3D
+                frame.mark = demo == "Border" ? .text : .exif
+                frame.text = "© Geopix Studio"
+                frame.tilt = demo == "Border" ? 0 : 0.35
+                options.size = demo == "Border" ? .instagram : .story
+            }
+            options.frame = frame
+            let meta = library.url(of: shot.files.first { !$0.isRaw } ?? shot.files[0])
+            signature = await Task.detached(priority: .utility) { SignatureInfo.read(meta) }.value
+            if signature.camera.isEmpty { signature.camera = shot.camera }
+            logoImage = FrameOptions.loadLogo().map(UIImage.init(cgImage:))
+        }
         if shot.isVideo { await loadVideo() } else { await loadBase() }
     }
 
@@ -918,6 +1100,27 @@ struct PhotoEditorView: View {
             }.value
             guard g == generation, let image else { return }
             after = image
+        }
+    }
+
+    /// The preview with its frame and signature (same renderer as the export, at preview size).
+    private func renderFrame() {
+        guard !isVideo, options.frame.isActive, let cg = after?.cgImage else {
+            framed = nil
+            return
+        }
+        frameGeneration += 1
+        let g = frameGeneration
+        let o = options.frame
+        let info = signature
+        let logo = logoImage?.cgImage
+        let shape = options.size.hasShape ? options.size.box : nil
+        Task {
+            let image = await Task.detached(priority: .userInitiated) {
+                FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))
+            }.value
+            guard g == frameGeneration else { return }
+            framed = image
         }
     }
 

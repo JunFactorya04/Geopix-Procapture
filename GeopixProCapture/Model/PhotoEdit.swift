@@ -622,6 +622,8 @@ struct ExportOptions: Equatable {
     var format = Format.jpeg
     var removeLocation = true
     var alsoToPhotos = false
+    /// Border / 3D card and signature (none by default).
+    var frame = FrameOptions()
 }
 
 enum PhotoExporter {
@@ -654,9 +656,29 @@ enum PhotoExporter {
     static func write(source: URL, raw: Bool, metadataFrom: URL, recipe: PhotoRecipe, cube: LUTCube?,
                                   options: ExportOptions, to dest: URL) throws {
         guard let input = PhotoRenderer.source(source, raw: raw, maxPixels: nil) else { throw EditError.unreadable }
-        let edited = resize(PhotoRenderer.apply(recipe, to: input, cube: cube), options)
+        // With a frame the photo is only fitted (the frame gives the shape), then the framed
+        // picture is fitted to the chosen size.
+        var photoOptions = options
+        if options.frame.style != .none { photoOptions.fill = false }
+        let edited = resize(PhotoRenderer.apply(recipe, to: input, cube: cube), photoOptions)
         let normalized = edited.transformed(by: CGAffineTransform(translationX: -edited.extent.minX, y: -edited.extent.minY))
-        guard let cg = PhotoRenderer.cgImage(normalized) else { throw EditError.export }
+        guard var cg = PhotoRenderer.cgImage(normalized) else { throw EditError.export }
+        if options.frame.isActive {
+            let info = SignatureInfo.read(metadataFrom)
+            let logo = options.frame.mark == .logo ? FrameOptions.loadLogo() : nil
+            let shape = options.size.hasShape ? options.size.box : nil
+            guard let framed = FrameRenderer.compose(cg, options: options.frame, info: info, logo: logo, shape: shape) else { throw EditError.export }
+            cg = framed
+            if options.size.box != nil {
+                var fit = options
+                fit.fill = false
+                let scaled = resize(CIImage(cgImage: framed), fit)
+                if scaled.extent.size != CGSize(width: framed.width, height: framed.height),
+                   let small = PhotoRenderer.cgImage(scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))) {
+                    cg = small
+                }
+            }
+        }
         let type = options.format == .heif ? UTType.heic : UTType.jpeg
         guard let out = CGImageDestinationCreateWithURL(dest as CFURL, type.identifier as CFString, 1, nil) else { throw EditError.export }
         var props: [CFString: Any] = [:]
