@@ -15,6 +15,8 @@ struct MediaView: View {
     @State private var note: String?
     @State private var demoEditor: MediaShot.ID?
     @State private var demoDetail: MediaShot.ID?
+    @State private var showInbox = UserDefaults.standard.bool(forKey: "demoInboxOpen")
+    private let inbox = FTPInbox.shared
 
     private var shown: [MediaShot] {
         switch filter {
@@ -53,6 +55,13 @@ struct MediaView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
+
+                if inbox.isOn {
+                    Button { showInbox = true } label: { InboxStrip(inbox: inbox) }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal)
+                        .accessibilityIdentifier("Wi-Fi inbox")
+                }
 
                 if let transfer = library.transfer {
                     TransferStrip(transfer: transfer).padding(.horizontal)
@@ -105,6 +114,12 @@ struct MediaView: View {
         }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .sheet(isPresented: $showInbox) {
+            NavigationStack {
+                FTPInboxView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showInbox = false } } }
+            }
+        }
         .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
             if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
         }

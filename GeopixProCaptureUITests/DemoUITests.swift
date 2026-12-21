@@ -85,6 +85,25 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 60), "export adds a clip to Media")
     }
 
+    /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.
+    func testWiFiInboxStarts() {
+        app.tabBars.buttons["Media"].tap()
+        let importButton = app.buttons["Import photos"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 10))
+        importButton.tap()
+        let open = app.buttons["Open Wi-Fi inbox"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let toggle = app.switches["Inbox switch"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2121"].exists, "port to type on the camera")
+        XCTAssertTrue(app.staticTexts["geopix"].exists, "user to type on the camera")
+        // The switch's own control sits at the trailing edge.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let waiting = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Waiting for the camera'")).firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "server listening")
+    }
+
     func testDeviceScreenOffersLeavingTheDemo() {
         app.tabBars.buttons["Device"].tap()
         let leave = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Leave demo'")).firstMatch
