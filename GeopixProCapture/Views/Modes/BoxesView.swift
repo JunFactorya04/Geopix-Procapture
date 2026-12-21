@@ -11,7 +11,7 @@ struct BoxesView: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Add a box").font(.headline)
-                    Text("On the other box: CONNECT › Multi Box › Join hub ON (older firmware: CONNECT › Phone Link or Setting › Box Link), and stay on that screen. Then search here and press OK on that box.")
+                    Text("On the other box: CONNECT › Multi Box › Join hub ON (older firmware: CONNECT › Phone Link or Setting › Box Link), and stay on that screen. This page searches when it opens; press OK on that box after Add.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Button {
                         store.act("bl.scan", box: 0)
@@ -79,6 +79,10 @@ struct BoxesView: View {
         .animation(.snappy, value: hub.scanResults.count)
         .animation(.snappy, value: hub.members.count)
         .navigationTitle("Boxes")
+        // Opening the page searches once by itself (Search stays for another try).
+        .task {
+            if store.isLive, !store.hub.scanning { store.act("bl.scan", box: 0) }
+        }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { StatusCluster() } }
         .alert("Remove box \(removeSlot?.label ?? "")? It can be added again later.",
                isPresented: Binding(get: { removeSlot != nil }, set: { if !$0 { removeSlot = nil } })) {
