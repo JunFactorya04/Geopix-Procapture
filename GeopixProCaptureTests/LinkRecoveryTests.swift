@@ -1,3 +1,4 @@
+import CoreBluetooth
 import XCTest
 import UIKit
 @testable import GeopixProCapture
@@ -126,5 +127,21 @@ final class SonyShotInfoTests: XCTestCase {
     func testBigRawGetsMoreTime() {
         XCTAssertEqual(SonyPTPTransport.shotTimeout(bytes: 2_000_000), 20)
         XCTAssertGreaterThan(SonyPTPTransport.shotTimeout(bytes: 45_000_000), 80)
+    }
+}
+
+final class BLEPairingTests: XCTestCase {
+    /// Only an authentication error makes the app forget a paired box; a dropped link must not.
+    func testOnlyAuthErrorsForgetTheBox() {
+        XCTAssertTrue(BLELink.isAuthError(CBATTError(.insufficientAuthentication)))
+        XCTAssertTrue(BLELink.isAuthError(CBATTError(.insufficientEncryption)))
+        XCTAssertFalse(BLELink.isAuthError(CBATTError(.unlikelyError)))
+        XCTAssertFalse(BLELink.isAuthError(CBError(.connectionTimeout)))
+        XCTAssertFalse(BLELink.isAuthError(nil))
+    }
+
+    func testCodeWindowOutlastsBoxCode() {
+        XCTAssertGreaterThanOrEqual(BLELink.codeTimeout, 30)
+        XCTAssertEqual(BLELink.pairingRetries, 30)
     }
 }

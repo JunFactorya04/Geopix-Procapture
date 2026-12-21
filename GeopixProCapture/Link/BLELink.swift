@@ -57,6 +57,10 @@ final class BLELink: NSObject {
     @ObservationIgnored private var incoming = Data()
     @ObservationIgnored private var notifyRetries = 0
     @ObservationIgnored private var returnPending = false
+    /// The pair sheet is showing (scanning stops while a box is being paired, the sheet stays).
+    @ObservationIgnored private var sheetOpen = false
+    /// Bumped by every pairing timer, so an older timer that fires late does nothing.
+    @ObservationIgnored private var pairTimerID = 0
 
     // MARK: Control
 
@@ -75,12 +79,26 @@ final class BLELink: NSObject {
         found = []
         pairError = nil
         isScanning = true
+        sheetOpen = true
         if radio == .on { beginScan() }
     }
 
-    func stopScan() {
+    /// Pairing from the sheet ended without a link: keep listing boxes (and the error) for another try.
+    func resumeScan() {
+        guard sheetOpen, !isScanning, !isOpen, connectingID == nil else { return }
+        isScanning = true
+        if radio == .on { beginScan() }
+    }
+
+    private func stopScanning() {
         isScanning = false
         central?.stopScan()
+    }
+
+    /// The pair sheet closed.
+    func stopScan() {
+        sheetOpen = false
+        stopScanning()
         // The pair sheet closed: now go back to the box this phone was paired with, if a
         // pairing with another box failed while the sheet was open.
         if returnPending {
@@ -91,27 +109,53 @@ final class BLELink: NSObject {
 
     func connect(_ id: UUID) {
         guard let central, let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
-        stopScan()
-        if let old = peripheral, old.identifier != id { central.cancelPeripheralConnection(old) }
+        stopScanning()
+        if let old = peripheral, old.identifier != id {
+            // Leave the old box first. Its own disconnect callback is ignored from now on
+            // (events only count for the box being used), so close the link here.
+            central.cancelPeripheralConnection(old)
+            rx = nil
+            tx = nil
+            info = nil
+            incoming.removeAll()
+            if isOpen { isOpen = false; onEvent?(.closed(reason: nil)) }
+        }
         // Remembered only once the box accepted the pairing code (linkReady), so a half-done
         // pairing never shows up as "paired" in the Device tab.
         attach(p)
         connectingID = id
         pairError = nil
         returnPending = false
+        notifyRetries = 0
+        verifyRetries = 0
         central.connect(p, options: nil)
         // A pending connect never times out; when pairing from the sheet, give up and say why.
+        startPairTimer(id, seconds: Self.connectTimeout)
+    }
+
+    /// Reaching the box. Typing the code gets its own, longer window once the link is up.
+    static let connectTimeout: Double = 25
+    /// Time to read the code on the box and type it (the box keeps a code about 30 s per try).
+    static let codeTimeout: Double = 60
+    /// While pairing, encrypted reads fail until the code is typed: retry every 2 s this often.
+    static let pairingRetries = Int(codeTimeout / 2)
+
+    private func startPairTimer(_ id: UUID, seconds: Double) {
+        pairTimerID += 1
+        let timer = pairTimerID
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.pairTimeout))
-            guard let self, self.connectingID == id, !self.isOpen else { return }
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.pairTimerID == timer, self.connectingID == id, !self.isOpen else { return }
             self.connectingID = nil
-            central.cancelPeripheralConnection(p)
+            if let p = self.peripheral, p.identifier == id { self.central?.cancelPeripheralConnection(p) }
             self.pairError = Self.pairHelp
             self.backToRemembered()
         }
     }
 
-    static let pairTimeout: Double = 25
+    /// Callbacks from a box other than the one in use (an old box leaving, or one iOS keeps
+    /// connected as a phone remote) must not touch this link.
+    private func isCurrent(_ p: CBPeripheral) -> Bool { p.identifier == peripheral?.identifier }
     static let pairHelp = "The box did not answer. Keep CONNECT › Connect to App open on the box and try again. "
         + "If the box was paired before (for example as a phone remote), open Settings › Bluetooth, "
         + "tap ⓘ next to GEOPIX, choose Forget This Device, then pair again here."
@@ -149,7 +193,7 @@ final class BLELink: NSObject {
     /// not quietly link box B again (and close the sheet as if A had paired).
     private func backToRemembered() {
         guard let id = rememberedID, peripheral?.identifier != id else { return }
-        if isScanning { returnPending = true; return }
+        if sheetOpen { returnPending = true; return }
         reconnectRemembered()
     }
 
@@ -223,10 +267,11 @@ final class BLELink: NSObject {
 
     /// Result of the encrypted read after subscribing. A cancelled or wrong passkey fails it:
     /// then the link is dropped instead of showing a box that sends nothing.
-    private func pairingChecked(_ peripheral: CBPeripheral, ok: Bool, reason: String?) {
+    private func pairingChecked(_ peripheral: CBPeripheral, ok: Bool, reason: String?, authFailed: Bool) {
+        let limit = connectingID != nil ? Self.pairingRetries : 1
         if ok {
             linkReady()
-        } else if verifyRetries < 1, let info, peripheral.state == .connected {
+        } else if verifyRetries < limit, let info, peripheral.state == .connected {
             // iOS can report the first read before its pairing finishes: ask once more.
             verifyRetries += 1
             Task { @MainActor [weak self] in
@@ -240,7 +285,8 @@ final class BLELink: NSObject {
             // Do not keep reconnecting (and prompting) on its own: a box that lost this phone's
             // bond is forgotten here; a new box was never remembered.
             connectingID = nil
-            if peripheral.identifier == rememberedID { remember(nil) }
+            // Only an authentication error means the box lost this phone's bond.
+            if authFailed, peripheral.identifier == rememberedID { remember(nil) }
             central?.cancelPeripheralConnection(peripheral)
             linkLost(reason ?? "Pairing failed")
             backToRemembered()
@@ -288,7 +334,9 @@ extension BLELink: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
         MainActor.assumeIsolated {
-            if let p = restored.first(where: { $0.identifier == rememberedID }) ?? restored.first {
+            // Only the remembered box: another restored box (for example one iOS keeps as a
+            // phone remote) is not ours to drive.
+            if let p = restored.first(where: { $0.identifier == rememberedID }) {
                 attach(p)
             }
         }
@@ -313,6 +361,10 @@ extension BLELink: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
+            if let id = connectingID, id == peripheral.identifier {
+                startPairTimer(id, seconds: Self.codeTimeout)
+            }
             peripheral.discoverServices([Self.serviceUUID])
         }
     }
@@ -320,6 +372,7 @@ extension BLELink: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let reason = error?.localizedDescription
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             connectingID = nil
             linkLost(reason)
         }
@@ -329,6 +382,7 @@ extension BLELink: CBCentralManagerDelegate {
                                     timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
         let reason = error?.localizedDescription
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             if isReconnecting {
                 rx = nil
                 tx = nil
@@ -345,6 +399,7 @@ extension BLELink: CBCentralManagerDelegate {
 extension BLELink: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             guard let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
                 linkLost(error?.localizedDescription ?? "This box has no Geopix Bluetooth service (update its firmware)")
                 return
@@ -355,6 +410,7 @@ extension BLELink: CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             rx = service.characteristics?.first { $0.uuid == Self.rxUUID }
             tx = service.characteristics?.first { $0.uuid == Self.txUUID }
             info = service.characteristics?.first { $0.uuid == Self.infoUUID }
@@ -371,12 +427,13 @@ extension BLELink: CBPeripheralDelegate {
         let failed = error != nil
         let isNotifying = characteristic.isNotifying
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             if !failed, isNotifying {
                 // Subscribing alone does not need pairing on the box, so it proves nothing.
                 // Read the encrypted info characteristic: it succeeds only once the passkey was
                 // accepted (or a bonded phone restored encryption).
                 if let info { peripheral.readValue(for: info) } else { linkReady() }
-            } else if notifyRetries < 3, let tx {
+            } else if notifyRetries < (connectingID != nil ? Self.pairingRetries : 3), let tx {
                 // Usually "insufficient authentication" while the pairing dialog is up: try again.
                 notifyRetries += 1
                 Task { @MainActor [weak self] in
@@ -395,13 +452,24 @@ extension BLELink: CBPeripheralDelegate {
         let uuid = characteristic.uuid
         let data = characteristic.value
         let reason = error?.localizedDescription
+        let authFailed = Self.isAuthError(error)
         MainActor.assumeIsolated {
+            guard isCurrent(peripheral) else { return }
             if uuid == Self.infoUUID {
-                pairingChecked(peripheral, ok: reason == nil, reason: reason)
+                pairingChecked(peripheral, ok: reason == nil, reason: reason, authFailed: authFailed)
                 return
             }
             guard reason == nil, let data, uuid == Self.txUUID, isOpen else { return }
             receive(data)
         }
+    }
+}
+
+extension BLELink {
+    /// Insufficient authentication or encryption: the box does not hold this phone's bond.
+    nonisolated static func isAuthError(_ error: Error?) -> Bool {
+        guard let error = error as? CBATTError else { return false }
+        return [.insufficientAuthentication, .insufficientEncryption, .insufficientEncryptionKeySize]
+            .contains(error.code)
     }
 }
