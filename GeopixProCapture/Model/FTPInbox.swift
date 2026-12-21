@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import UserNotifications
 
 /// The Wi-Fi inbox: an FTP server the camera's own "FTP Transfer" sends to. The person picks the
 /// shots on the camera (for example Protect + "Only Protected Img."), so everything that arrives is
@@ -45,6 +46,9 @@ final class FTPInbox {
     let user = "geopix"
     private(set) var password: String
     var isOn: Bool { state != .off }
+    /// The app went to the background while the inbox was on: the camera saw the link fail and
+    /// keeps those files as "failed" until they are sent again.
+    private(set) var pausedWhileAway = false
     var addedCount: Int { received.filter { $0.status == .added }.count }
 
     static let defaultPort: UInt16 = 2121
@@ -53,6 +57,8 @@ final class FTPInbox {
     @ObservationIgnored private var keptAwake = false
     @ObservationIgnored private var background: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var pauseTask: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var resumeOnActive = false
 
     init(library: MediaLibrary) {
         self.library = library
@@ -66,6 +72,9 @@ final class FTPInbox {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appBecameActive() }
+        })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.appEnteredBackground() }
         })
     }
 
@@ -86,6 +95,7 @@ final class FTPInbox {
         }
         server = s
         state = .starting
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         refreshAddresses()
         s.start()
         keepAwake(true)
@@ -95,6 +105,8 @@ final class FTPInbox {
         server?.stop()
         server = nil
         state = .off
+        pausedWhileAway = false
+        resumeOnActive = false
         incoming = nil
         keepAwake(false)
         endBackground()
@@ -111,12 +123,56 @@ final class FTPInbox {
 
     private func appBecameActive() {
         refreshAddresses()
-        // The listener does not survive a suspended app: open it again.
-        if server != nil {
+        endPause()
+        // Only after a real pause: Control Center or a notification banner also fire this, and
+        // restarting then would cut the camera off mid-transfer.
+        if resumeOnActive {
+            pausedWhileAway = true
+            resumeOnActive = false
             server?.stop()
             server = nil
             start()
         }
+    }
+
+    /// iOS suspends the app a few seconds after it leaves the screen, and a suspended app can't
+    /// answer the camera. Let a file in progress finish (iOS gives ~30 s), then close the link
+    /// cleanly and tell the person, rather than leave the camera talking to a frozen app.
+    private func appEnteredBackground() {
+        guard server != nil, !DemoMode.launched else { return }
+        pauseTask = UIApplication.shared.beginBackgroundTask(withName: "Wi-Fi inbox pause") { [weak self] in
+            MainActor.assumeIsolated { self?.pauseForBackground() }
+        }
+        let note = UNMutableNotificationContent()
+        note.title = "Wi-Fi Inbox paused"
+        note.body = "Open Geopix to keep receiving photos. Shots the camera marks as failed can be sent again."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "ftp-paused", content: note, trigger: nil))
+        Task { @MainActor [weak self] in
+            for _ in 0..<50 {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, UIApplication.shared.applicationState == .background else { return }
+                if self.incoming == nil { break }
+            }
+            guard let self, UIApplication.shared.applicationState == .background else { return }
+            self.pauseForBackground()
+        }
+    }
+
+    private func pauseForBackground() {
+        if server != nil {
+            server?.stop()
+            server = nil
+            incoming = nil
+            resumeOnActive = true
+        }
+        endBackground()
+        endPause()
+    }
+
+    private func endPause() {
+        guard pauseTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(pauseTask)
+        pauseTask = .invalid
     }
 
     // MARK: Events
@@ -151,6 +207,7 @@ final class FTPInbox {
             }
         case .received(let url, let name, let bytes):
             incoming = nil
+            pausedWhileAway = false
             Task { await accept(fileAt: url, name: name, bytes: bytes) }
         case .receiveFailed(let name):
             incoming = nil
@@ -172,7 +229,8 @@ final class FTPInbox {
         }
         received.insert(item, at: 0)
         if received.count > 300 { received.removeLast(received.count - 300) }
-        endBackground()
+        // The next file may already be arriving: keep its background time.
+        if incoming == nil { endBackground() }
     }
 
     /// "Sony ILCE-7M4" from the file's EXIF (JPEG, HEIF and the RAW formats ImageIO reads), named
