@@ -65,6 +65,17 @@ final class PhotoFrameTests: XCTestCase {
         XCTAssertGreaterThan(free.width, 600, "margin around the card")
     }
 
+    func testFloatOnPaperHasNoBorderAndTakesTheShape() throws {
+        var o = FrameOptions()
+        o.style = .floating
+        o.mark = .exif
+        let out = try XCTUnwrap(FrameRenderer.compose(photo(1000, 800), options: o, info: info, logo: nil,
+                                                      shape: CGSize(width: 1080, height: 1350)))
+        XCTAssertEqual(Double(out.width) / Double(out.height), 0.8, accuracy: 0.01)
+        let card = try XCTUnwrap(FrameRenderer.card(photo(1000, 800), o, info, nil))
+        XCTAssertEqual(card.width, 1000, "no paper border around the photo")
+    }
+
     func testBorderLetterboxesToShape() throws {
         var o = FrameOptions()
         o.style = .border

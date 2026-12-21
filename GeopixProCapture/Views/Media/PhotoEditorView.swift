@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import AVFoundation
 import AVKit
 import CoreImage
@@ -66,6 +67,7 @@ struct PhotoEditorView: View {
     @State private var signature = SignatureInfo()
     @State private var logoImage: UIImage?
     @State private var choosingLogo = false
+    @State private var pickedLogo: PhotosPickerItem?
 
     init(shotID: MediaShot.ID, tab: Tab = .looks) {
         self.shotID = shotID
@@ -467,6 +469,19 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 12)
             if framePart == .frame { frameControls } else { signatureControls }
         }
+        .onChange(of: pickedLogo) { _, item in
+            guard let item else { return }
+            Task {
+                pickedLogo = nil
+                if let data = try? await item.loadTransferable(type: Data.self), FrameOptions.saveLogo(data: data) {
+                    logoImage = FrameOptions.loadLogo().map(UIImage.init(cgImage:))
+                    options.frame.mark = .logo
+                    renderFrame()
+                } else {
+                    note = "Couldn't read that image"
+                }
+            }
+        }
         .fileImporter(isPresented: $choosingLogo, allowedContentTypes: [.png, .image]) { result in
             guard case .success(let url) = result else { return }
             if FrameOptions.saveLogo(from: url) {
@@ -480,36 +495,43 @@ struct PhotoEditorView: View {
     }
 
     private var frameControls: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Picker("Style", selection: $options.frame.style) {
-                    ForEach(FrameOptions.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+        let style = options.frame.style
+        let floats = style == .float3D || style == .floating
+        return VStack(spacing: 6) {
+            Picker("Style", selection: $options.frame.style) {
+                ForEach(FrameOptions.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            HStack(spacing: 10) {
+                Text("Paper")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                 Picker("Paper", selection: $options.frame.paper) {
                     ForEach(FrameOptions.Paper.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented)
-                .disabled(options.frame.style == .none)
-            }
-            .padding(.horizontal, 12)
-            if options.frame.style == .float3D {
-                HStack(spacing: 10) {
-                    Text("Backdrop")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 62, alignment: .leading)
+                .pickerStyle(.menu)
+                .fixedSize()
+                if style == .float3D {
                     Picker("Backdrop", selection: $options.frame.backdrop) {
                         ForEach(FrameOptions.Backdrop.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityLabel("Backdrop")
+                } else {
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
             }
-            frameSlider("Border", $options.frame.border, 0.01...0.12, text: "\(Int((options.frame.border * 100).rounded()))%")
-                .disabled(options.frame.style == .none)
-                .opacity(options.frame.style == .none ? 0.4 : 1)
-            if options.frame.style == .float3D {
+            .frame(height: 32)
+            .padding(.horizontal, 16)
+            .disabled(style == .none)
+            .opacity(style == .none ? 0.4 : 1)
+            if style != .floating {
+                frameSlider("Border", $options.frame.border, 0.01...0.12, text: "\(Int((options.frame.border * 100).rounded()))%")
+                    .disabled(style == .none)
+                    .opacity(style == .none ? 0.4 : 1)
+            }
+            if floats {
                 frameSlider("Shadow", $options.frame.shadow, 0...1, text: "\(Int((options.frame.shadow * 100).rounded()))")
                 frameSlider("Turn", $options.frame.tilt, -1...1, text: String(format: "%+.0f", options.frame.tilt * 100))
             }
@@ -552,8 +574,13 @@ struct PhotoEditorView: View {
                                 .frame(width: 64, height: 30)
                                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
                         }
-                        Button(logoImage == nil ? "Choose PNG Logo…" : "Change…") { choosingLogo = true }
-                            .buttonStyle(.bordered)
+                        PhotosPicker(selection: $pickedLogo, matching: .images, preferredItemEncoding: .current) {
+                            Text(logoImage == nil ? "Logo from Photos…" : "Change…")
+                        }
+                        .buttonStyle(.bordered)
+                        .contextMenu {
+                            Button("Choose from Files…") { choosingLogo = true }
+                        }
                         Picker("Logo color", selection: $options.frame.logoColor) {
                             ForEach(FrameOptions.LogoColor.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }

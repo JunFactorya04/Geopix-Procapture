@@ -3,12 +3,13 @@ import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Frame and signature added on export: a paper border (with a caption strip) or a "3D" card that
-/// floats with a shadow over a blurred copy of the photo, plus the camera's EXIF, a line of text or
+/// Frame and signature added on export: a paper border (with a caption strip), a "3D" card that
+/// floats with a shadow over a blurred copy of the photo, or "Float": the photo itself hovering
+/// over plain paper with a soft shadow (gallery look), plus the camera's EXIF, a line of text or
 /// the person's PNG logo, placed in the strip or on the photo. Sizes are fractions of the photo's
 /// short side, so the preview and the full-size export look the same.
 struct FrameOptions: Codable, Equatable {
-    enum Style: String, CaseIterable, Codable { case none = "None", border = "Border", float3D = "3D" }
+    enum Style: String, CaseIterable, Codable { case none = "None", border = "Border", float3D = "3D", floating = "Float" }
     enum Paper: String, CaseIterable, Codable {
         case white = "White", cream = "Cream", black = "Black"
         var color: UIColor {
@@ -132,6 +133,16 @@ struct FrameOptions: Codable, Equatable {
         return CGImageDestinationFinalize(out)
     }
 
+    /// Same, from image data (a PNG picked in iPhone Photos keeps its transparency).
+    @discardableResult
+    static func saveLogo(data: Data) -> Bool {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let out = CGImageDestinationCreateWithURL(logoURL as CFURL, UTType.png.identifier as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(out, cg, nil)
+        return CGImageDestinationFinalize(out)
+    }
+
     static func loadLogo() -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(logoURL as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -188,7 +199,11 @@ enum FrameRenderer {
             guard let shape else { return card }
             return letterbox(card, to: shape, color: o.paper.color)
         case .float3D:
-            return float(card, photo: photo, o, shape: shape)
+            return float(card, photo: photo, o, shape: shape, shadowRect: nil)
+        case .floating:
+            // The paper strip under the photo melts into the paper canvas: only the photo casts a shadow.
+            let rect = CGRect(x: 0, y: CGFloat(card.height - photo.height), width: CGFloat(photo.width), height: CGFloat(photo.height))
+            return float(card, photo: photo, o, shape: shape, shadowRect: rect)
         }
     }
 
@@ -196,7 +211,7 @@ enum FrameRenderer {
     static func card(_ photo: CGImage, _ o: FrameOptions, _ info: SignatureInfo, _ logo: CGImage?) -> CGImage? {
         let W = CGFloat(photo.width), H = CGFloat(photo.height), s = min(W, H)
         let framed = o.style != .none
-        let pad = framed ? (o.border * s).rounded() : 0
+        let pad = framed && o.style != .floating ? (o.border * s).rounded() : 0
         let textH = max(4, o.markSize * s)
         let hasMark = o.mark != .off && (o.mark != .logo || logo != nil) && (o.mark != .text || !o.text.isEmpty)
             && (o.mark != .exif || !info.camera.isEmpty || !info.details.isEmpty)
@@ -321,9 +336,11 @@ enum FrameRenderer {
 
     /// The card floating over a blurred, darkened copy of the photo, with a soft shadow and an
     /// optional turn (perspective).
-    private static func float(_ cardImage: CGImage, photo: CGImage, _ o: FrameOptions, shape: CGSize?) -> CGImage? {
+    /// `shadowRect`: the part of the card that casts the shadow (card pixels, bottom-left origin); nil = all of it.
+    private static func float(_ cardImage: CGImage, photo: CGImage, _ o: FrameOptions, shape: CGSize?, shadowRect: CGRect?) -> CGImage? {
         let cw = CGFloat(cardImage.width), ch = CGFloat(cardImage.height)
-        let margin: CGFloat = 0.09
+        let gallery = o.style == .floating
+        let margin: CGFloat = gallery ? 0.12 : 0.09
         var size = CGSize(width: cw / (1 - 2 * margin), height: ch / (1 - 2 * margin))
         if let shape {
             let a = shape.width / shape.height
@@ -335,22 +352,26 @@ enum FrameRenderer {
 
         // Backdrop.
         var back: CIImage
-        switch o.backdrop {
-        case .blur:
-            let p = CIImage(cgImage: photo)
-            let fill = max(size.width / p.extent.width, size.height / p.extent.height) * 1.1
-            let scaled = p.transformed(by: CGAffineTransform(scaleX: fill, y: fill))
-            let moved = scaled.transformed(by: CGAffineTransform(translationX: (size.width - scaled.extent.width) / 2,
-                                                                 y: (size.height - scaled.extent.height) / 2))
-            back = moved.clampedToExtent()
-                .applyingGaussianBlur(sigma: Double(longSide * 0.03))
-                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1.1])
-                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.75])
-                .cropped(to: canvas)
-        case .dark:
-            back = CIImage(color: CIColor(red: 0.11, green: 0.11, blue: 0.12)).cropped(to: canvas)
-        case .light:
-            back = CIImage(color: CIColor(red: 0.92, green: 0.92, blue: 0.91)).cropped(to: canvas)
+        if gallery {
+            back = CIImage(color: CIColor(color: o.paper.color)).cropped(to: canvas)
+        } else {
+            switch o.backdrop {
+            case .blur:
+                let p = CIImage(cgImage: photo)
+                let fill = max(size.width / p.extent.width, size.height / p.extent.height) * 1.1
+                let scaled = p.transformed(by: CGAffineTransform(scaleX: fill, y: fill))
+                let moved = scaled.transformed(by: CGAffineTransform(translationX: (size.width - scaled.extent.width) / 2,
+                                                                     y: (size.height - scaled.extent.height) / 2))
+                back = moved.clampedToExtent()
+                    .applyingGaussianBlur(sigma: Double(longSide * 0.03))
+                    .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -1.1])
+                    .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.75])
+                    .cropped(to: canvas)
+            case .dark:
+                back = CIImage(color: CIColor(red: 0.11, green: 0.11, blue: 0.12)).cropped(to: canvas)
+            case .light:
+                back = CIImage(color: CIColor(red: 0.92, green: 0.92, blue: 0.91)).cropped(to: canvas)
+            }
         }
 
         // Card placed in the middle, turned if asked.
@@ -377,9 +398,14 @@ enum FrameRenderer {
 
         var out = back
         if o.shadow > 0.01 {
-            let shade = turned(CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: CGFloat(min(1, o.shadow)) * 0.75)).cropped(to: rect))
-                .transformed(by: CGAffineTransform(translationX: 0, y: -longSide * 0.012))
-                .applyingGaussianBlur(sigma: Double(longSide * 0.012))
+            let caster = shadowRect.map { $0.offsetBy(dx: rect.minX, dy: rect.minY) } ?? rect
+            // On paper the shadow is lighter, longer and softer, like a print lifted off the wall.
+            let strength = CGFloat(min(1, o.shadow)) * (gallery ? 0.5 : 0.75)
+            let drop = longSide * (gallery ? 0.018 : 0.012)
+            let soft = longSide * (gallery ? 0.022 : 0.012)
+            let shade = turned(CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: strength)).cropped(to: caster))
+                .transformed(by: CGAffineTransform(translationX: 0, y: -drop))
+                .applyingGaussianBlur(sigma: Double(soft))
             out = shade.composited(over: out)
         }
         out = card.composited(over: out).cropped(to: canvas)
