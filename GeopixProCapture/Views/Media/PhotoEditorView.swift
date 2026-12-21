@@ -535,7 +535,7 @@ struct PhotoEditorView: View {
                 frameSlider("Shadow", $options.frame.shadow, 0...1, text: "\(Int((options.frame.shadow * 100).rounded()))")
                 frameSlider("Turn", $options.frame.tilt, -1...1, text: String(format: "%+.0f", options.frame.tilt * 100))
             }
-            Text(options.size.hasShape ? "Shape from Export: \(options.size.rawValue)" : "Pick Story or 4:5 in Export for a fixed shape.")
+            Text(options.size.hasShape ? "Shape from Export: \(options.size.rawValue)" : "Pick a size in Export (Auto: 4:5 or 16:9) for a fixed shape.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1074,11 +1074,11 @@ struct PhotoEditorView: View {
             var frame = FrameOptions.load()
             if DemoMode.launched, let demo = UserDefaults.standard.string(forKey: "demoFrame") {
                 frame = FrameOptions()
-                frame.style = demo == "Border" ? .border : .float3D
+                frame.style = demo == "Border" ? .border : (demo == "Float" ? .floating : .float3D)
                 frame.mark = demo == "Border" ? .text : .exif
                 frame.text = "© Geopix Studio"
-                frame.tilt = demo == "Border" ? 0 : 0.35
-                options.size = demo == "Border" ? .instagram : .story
+                frame.tilt = demo == "3D" ? 0.35 : 0
+                options.size = demo == "Border" ? .instagram : (demo == "Float" ? .auto : .story)
             }
             options.frame = frame
             let meta = library.url(of: shot.files.first { !$0.isRaw } ?? shot.files[0])
@@ -1145,7 +1145,7 @@ struct PhotoEditorView: View {
         let o = options.frame
         let info = signature
         let logo = logoImage?.cgImage
-        let shape = options.size.hasShape ? options.size.box : nil
+        let shape = options.size.hasShape ? options.size.box(for: after?.size ?? .zero) : nil
         Task {
             let image = await Task.detached(priority: .userInitiated) {
                 FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))

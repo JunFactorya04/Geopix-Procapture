@@ -600,16 +600,21 @@ enum PhotoRenderer {
 
 struct ExportOptions: Equatable {
     enum Size: String, CaseIterable, Identifiable {
-        case full = "Full", facebook = "Facebook 2048", instagram = "Instagram 4:5", square = "Square", story = "Story 9:16"
+        case full = "Full", auto = "Auto 4:5 / 16:9", facebook = "Facebook 2048", instagram = "Instagram 4:5",
+             square = "Square", story = "Story 9:16", wide = "16:9", instagramWide = "Instagram 1.91:1"
         var id: String { rawValue }
-        /// Target box in pixels (nil = keep size).
-        var box: CGSize? {
+        /// Target box in pixels for a photo of `photo` size (nil = keep size). Auto: portrait and
+        /// square photos get 4:5, landscape ones 16:9.
+        func box(for photo: CGSize) -> CGSize? {
             switch self {
             case .full: return nil
+            case .auto: return photo.width > photo.height * 1.05 ? CGSize(width: 1920, height: 1080) : CGSize(width: 1080, height: 1350)
             case .facebook: return CGSize(width: 2048, height: 2048)
             case .instagram: return CGSize(width: 1080, height: 1350)
             case .square: return CGSize(width: 1080, height: 1080)
             case .story: return CGSize(width: 1080, height: 1920)
+            case .wide: return CGSize(width: 1920, height: 1080)
+            case .instagramWide: return CGSize(width: 1080, height: 566)
             }
         }
         /// Fixed shape that Fill crops to.
@@ -629,7 +634,7 @@ struct ExportOptions: Equatable {
 enum PhotoExporter {
     /// Fits (or, for a fixed shape, crops to fill) the target box. Never enlarges.
     static func resize(_ image: CIImage, _ options: ExportOptions) -> CIImage {
-        guard let box = options.size.box else { return image }
+        guard let box = options.size.box(for: image.extent.size) else { return image }
         var img = image
         let e = img.extent
         if options.fill, options.size.hasShape {
@@ -666,10 +671,10 @@ enum PhotoExporter {
         if options.frame.isActive {
             let info = SignatureInfo.read(metadataFrom)
             let logo = options.frame.mark == .logo ? FrameOptions.loadLogo() : nil
-            let shape = options.size.hasShape ? options.size.box : nil
+            let shape = options.size.hasShape ? options.size.box(for: CGSize(width: cg.width, height: cg.height)) : nil
             guard let framed = FrameRenderer.compose(cg, options: options.frame, info: info, logo: logo, shape: shape) else { throw EditError.export }
             cg = framed
-            if options.size.box != nil {
+            if options.size != .full {
                 var fit = options
                 fit.fill = false
                 let scaled = resize(CIImage(cgImage: framed), fit)

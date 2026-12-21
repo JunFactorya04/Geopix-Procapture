@@ -121,6 +121,18 @@ final class PhotoFrameTests: XCTestCase {
         XCTAssertGreaterThan(brightest(white), 200, "logo drawn in white")
     }
 
+    func testAutoSizeFollowsThePhoto() {
+        XCTAssertEqual(ExportOptions.Size.auto.box(for: CGSize(width: 4000, height: 6000)), CGSize(width: 1080, height: 1350), "portrait: 4:5")
+        XCTAssertEqual(ExportOptions.Size.auto.box(for: CGSize(width: 6000, height: 4000)), CGSize(width: 1920, height: 1080), "landscape: 16:9")
+        XCTAssertEqual(ExportOptions.Size.auto.box(for: CGSize(width: 1000, height: 1000)), CGSize(width: 1080, height: 1350), "square: 4:5")
+        XCTAssertNil(ExportOptions.Size.full.box(for: CGSize(width: 10, height: 10)))
+        var o = FrameOptions()
+        o.style = .floating
+        let wide = FrameRenderer.compose(photo(1200, 800), options: o, info: info, logo: nil,
+                                         shape: ExportOptions.Size.auto.box(for: CGSize(width: 1200, height: 800)))
+        XCTAssertEqual(Double(wide!.width) / Double(wide!.height), 16.0 / 9.0, accuracy: 0.01)
+    }
+
     func testOptionsDecodeFromOlderOrPartialData() throws {
         let o = try JSONDecoder().decode(FrameOptions.self, from: Data(#"{"style":"3D","markSize":0.05}"#.utf8))
         XCTAssertEqual(o.style, .float3D)
