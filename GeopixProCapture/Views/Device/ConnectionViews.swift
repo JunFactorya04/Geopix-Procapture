@@ -116,13 +116,15 @@ struct BluetoothPairSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The box tapped here; the sheet closes only when that box links, not another one.
     @State private var tapped: UUID?
+    /// A box tapped while another one is linked: asks before leaving the linked box.
+    @State private var switchTo: BLELink.Found?
 
     var body: some View {
         let ble = store.ble
         NavigationStack {
             List {
                 Section {
-                    Label("On the box, open CONNECT › Connect to App. When iOS asks, type the 6-digit code shown on the box.",
+                    Label("Tap a box: it shows a 6-digit code, type it when iOS asks. A box paired before links without a code.",
                           systemImage: "info.circle")
                         .font(.subheadline)
                 }
@@ -136,11 +138,25 @@ struct BluetoothPairSheet: View {
                     }
                     ForEach(ble.found) { item in
                         Button {
-                            tapped = item.id
-                            ble.connect(item.id)
+                            if ble.isOpen, ble.rememberedID == item.id {
+                                dismiss()
+                            } else if ble.isOpen || ble.connectingID != nil {
+                                switchTo = item
+                            } else {
+                                pick(item.id)
+                            }
                         } label: {
                             HStack {
-                                Label(item.name, systemImage: "shippingbox")
+                                Label {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.name)
+                                        Text(ble.rememberedID == item.id ? "Paired" : "Tap to pair")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "shippingbox")
+                                }
                                 Spacer()
                                 if ble.connectingID == item.id {
                                     ProgressView()
@@ -169,12 +185,35 @@ struct BluetoothPairSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .confirmationDialog(switchTitle, isPresented: Binding(
+                get: { switchTo != nil }, set: { if !$0 { switchTo = nil } }
+            ), titleVisibility: .visible) {
+                if let item = switchTo {
+                    Button("Disconnect and connect \(item.name)") { pick(item.id) }
+                }
+                Button("Cancel", role: .cancel) { switchTo = nil }
+            } message: {
+                Text("The app talks to one box at a time. Other boxes join through it in Boxes.")
+            }
             .onAppear { ble.scan() }
             .onDisappear { ble.stopScan() }
+            .onChange(of: ble.connectingID) { _, id in if id == nil { ble.resumeScan() } }
             .onChange(of: ble.isOpen) { _, open in
                 if open, let tapped, ble.rememberedID == tapped { dismiss() }
             }
         }
+    }
+
+    private func pick(_ id: UUID) {
+        switchTo = nil
+        tapped = id
+        store.ble.connect(id)
+    }
+
+    private var switchTitle: String {
+        let ble = store.ble
+        let current = ble.found.first { $0.id == (ble.connectingID ?? ble.rememberedID) }?.name ?? "the current box"
+        return "Disconnect \(current)?"
     }
 }
 
