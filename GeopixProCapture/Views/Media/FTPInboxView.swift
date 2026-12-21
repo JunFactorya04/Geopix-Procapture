@@ -64,8 +64,9 @@ struct FTPInboxView: View {
                         step(1, "MENU › Network › Wi-Fi › Access Point Set.: join this iPhone's hotspot (or the same Wi-Fi).")
                         step(2, "MENU › Network › FTP Transfer › FTP Transfer Func. › Server Setting › Server 1: Host Name, Port, Secure Protocol Off, User Info Settings, Passive Mode On.")
                         step(3, "FTP Function: On. RAW+J Transfer Target: RAW+JPEG (or RAW).")
-                        step(4, "Lock the shots you want with the Protect key.")
-                        step(5, "FTP Transfer › Target Img (Protect): Only Protected Img. · Transfer Status: Only Non-transfer › OK.")
+                        step(4, "Send each shot as you lock it (firmware 6.00+): Auto FTP Transfer On · Auto FTP Target › Still Image: Protect Only. Then the Protect key sends it.")
+                        step(5, "Or later in one go: FTP Transfer › Target Img (Protect): Only Protected Img. · Transfer Status: Only Non-transfer › OK.")
+                        step(6, "One shot from playback: assign FTP Trans. (This Img.) to a custom key.")
                     }
                     .padding(.vertical, 4)
                 } label: {
