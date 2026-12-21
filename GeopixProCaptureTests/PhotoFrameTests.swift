@@ -12,6 +12,16 @@ final class PhotoFrameTests: XCTestCase {
         return ctx.makeImage()!
     }
 
+    /// Highest red value in the image.
+    private func brightest(_ image: CGImage) -> Int {
+        let w = image.width, h = image.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return stride(from: 0, to: px.count, by: 4).map { Int(px[$0]) }.max() ?? 0
+    }
+
     private let info = SignatureInfo(camera: "Sony ILCE-7M4", details: "35mm  ·  f/1.8  ·  1/250s  ·  ISO 100")
 
     func testNoFrameKeepsSizeAndDrawsSignature() throws {
@@ -84,6 +94,20 @@ final class PhotoFrameTests: XCTestCase {
         o.mark = .logo
         let noLogo = try XCTUnwrap(FrameRenderer.compose(photo(1000, 800), options: o, info: s, logo: nil))
         XCTAssertEqual(noLogo.height, 880, "no logo chosen: no strip")
+        // A white logo on the photo: the logo's pixels turn white, its transparency stays.
+        o.style = .none
+        o.place = .bottomRight
+        o.logoColor = .white
+        o.markSize = 0.08
+        let dark = { () -> CGImage in
+            let ctx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            return ctx.makeImage()!
+        }()
+        let white = try XCTUnwrap(FrameRenderer.compose(dark, options: o, info: s, logo: logo))
+        XCTAssertGreaterThan(brightest(white), 200, "logo drawn in white")
     }
 
     func testOptionsDecodeFromOlderOrPartialData() throws {

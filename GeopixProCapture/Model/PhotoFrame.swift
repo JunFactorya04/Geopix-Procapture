@@ -22,6 +22,8 @@ struct FrameOptions: Codable, Equatable {
     }
     enum Backdrop: String, CaseIterable, Codable { case blur = "Blur", dark = "Dark", light = "Light" }
     enum Mark: String, CaseIterable, Codable { case off = "Off", exif = "Camera", text = "Text", logo = "Logo" }
+    /// The logo's own colors, or one color (its transparency kept), so one PNG works on light and dark.
+    enum LogoColor: String, CaseIterable, Codable { case original = "Original", white = "White", black = "Black" }
     enum Place: String, CaseIterable, Codable {
         case stripLeft, stripCenter, stripRight, topLeft, topRight, bottomLeft, bottomRight
         /// In the frame's caption strip (below the photo); without a frame these sit on the photo's bottom.
@@ -72,6 +74,7 @@ struct FrameOptions: Codable, Equatable {
     /// Text height, of the photo's short side.
     var markSize = 0.032
     var markOpacity = 1.0
+    var logoColor = LogoColor.original
 
     var isActive: Bool { style != .none || mark != .off }
 
@@ -91,6 +94,7 @@ struct FrameOptions: Codable, Equatable {
         place = (try? c.decodeIfPresent(Place.self, forKey: .place)) ?? d.place
         markSize = (try? c.decodeIfPresent(Double.self, forKey: .markSize)) ?? d.markSize
         markOpacity = (try? c.decodeIfPresent(Double.self, forKey: .markOpacity)) ?? d.markOpacity
+        logoColor = (try? c.decodeIfPresent(LogoColor.self, forKey: .logoColor)) ?? d.logoColor
     }
 
     // MARK: Remembered between photos
@@ -263,8 +267,14 @@ enum FrameRenderer {
             guard let logo else { return Block(size: .zero) { _ in } }
             let h = textH * 1.8
             let w = h * CGFloat(logo.width) / CGFloat(max(1, logo.height))
+            let tint: UIColor? = o.logoColor == .white ? .white : (o.logoColor == .black ? UIColor(white: 0.08, alpha: 1) : nil)
             return Block(size: CGSize(width: w, height: h)) { p in
-                UIImage(cgImage: logo).draw(in: CGRect(x: p.x, y: p.y, width: w, height: h))
+                let r = CGRect(x: p.x, y: p.y, width: w, height: h)
+                if let tint {
+                    UIImage(cgImage: logo).withTintColor(tint, renderingMode: .alwaysTemplate).draw(in: r)
+                } else {
+                    UIImage(cgImage: logo).draw(in: r)
+                }
             }
         case .text, .off:
             let s = NSAttributedString(string: o.text, attributes: [

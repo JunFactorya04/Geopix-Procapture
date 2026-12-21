@@ -552,9 +552,13 @@ struct PhotoEditorView: View {
                                 .frame(width: 64, height: 30)
                                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
                         }
-                        Button(logoImage == nil ? "Choose PNG Logo…" : "Change Logo…") { choosingLogo = true }
+                        Button(logoImage == nil ? "Choose PNG Logo…" : "Change…") { choosingLogo = true }
                             .buttonStyle(.bordered)
-                        Spacer(minLength: 0)
+                        Picker("Logo color", selection: $options.frame.logoColor) {
+                            ForEach(FrameOptions.LogoColor.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(logoImage == nil)
                     }
                 }
             }
