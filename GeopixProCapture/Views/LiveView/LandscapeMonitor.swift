@@ -44,7 +44,10 @@ struct LandscapeMonitor: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear { OrientationLock.set(.landscape) }
-        .onDisappear { OrientationLock.set(.portrait) }
+        .onDisappear {
+            // Covered by the photo review (which restores landscape itself), not closed.
+            if !OrientationLock.reviewOpen { OrientationLock.set(.portrait) }
+        }
     }
 }
 
@@ -52,6 +55,8 @@ struct LandscapeMonitor: View {
 @MainActor
 enum OrientationLock {
     static var mask: UIInterfaceOrientationMask = .portrait
+    /// The photo review is up: it lets the phone turn either way and puts the old mask back on close.
+    static var reviewOpen = false
 
     static func set(_ newMask: UIInterfaceOrientationMask) {
         mask = newMask
@@ -115,7 +120,7 @@ private struct SingleLandscape: View {
                 Spacer(minLength: 0)
                 HStack(alignment: .bottom, spacing: 12) {
                     Spacer()
-                    LastShotButton(size: 40)
+                    LastShotButton(size: 40, hostOrientation: .landscape)
                     MonitorShutter()
                 }
                 .padding(.bottom, 8)
