@@ -73,7 +73,7 @@ struct FrameOptions: Codable, Equatable {
     var text = "Geopix"
     var place = Place.stripRight
     /// Text height, of the photo's short side.
-    var markSize = 0.032
+    var markSize = 0.04
     var markOpacity = 1.0
     var logoColor = LogoColor.original
 

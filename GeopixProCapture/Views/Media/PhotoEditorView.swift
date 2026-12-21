@@ -626,7 +626,7 @@ struct PhotoEditorView: View {
                 .accessibilityLabel(title)
             Text(text)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                .frame(width: 42, alignment: .trailing)
+                .frame(width: 50, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .frame(height: 30)

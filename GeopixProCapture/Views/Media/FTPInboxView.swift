@@ -36,7 +36,7 @@ struct FTPInboxView: View {
                         }
                     }
                 }
-                value("Port", "\(inbox.port)")
+                value("Port", String(inbox.port))
                 value("User", inbox.user)
                 LabeledContent("Password") {
                     HStack(spacing: 10) {
@@ -193,7 +193,7 @@ struct InboxStrip: View {
                 Text(inbox.incoming.map { "Receiving \($0.name)" } ?? "Wi-Fi inbox on")
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                Text(inbox.addresses.first.map { "\($0.ip) · port \(inbox.port)" } ?? "No network")
+                Text(inbox.addresses.first.map { "\($0.ip) · port \(String(inbox.port))" } ?? "No network")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
