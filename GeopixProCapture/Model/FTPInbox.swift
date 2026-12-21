@@ -175,14 +175,22 @@ final class FTPInbox {
         endBackground()
     }
 
-    /// "ILCE-7M4" from the file's EXIF (JPEG, HEIF and the RAW formats ImageIO reads).
+    /// "Sony ILCE-7M4" from the file's EXIF (JPEG, HEIF and the RAW formats ImageIO reads), named
+    /// like Live View names the camera, so its shots share one group and pair by file name.
     nonisolated static func cameraName(_ url: URL) -> String? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
               let model = (tiff[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !model.isEmpty else { return nil }
-        return model
+        return displayName(make: tiff[kCGImagePropertyTIFFMake] as? String, model: model)
+    }
+
+    /// ("SONY", "ILCE-7M4") → "Sony ILCE-7M4"; ("Canon", "Canon EOS R6m2") → "Canon EOS R6m2".
+    nonisolated static func displayName(make: String?, model: String) -> String {
+        guard let word = make?.split(separator: " ").first, !word.isEmpty else { return model }
+        let brand = word.prefix(1).uppercased() + word.dropFirst().lowercased()
+        return model.lowercased().contains(brand.lowercased()) ? model : "\(brand) \(model)"
     }
 
     // MARK: Addresses

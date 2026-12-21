@@ -110,6 +110,11 @@ final class FTPInboxTests: XCTestCase {
         XCTAssertEqual(FTPServer.parsePort("172,20,10,3,195,80")?.0, "172.20.10.3")
         XCTAssertEqual(FTPServer.parsePort("172,20,10,3,195,80")?.1, 50000)
         XCTAssertNil(FTPServer.parsePort("1,2,3"))
+        XCTAssertEqual(FTPInbox.displayName(make: "SONY", model: "ILCE-7M4"), "Sony ILCE-7M4")
+        XCTAssertEqual(FTPInbox.displayName(make: "Canon", model: "Canon EOS R6m2"), "Canon EOS R6m2")
+        XCTAssertEqual(FTPInbox.displayName(make: "NIKON CORPORATION", model: "NIKON Z 6_2"), "NIKON Z 6_2")
+        XCTAssertEqual(FTPInbox.displayName(make: "FUJIFILM", model: "X-T5"), "Fujifilm X-T5")
+        XCTAssertEqual(FTPInbox.displayName(make: nil, model: "X"), "X")
         XCTAssertNil(FTPServer.parsePort("300,2,3,4,5,6"))
         XCTAssertEqual(FTPServer.parseEPRT("|1|172.20.10.3|50123|")?.1, 50123)
     }
@@ -257,7 +262,7 @@ final class FTPInboxTests: XCTestCase {
             ctx.setFillColor(CGColor(red: 0.8, green: 0.5, blue: 0.2, alpha: 1))
             ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
             let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
-            CGImageDestinationAddImage(dest, ctx.makeImage()!, [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "ILCE-7M4"]] as CFDictionary)
+            CGImageDestinationAddImage(dest, ctx.makeImage()!, [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "SONY", kCGImagePropertyTIFFModel: "ILCE-7M4"]] as CFDictionary)
             XCTAssertTrue(CGImageDestinationFinalize(dest))
             return url
         }
@@ -273,7 +278,7 @@ final class FTPInboxTests: XCTestCase {
 
         XCTAssertEqual(library.shots.count, 1, "JPEG and RAW of one press are one shot")
         let shot = try XCTUnwrap(library.shots.first)
-        XCTAssertEqual(shot.camera, "ILCE-7M4")
+        XCTAssertEqual(shot.camera, "Sony ILCE-7M4", "named like Live View names it")
         XCTAssertEqual(shot.source, .ftp)
         XCTAssertEqual(shot.badge, "ARW+JPG")
         XCTAssertEqual(inbox.received.map(\.status), [.added, .added])
