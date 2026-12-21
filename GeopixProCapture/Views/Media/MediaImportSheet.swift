@@ -10,6 +10,7 @@ struct MediaImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picked: [PhotosPickerItem] = []
     @State private var openDemoCard = UserDefaults.standard.bool(forKey: "demoMediaCard")
+    @State private var openDemoInbox = UserDefaults.standard.bool(forKey: "demoInboxSteps")
     private let library = MediaLibrary.shared
 
     private var cameras: [CameraSlot] { rig.slots.filter { !$0.isDemo && !$0.isOffline } }
@@ -100,6 +101,26 @@ struct MediaImportSheet: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        FTPInboxView()
+                    } label: {
+                        HStack {
+                            Label("Wi-Fi Inbox (FTP)", systemImage: "wifi.circle")
+                            Spacer()
+                            Text(FTPInbox.shared.isOn ? "On" : "Off")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(FTPInbox.shared.isOn ? Color.green : Color.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                        }
+                    }
+                    .accessibilityIdentifier("Open Wi-Fi inbox")
+                } header: {
+                    Text("Camera sends over Wi-Fi")
+                } footer: {
+                    Text("For RAW files and older shots: the camera's FTP Transfer sends the shots you pick on the camera (for example the protected ones) straight into Media.")
+                }
+
+                Section {
                     PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()) {
                         Label("Photos and Videos from iPhone", systemImage: "photo.on.rectangle.angled")
                     }
@@ -117,6 +138,7 @@ struct MediaImportSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
             .navigationDestination(isPresented: $openDemoCard) { CardImportView(source: .demo) { dismiss() } }
+            .navigationDestination(isPresented: $openDemoInbox) { FTPInboxView() }
             .onChange(of: picked) { _, items in
                 guard !items.isEmpty else { return }
                 library.importPicked(items)

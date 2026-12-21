@@ -24,7 +24,7 @@ struct MediaFile: Codable, Hashable, Identifiable {
 
 /// One press of the shutter: usually a JPEG, a RAW or both (same name stem, same camera).
 struct MediaShot: Codable, Hashable, Identifiable {
-    enum Source: String, Codable { case camera, card, photos, demo, edited }
+    enum Source: String, Codable { case camera, card, photos, demo, edited, ftp }
 
     var id = UUID()
     /// Camera name as reported ("ILCE-7M4", "Canon EOS R6m2"), or "iPhone Photos".

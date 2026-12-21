@@ -65,6 +65,35 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 20), "export adds a copy to Media")
     }
 
+    /// Frame: a 3D card with the camera signature, then a framed copy is exported.
+    func testPhotoFrameAndSignatureExport() {
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01283'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.tap()
+        let edit = app.buttons["Edit photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        let frameTab = app.buttons["Frame"]
+        XCTAssertTrue(frameTab.waitForExistence(timeout: 10))
+        frameTab.tap()
+        let threeD = app.buttons["3D"]
+        XCTAssertTrue(threeD.waitForExistence(timeout: 5))
+        threeD.tap()
+        XCTAssertTrue(app.sliders["Turn"].waitForExistence(timeout: 5), "3D offers the turn")
+        app.buttons["Signature"].tap()
+        app.buttons["Camera"].tap()
+        XCTAssertTrue(app.buttons["Frame, right"].waitForExistence(timeout: 5), "positions to pick")
+        let framed = app.images["Photo with frame"]
+        XCTAssertTrue(framed.waitForExistence(timeout: 10), "preview shows the frame")
+        app.buttons["Export"].tap()
+        let export = app.buttons["Export copy"]
+        XCTAssertTrue(export.waitForExistence(timeout: 5))
+        export.tap()
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 30), "framed copy added to Media")
+    }
+
     /// The demo clip opens in the same editor with Trim, and Export writes a new clip.
     func testVideoEditorTrimExport() {
         app.tabBars.buttons["Media"].tap()
@@ -83,6 +112,28 @@ final class DemoUITests: XCTestCase {
         export.tap()
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 60), "export adds a clip to Media")
+    }
+
+    /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.
+    func testWiFiInboxStarts() {
+        app.tabBars.buttons["Media"].tap()
+        let importButton = app.buttons["Import photos"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 10))
+        importButton.tap()
+        let open = app.buttons["Open Wi-Fi inbox"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let toggle = app.switches["Inbox switch"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        // LabeledContent rows read as one element ("Port, 2121"), so match by content.
+        let port = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '2121' OR value CONTAINS '2121'")).firstMatch
+        XCTAssertTrue(port.waitForExistence(timeout: 5), "port to type on the camera")
+        let user = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'geopix' OR value CONTAINS 'geopix'")).firstMatch
+        XCTAssertTrue(user.exists, "user to type on the camera")
+        // The switch's own control sits at the trailing edge.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        let waiting = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Waiting for the camera'")).firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "server listening")
     }
 
     func testDeviceScreenOffersLeavingTheDemo() {

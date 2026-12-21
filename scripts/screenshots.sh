@@ -83,3 +83,9 @@ shot 36_media_card_protected light media ""   "AUTO SHOOT" -demoMediaImport YES 
 shot 37_editor_looks_dark    dark  media ""   "AUTO SHOOT" -demoEditor Looks
 shot 38_editor_color         light media ""   "AUTO SHOOT" -demoEditor Color
 shot 39_editor_video_trim    light media ""   "AUTO SHOOT" -demoEditor Trim
+shot 40_media_inbox_strip    light media ""   "AUTO SHOOT" -demoInbox YES
+shot 41_media_inbox          light media ""   "AUTO SHOOT" -demoInbox YES -demoInboxOpen YES
+shot 43_editor_frame_3d       light media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame 3D
+shot 45_editor_frame_float    light media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame Float
+shot 44_editor_signature      dark  media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame Border -demoFramePart Signature
+shot 42_media_inbox_steps    dark  media ""   "AUTO SHOOT" -demoInbox YES -demoMediaImport YES -demoInboxSteps YES
