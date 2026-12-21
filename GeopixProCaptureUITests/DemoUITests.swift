@@ -96,8 +96,11 @@ final class DemoUITests: XCTestCase {
         open.tap()
         let toggle = app.switches["Inbox switch"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["2121"].exists, "port to type on the camera")
-        XCTAssertTrue(app.staticTexts["geopix"].exists, "user to type on the camera")
+        // LabeledContent rows read as one element ("Port, 2121"), so match by content.
+        let port = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '2121' OR value CONTAINS '2121'")).firstMatch
+        XCTAssertTrue(port.waitForExistence(timeout: 5), "port to type on the camera")
+        let user = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'geopix' OR value CONTAINS 'geopix'")).firstMatch
+        XCTAssertTrue(user.exists, "user to type on the camera")
         // The switch's own control sits at the trailing edge.
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         let waiting = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Waiting for the camera'")).firstMatch
