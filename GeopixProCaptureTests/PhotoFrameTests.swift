@@ -97,6 +97,7 @@ final class PhotoFrameTests: XCTestCase {
 
         var o = FrameOptions()
         o.style = .border
+        o.border = 0.05
         o.mark = .logo
         o.place = .stripCenter
         let logo = photo(200, 80)
