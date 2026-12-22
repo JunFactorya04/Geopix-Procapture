@@ -47,6 +47,30 @@ final class MediaLibraryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.path), "the partial file is cleaned up")
     }
 
+    private func addCard(_ lib: MediaLibrary, _ data: Data, _ name: String, key: String, group: String) async throws -> MediaShot? {
+        let tmp = folder.appendingPathComponent(UUID().uuidString + ".partial")
+        try data.write(to: tmp)
+        return try await lib.add(fileAt: tmp, name: name, camera: "ILCE-7M4", source: .card, cardKey: key, cardGroup: group)
+    }
+
+    func testSameNameInAnotherSlotIsKeptAndIdenticalBytesAreNot() async throws {
+        let lib = MediaLibrary(folder: folder)
+        _ = try await addCard(lib, bytes(500), "DSC00001.JPG", key: "slot1", group: "DSC00001#1")
+        _ = try await addCard(lib, bytes(500, seed: 7), "DSC00001.JPG", key: "slot2", group: "DSC00001#2")
+        XCTAssertEqual(lib.shots.count, 2, "two different photos that share a name")
+        // The same photo again over another link.
+        _ = try await addCard(lib, bytes(500), "DSC00001.JPG", key: "usb", group: "DSC00001#3")
+        XCTAssertEqual(lib.shots.count, 2)
+    }
+
+    func testFileImportedBeforeCardKeysGetsItsKey() async throws {
+        let lib = MediaLibrary(folder: folder)
+        try await lib.add(data: bytes(500), name: "DSC00001.JPG", camera: "ILCE-7M4", source: .card)
+        _ = try await addCard(lib, bytes(500), "DSC00001.JPG", key: "slot1", group: "DSC00001#1")
+        XCTAssertEqual(lib.shots.count, 1)
+        XCTAssertEqual(lib.shots.first?.files.first?.cardKey, "slot1")
+    }
+
     func testDigestMatchesKnownSHA256() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("abc".utf8).write(to: url)

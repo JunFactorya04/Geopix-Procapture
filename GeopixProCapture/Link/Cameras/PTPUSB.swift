@@ -34,7 +34,7 @@ final class USBCameraBrowser {
         /// The entry the camera list and Live View use: host "usb" means "over the cable".
         var entry: CameraEntry? {
             guard let brand else { return nil }
-            return CameraEntry(brand: brand.rawValue, host: CameraEntry.usbHost, name: name)
+            return CameraEntry(brand: brand.rawValue, host: "usb:" + id, name: name)
         }
     }
 
@@ -65,18 +65,30 @@ final class USBCameraBrowser {
                 Task { @MainActor in
                     guard let self else { return }
                     CameraLog.add("USB authorization contents \(contents.rawValue) control \(control.rawValue)")
-                    self.status = control == .authorized ? "Plug in a camera" : "Allow camera control in Settings › Geopix"
+                    if contents != .authorized { self.status = "Allow camera content access in Settings › Geopix" }
+                    else if control != .authorized { self.status = "Control unavailable. Try USB photo transfer." }
+                    else { self.status = "Plug in a camera" }
                     self.browser.start()
                 }
             }
         }
     }
 
-    func device(id: String) -> ICCameraDevice? { devices[id] ?? devices.values.first }
+    func device(id: String) -> ICCameraDevice? { devices[id] }
+
+    func device(host: String, brand: CameraBrand) -> ICCameraDevice? {
+        let matches = found.filter { $0.brand == brand && (host == "usb" || host == "usb:" + $0.id) }
+        guard matches.count == 1, let id = matches.first?.id else { return nil }
+        return devices[id]
+    }
+
+    private func identity(_ device: ICDevice) -> String {
+        device.uuidString ?? "attached-\(ObjectIdentifier(device))"
+    }
 
     private func add(_ device: ICDevice) {
         guard let camera = device as? ICCameraDevice else { return }
-        let id = camera.uuidString ?? (camera.name ?? "camera")
+        let id = identity(camera)
         devices[id] = camera
         let item = Found(id: id, name: camera.name ?? "USB camera", vendorID: camera.usbVendorID)
         found.removeAll { $0.id == id }
@@ -86,7 +98,9 @@ final class USBCameraBrowser {
     }
 
     private func remove(_ device: ICDevice) {
-        let id = device.uuidString ?? (device.name ?? "camera")
+        let id = identity(device)
+        guard devices[id] === device else { return }
+        CardSource.detachUSB(id)
         devices[id] = nil
         found.removeAll { $0.id == id }
         status = found.isEmpty ? "Plug in a camera" : status
@@ -107,6 +121,7 @@ private final class BrowserRelay: NSObject, ICDeviceBrowserDelegate, @unchecked 
 actor PTPUSBClient {
     private let camera: CameraBox
     private let events = CameraEvents()
+    private var valid = false
     private var transactionID: UInt32 = 0
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -122,6 +137,9 @@ actor PTPUSBClient {
 
     func open() async throws {
         let device = camera.device
+        if device.hasOpenSession && device.delegate !== events {
+            throw PTPError.badPacket("USB in use. Close Media and reconnect the camera.")
+        }
         device.delegate = events
         if !device.hasOpenSession {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
@@ -132,12 +150,15 @@ actor PTPUSBClient {
         }
         // The camera lists its card first; PTP commands are accepted once it is ready (or after 6 s).
         await events.waitReady(seconds: 6)
+        guard device.hasOpenSession, device.delegate === events else { throw PTPError.closed }
+        valid = true
         CameraLog.add("USB session open: \(cameraName), PTP \(device.capabilities.contains(ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue) ? "yes" : "not reported")")
     }
 
     func close() {
+        valid = false
         let device = camera.device
-        guard device.hasOpenSession else { return }
+        guard device.hasOpenSession, device.delegate === events else { return }
         device.requestCloseSession(options: nil) { _ in }
     }
 
@@ -149,18 +170,27 @@ actor PTPUSBClient {
             busy = false
             if !waiters.isEmpty { waiters.removeFirst().resume() }
         }
+        try Task.checkCancellation()
+        guard valid, camera.device.hasOpenSession, camera.device.delegate === events else { throw PTPError.closed }
         transactionID &+= 1
         let command = Self.commandContainer(code, transaction: transactionID, params: params)
         let label = name.isEmpty ? String(format: "0x%04X", code) : name
         let box = camera
-        let result: (Data, Data) = try await withTimeout(timeout, label) {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, Data), Error>) in
-                box.device.requestSendPTPCommand(command, outData: dataOut) { data, response, error in
-                    if let error { c.resume(throwing: error) } else { c.resume(returning: (data, response)) }
+        let result: (Data, Data)
+        do {
+            result = try await withTimeout(timeout, label) {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, Data), Error>) in
+                    box.device.requestSendPTPCommand(command, outData: dataOut) { data, response, error in
+                        if let error { c.resume(throwing: error) } else { c.resume(returning: (data, response)) }
+                    }
                 }
             }
+        } catch {
+            if case PTPError.timeout = error { close() }
+            throw error
         }
         let r = Self.response(result.0, result.1)
+        guard r.code != 0 else { close(); throw PTPError.badPacket("Missing or invalid USB response") }
         CameraLog.step("USB \(label)", r.ok ? "OK" : String(format: "0x%04X, %d bytes", r.code, r.data.count))
         return r
     }
@@ -179,9 +209,12 @@ actor PTPUSBClient {
     /// ImageCaptureCore hands back the data phase and the response container; either order and a
     /// data phase with or without its own 12-byte header are accepted.
     static func response(_ a: Data, _ b: Data) -> PTPIPClient.Response {
-        func isResponse(_ d: Data) -> Bool { d.count >= 12 && d.le16(at: 4) == 3 }
+        func isResponse(_ d: Data) -> Bool {
+            d.count >= 12 && d.count <= 32 && d.count % 4 == 0 &&
+            d.le32(at: 0) == UInt32(d.count) && d.le16(at: 4) == 3
+        }
         let (resp, data) = isResponse(b) || !isResponse(a) ? (b, a) : (a, b)
-        let code = resp.count >= 8 ? (resp.le16(at: 6) ?? 0) : PTPIP.responseOK
+        let code = isResponse(resp) ? (resp.le16(at: 6) ?? 0) : 0
         var params: [UInt32] = []
         var o = 12
         while o + 4 <= resp.count { params.append(resp.le32(at: o) ?? 0); o += 4 }

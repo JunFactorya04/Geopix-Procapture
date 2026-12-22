@@ -347,8 +347,8 @@ final class CameraModel {
         let trimmed = host.trimmingCharacters(in: .whitespaces)
         CameraLog.add("Connect \(brand.rawValue) host \"\(trimmed)\"")
         switch brand {
-        case .canon where trimmed == CameraEntry.usbHost:
-            guard let device = USBCameraBrowser.shared.device(id: "") else {
+        case .canon where CameraEntry.cable(trimmed):
+            guard let device = USBCameraBrowser.shared.device(host: trimmed, brand: brand) else {
                 lastError = "No camera on the USB-C port. Plug in a data cable and turn the camera on (Wi-Fi off)."
                 return
             }
@@ -361,8 +361,8 @@ final class CameraModel {
             let t = CanonCCAPITransport(host: trimmed, model: self)
             transport = t
             t.start()
-        case .sony where trimmed == CameraEntry.usbHost:
-            guard let device = USBCameraBrowser.shared.device(id: "") else {
+        case .sony where CameraEntry.cable(trimmed):
+            guard let device = USBCameraBrowser.shared.device(host: trimmed, brand: brand) else {
                 lastError = "No camera on the USB-C port. Plug in the cable and set the camera's USB mode to Remote Shooting."
                 return
             }
@@ -562,7 +562,7 @@ final class CameraModel {
         }
         let health: LinkHealth = weak ? .weak : .good
         if linkHealth != health { linkHealth = health }
-        let cable = linkBrand == .sony && linkHost != CameraEntry.usbHost
+        let cable = linkBrand == .sony && !CameraEntry.cable(linkHost)
             && (weakSince.map { now.timeIntervalSince($0) > 6 } ?? false)
         if suggestCable != cable { suggestCable = cable }
     }

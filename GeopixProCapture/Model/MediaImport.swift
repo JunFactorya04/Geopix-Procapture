@@ -17,17 +17,55 @@ struct CardSource: Identifiable {
     let thumbnail: (CardFile) async throws -> Data
     let original: (CardFile) async throws -> (URL, Int64?)
 
+    var pageFactory: (@MainActor () -> CardPages)?
+    var properties: (@MainActor (CardFile) async throws -> CardFile)?
+    var preview: (@MainActor (CardFile) async throws -> Data)?
+    var release: (@MainActor () -> Void)?
+
+    @MainActor func pages() -> CardPages {
+        pageFactory?() ?? CardPages.catalog { try await list(Int.max) }
+    }
+
+    /// Same file, same key, however the camera is reached: its WiFi address or USB port may change
+    /// between sessions, and an imported file must stay ticked and a pending one retryable.
+    func key(_ file: CardFile) -> String { CardCache.key(camera + "|" + file.identity) }
+    func group(_ file: CardFile) -> String {
+        file.stem + "#" + CardCache.key(id + "|" + camera + "|" + file.group)
+    }
+    var queueKey: String { "PendingCard-" + CardCache.key(camera) }
+    var pending: Set<String> { Set(UserDefaults.standard.stringArray(forKey: queueKey) ?? []) }
+
     @MainActor
-    static func camera(_ slot: CameraSlot) -> CardSource {
+    static func camera(_ slot: CameraSlot, sonySlot: UInt32? = nil) -> CardSource {
         let model = slot.model
-        return CardSource(id: slot.storageKey, camera: model.mediaCameraName,
+        var source = CardSource(id: slot.storageKey, camera: model.mediaCameraName,
                           detail: slot.entry?.detail ?? "Camera",
                           list: { try await model.listCard(limit: $0) },
                           thumbnail: { try await model.cardImage($0, thumbnail: true) },
                           original: { try await model.cardOriginal($0) })
+        if let sony = model.transport as? SonyPTPTransport {
+            if let sonySlot {
+                source.pageFactory = { sony.cardReader.sonyPages(slot: sonySlot) }
+                source.preview = { try await sony.cardReader.image($0, thumbnail: false) }
+            } else {
+                source.pageFactory = { sony.cardReader.pages() }
+            }
+        } else if let canon = model.transport as? CanonPTPUSBTransport {
+            source.pageFactory = { canon.cardReader.pages() }
+        } else if let canon = model.transport as? CanonCCAPITransport {
+            source.pageFactory = { canon.pages() }
+            source.properties = { try await canon.info($0) }
+            source.preview = { try await canon.cardImage($0, thumbnail: false) }
+        }
+        return source
     }
 
     /// A camera on the USB-C cable (or Lightning + camera adapter), read with ImageCaptureCore.
+    @MainActor
+    static func detachUSB(_ id: String) {
+        usbReaders.removeValue(forKey: id)?.close()
+    }
+
     @MainActor
     static func usb(_ found: USBCameraBrowser.Found) -> CardSource? {
         guard let device = USBCameraBrowser.shared.device(id: found.id) else { return nil }
@@ -39,11 +77,13 @@ struct CardSource: Identifiable {
             reader = USBCardReader(device: device)
             usbReaders[found.id] = reader
         }
-        return CardSource(id: "usb|" + found.id, camera: found.name,
+        var source = CardSource(id: "usb|" + found.id, camera: found.name,
                           detail: "\(found.brand?.rawValue ?? "Camera") · USB cable",
                           list: { try await reader.list(limit: $0) },
                           thumbnail: { try await reader.thumbnail($0) },
                           original: { try await reader.original($0) })
+        source.release = { reader.close() }
+        return source
     }
 
     /// Screenshots and App Review: a card of rendered demo scenes.
@@ -51,8 +91,10 @@ struct CardSource: Identifiable {
         let stems = (1285...1296).reversed().map { String(format: "DSC%05d", $0) }
         let files = stems.enumerated().flatMap { i, stem -> [CardFile] in
             // Every third shot is locked on the camera, like the Protect key would.
-            let jpg = CardFile(path: "/demo/100MSDCF/\(stem).JPG", protected: i % 3 == 1)
-            let raw = CardFile(path: "/demo/100MSDCF/\(stem).ARW", protected: i % 3 == 1)
+            let jpg = CardFile(path: "/demo/100MSDCF/\(stem).JPG", protected: i % 3 == 1,
+                               storage: "Slot 1", folder: "100MSDCF", bytes: 12_400_000, stamp: stem)
+            let raw = CardFile(path: "/demo/100MSDCF/\(stem).ARW", protected: i % 3 == 1,
+                               storage: "Slot 1", folder: "100MSDCF", bytes: 35_800_000, stamp: stem)
             return i % 4 == 3 ? [jpg] : [raw, jpg]
         }
         func render(_ file: CardFile, scale: CGFloat) async -> Data {
@@ -75,6 +117,12 @@ struct CardSource: Identifiable {
 }
 
 extension MediaLibrary {
+    func cardShot(_ file: CardFile, from source: CardSource) -> MediaShot? {
+        guard file.versioned else { return nil }
+        let key = source.key(file)
+        return shots.first { $0.files.contains { $0.cardKey == key } }
+    }
+
     var isImporting: Bool { transfer.map { !$0.finished } ?? false }
 
     /// Copies the chosen card files into the library, one at a time (Live View keeps its share of
@@ -87,16 +135,26 @@ extension MediaLibrary {
             var done = 0, failed = 0
             var bytes: Int64 = 0
             let start = Date()
+            defer { source.release?() }
             var savedShots = Set<MediaShot.ID>()
+            var remaining = source.pending.union(files.map { source.key($0) })
+            UserDefaults.standard.set(Array(remaining), forKey: source.queueKey)
+            var completed = Set<MediaShot.ID>()
             for file in files {
                 if Task.isCancelled { break }
-                if contains(camera: source.camera, name: file.name) {
+                let identity = source.key(file)
+                if let previous = cardShot(file, from: source) {
+                    completed.insert(previous.id)
+                    remaining.remove(identity)
                     done += 1
                 } else {
                     do {
                         let (url, expected) = try await source.original(file)
                         let shot = try await add(fileAt: url, name: file.name, camera: source.camera,
-                                                 source: .card, expectedBytes: expected)
+                                                 source: .card, expectedBytes: expected ?? file.bytes,
+                                                 cardKey: identity, cardGroup: source.group(file))
+                        if let shot { completed.insert(shot.id) }
+                        remaining.remove(identity)
                         bytes += shot?.files.first(where: { $0.name == file.name })?.bytes ?? 0
                         done += 1
                     } catch {
@@ -104,12 +162,12 @@ extension MediaLibrary {
                         CameraLog.add("Media import \(file.name) failed: \(error.localizedDescription)")
                     }
                 }
+                UserDefaults.standard.set(Array(remaining), forKey: source.queueKey)
                 let elapsed = max(Date().timeIntervalSince(start), 0.5)
                 updateTransfer(done: done, failed: failed, bytesPerSecond: Double(bytes) / elapsed)
             }
             if alsoToPhotos {
-                let stems = Set(files.map { MediaLibrary.stem(of: $0.name) })
-                for shot in shots where shot.camera == source.camera && stems.contains(shot.stem) && !shot.inPhotos {
+                for shot in shots where completed.contains(shot.id) && !shot.inPhotos {
                     if (try? await saveToPhotos(shot)) != nil { savedShots.insert(shot.id) }
                 }
             }

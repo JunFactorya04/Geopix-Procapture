@@ -19,16 +19,6 @@ struct CameraPhoto: Identifiable, Equatable {
     static func == (a: CameraPhoto, b: CameraPhoto) -> Bool { a.id == b.id }
 }
 
-/// One file on the camera's card (Canon CCAPI path).
-struct CardFile: Identifiable, Hashable {
-    let path: String
-    /// Locked on the camera (Sony/Canon Protect key): the shots that matter.
-    var protected = false
-    var id: String { path }
-    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
-    var isRaw: Bool { ["CR3", "CR2", "ARW"].contains(name.split(separator: ".").last?.uppercased() ?? "") }
-}
-
 /// Card browsing and image download; transports without it keep the defaults.
 extension CameraTransport {
     func setMovieMode(_ on: Bool) {}

@@ -18,7 +18,7 @@
 		<string>bluetooth-central</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>The camera scans the WiFi QR code shown on the Geopix box so the app can join the box's network.</string>
+	<string>Geopix scans Wi-Fi QR codes and uses connected USB cameras to browse and import photos or control shooting.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

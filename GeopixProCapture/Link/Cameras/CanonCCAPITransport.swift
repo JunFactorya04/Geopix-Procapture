@@ -16,6 +16,7 @@ final class CanonCCAPITransport: CameraTransport {
     private let session: URLSession
     private let downloadSession: URLSession
     private var liveTask: Task<Void, Never>?
+    private var cardReads = 0
     private var eventTask: Task<Void, Never>?
     private var fetching = false
     private var focusQueue: [String] = []
@@ -72,6 +73,10 @@ final class CanonCCAPITransport: CameraTransport {
             startEventWatch()
             var failures = 0
             while !Task.isCancelled {
+                if cardReads > 0 {
+                    try await Task.sleep(for: .milliseconds(60))
+                    continue
+                }
                 do {
                     let data = try await getData("shooting/liveview/flip")
                     model?.showJPEG(data)
@@ -220,7 +225,7 @@ final class CanonCCAPITransport: CameraTransport {
         eventTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(1500))
-                guard let self, !self.fetching else { continue }
+                guard let self, !self.fetching, self.cardReads == 0 else { continue }
                 self.fetching = true
                 _ = await self.takeAddedShot()
                 self.fetching = false
@@ -243,23 +248,168 @@ final class CanonCCAPITransport: CameraTransport {
 
     var canBrowseCard: Bool { true }
 
-    /// Newest files on the first card: storage → last folder → last pages of that folder.
     func listCard(limit: Int) async throws -> [CardFile] {
-        // Every page of every folder, newest first, until `limit` (CCAPI pages hold about 100 files).
-        let storages = try await getJSON(absolute: "/ccapi/ver100/contents").arr("path")?.compactMap { $0 as? String } ?? []
-        guard let storage = storages.first else { return [] }
-        let folders = try await getJSON(absolute: storage).arr("path")?.compactMap { $0 as? String } ?? []
-        var files: [String] = []
-        for folder in folders.reversed() where files.count < limit {
-            let count = try await getJSON(absolute: folder + "?kind=number")
-            var page = count.int("pagenumber") ?? 1
-            while page >= 1, files.count < limit {
-                let list = try await getJSON(absolute: folder + "?page=\(page)").arr("path")?.compactMap { $0 as? String } ?? []
-                files.append(contentsOf: list.reversed())
-                page -= 1
-            }
+        try await pages().first(limit)
+    }
+
+    private func contentURL(_ path: String) throws -> URL {
+        guard let url = URL(string: path, relativeTo: base)?.absoluteURL,
+              url.scheme == base.scheme, url.host == base.host, url.port == base.port,
+              url.user == nil, url.password == nil, url.fragment == nil,
+              url.path.range(of: "^/ccapi/ver[0-9]{3}/contents(/|$)", options: .regularExpression) != nil else { throw URLError(.badURL) }
+        return url
+    }
+
+    // Ask for file properties only when needed, since some bodies omit them.
+    func info(_ file: CardFile) async throws -> CardFile {
+        let json = try await getJSON(absolute: file.path + "?kind=info")
+        var item = file
+        let properties = json.obj("property") ?? json
+        if let raw = (properties.str("protect") ?? properties.str("protected"))?.lowercased(),
+           ["true","false","on","off","1","0","enable","disable"].contains(raw) {
+            item.protectionKnown = true
+            item.protected = ["true","on","1","enable"].contains(raw)
         }
-        return files.prefix(limit).map { CardFile(path: $0) }
+        if let value = json.str("filesize") ?? json.str("size"), let n = Int64(value), n > 0 { item.bytes = n }
+        item.stamp = json.str("lastmodifieddate") ?? json.str("datetime") ?? json.str("date") ?? ""
+        return item
+    }
+
+    // Behaviour informed by open-eos-control (see ThirdParty/OpenEOS).
+    // A queue entry is one folder/page. Rotate after each read to avoid starving slot 2.
+    func pages() -> CardPages {
+        struct Work {
+            var path: String
+            var page = 0
+            var total = 0
+            var depth = 0
+            var descending = true
+            var switchedOrder = false
+        }
+        var work: [Work] = []
+        var initialized = false
+        var seen = Set<String>()
+        var buffer: [CardFile] = []
+        var warnings: [String] = []
+        var infoMisses = 0
+        var count = 0
+        var requests = 0
+        return CardPages { [self] in
+            if !initialized {
+                let root = try await contentsRoot()
+                work.append(Work(path: root))
+                seen.insert(root)
+                initialized = true
+            }
+            var steps = 0
+            while buffer.isEmpty && !work.isEmpty && steps < 32 {
+                try Task.checkCancellation()
+                var job = work.removeFirst()
+                steps += 1
+                requests += 1
+                guard requests <= 20_000 else { throw SonyCard.Failure("CCAPI listing limit reached. Reopen the card.") }
+                do {
+                    var json: JSONObject?
+                    if job.page == 0 {
+                        for query in ["?kind=number", "?type=all,kind=number"] {
+                            do {
+                                let meta = try await getJSON(absolute: job.path + query)
+                                if let n = meta.num("pagenumber") {
+                                    guard n.isFinite, n >= 0, n <= 10000, n.rounded() == n else {
+                                        throw SonyCard.Failure("Invalid CCAPI page count.")
+                                    }
+                                    job.total = Int(n)
+                                    break
+                                }
+                                if meta.arr("path") != nil { json = meta; break }
+                            } catch let e as NSError where e.domain == "CCAPI" && [400,404,405,501].contains(e.code) {
+                                continue
+                            }
+                        }
+                        if job.total == 0 {
+                            if json == nil { json = try await getJSON(absolute: job.path) }
+                        } else {
+                            job.page = job.descending ? 1 : job.total
+                        }
+                    }
+                    if job.page > 0 {
+                        if job.descending {
+                            do {
+                                json = try await getJSON(absolute: job.path + "?page=\(job.page)&order=desc")
+                            } catch let e as NSError where e.domain == "CCAPI" && e.code == 400 {
+                                job.descending = false
+                                job.switchedOrder = job.page > 1
+                                job.page = job.total
+                            }
+                        }
+                        if !job.descending {
+                            json = try await getJSON(absolute: job.path + "?page=\(job.page)")
+                        }
+                    }
+                    guard let paths = json?.arr("path") as? [String] else {
+                        throw SonyCard.Failure("CCAPI returned no path list.")
+                    }
+                    var added = 0
+                    for raw in job.descending ? paths : Array(paths.reversed()) {
+                        guard let url = try? contentURL(raw), url.query == nil, url.fragment == nil else { continue }
+                        let path = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? url.path
+                        let parts = url.path.split(separator: "/")
+                        guard parts.count >= 4, seen.insert(path).inserted else { continue }
+                        added += 1
+                        let label = parts.count > 4 ? String(parts[3]) : "Camera"
+                        let file = CardFile(path: path, storage: label, folder: url.deletingLastPathComponent().path, protectionKnown: false)
+                        if file.supported {
+                            buffer.append(file)
+                        } else if url.pathExtension.isEmpty && job.depth < 12 {
+                            work.append(Work(path: path, depth: job.depth + 1))
+                        }
+                    }
+                    if job.page > 0 {
+                        job.page += job.descending ? 1 : -1
+                        if job.page >= 1 && job.page <= job.total {
+                            if added == 0 && !paths.isEmpty && !job.switchedOrder {
+                                warnings.append("Repeated CCAPI page. Listing may be incomplete.")
+                            } else { work.append(job) }
+                        }
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    if job.depth == 0 || (error as NSError).domain != "CCAPI" || [401,403].contains((error as NSError).code) {
+                        work.insert(job, at: 0)
+                        throw error
+                    }
+                    warnings.append(error.localizedDescription)
+                    CameraLog.add("Canon folder skipped: \(error.localizedDescription)")
+                }
+            }
+            var rows = Array(buffer.prefix(30))
+            for i in rows.indices where infoMisses < 2 {
+                try Task.checkCancellation()
+                if let item = try? await info(rows[i]), item.protectionKnown || item.versioned {
+                    rows[i] = item
+                } else { infoMisses += 1 }
+            }
+            buffer.removeFirst(rows.count)
+            count += rows.count
+            let more = !buffer.isEmpty || !work.isEmpty
+            if !more && count == 0, let reason = warnings.first { throw SonyCard.Failure(reason) }
+            CameraLog.add("Canon CCAPI V3 · \(count) files · \(requests) pages · \(warnings.count) warnings")
+            return CardPages.Batch(files: rows, more: more, note: (["CCAPI · \(count) files"] + warnings.prefix(2)).joined(separator: " · "))
+        }
+    }
+
+    private func contentsRoot() async throws -> String {
+        do {
+            let root = try await getJSON("/ccapi")
+            for version in root.keys.sorted(by: >) where version.range(of: "^ver[0-9]{3}$", options: .regularExpression) != nil {
+                for case let entry as JSONObject in root.arr(version) ?? [] {
+                    if entry.str("path") == "/contents", entry["get"] as? Bool == true {
+                        return "/ccapi/\(version)/contents"
+                    }
+                }
+            }
+        } catch let e as NSError where e.domain == "CCAPI" && [400,404,405].contains(e.code) { }
+        return "/ccapi/ver100/contents"
     }
 
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
@@ -269,7 +419,44 @@ final class CanonCCAPITransport: CameraTransport {
     /// The original file (CR3 / JPEG, full size) downloaded to a temporary file, with its size when
     /// the camera sent a Content-Length. Own session: a 40 MB RAW needs more than the 5 s live timeout.
     func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
-        guard let url = URL(string: file.path, relativeTo: base) else { throw URLError(.badURL) }
+        let url = try contentURL(file.path)
+        cardReads += 1
+        model?.beginTransfer()
+        defer { model?.endTransfer(); cardReads -= 1 }
+        let item = (try? await info(file)) ?? file
+        if file.versioned && item.versioned && item.identity != file.identity {
+            throw SonyCard.Failure("File changed. Reopen the card.")
+        }
+        try Task.checkCancellation()
+        // Use byte ranges only when the server advertises a strong validator.
+        var head = URLRequest(url: url)
+        head.httpMethod = "HEAD"
+        head.timeoutInterval = 4
+        if let (_, response) = try? await downloadSession.data(for: head),
+           let http = response as? HTTPURLResponse, http.statusCode == 200,
+           let tag = http.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""),
+           http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes",
+           http.expectedContentLength > 2_097_152 {
+            let size = http.expectedContentLength
+            let part = try await CardCache.shared.url(url.absoluteString + tag, ext: "ccapi")
+            do {
+                let done = try await CardChunks.download(to: part, size: size) { offset, count in
+                    let end = offset + Int64(count) - 1
+                    var req = URLRequest(url: url)
+                    req.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+                    req.setValue(tag, forHTTPHeaderField: "If-Range")
+                    let (tmp, res) = try await self.downloadSession.download(for: req)
+                    defer { try? FileManager.default.removeItem(at: tmp) }
+                    guard let r = res as? HTTPURLResponse, r.statusCode == 206,
+                          r.value(forHTTPHeaderField: "Content-Range") == "bytes \(offset)-\(end)/\(size)"
+                    else { throw URLError(.unsupportedURL) }
+                    return try Data(contentsOf: tmp)
+                }
+                return (done, size)
+            } catch let error as URLError where error.code == .unsupportedURL {
+                try? FileManager.default.removeItem(at: part)
+            }
+        }
         let (tmp, response) = try await downloadSession.download(from: url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
@@ -279,7 +466,7 @@ final class CanonCCAPITransport: CameraTransport {
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".partial")
         try FileManager.default.moveItem(at: tmp, to: kept)
         let length = response.expectedContentLength
-        return (kept, length > 0 ? length : nil)
+        return (kept, item.bytes ?? (length > 0 ? length : nil))
     }
 
     // MARK: Focus queue (one drivefocus at a time, capped so the lens never lags far behind)
@@ -329,7 +516,10 @@ final class CanonCCAPITransport: CameraTransport {
 
     /// CCAPI returns absolute paths ("/ccapi/ver100/contents/sd/100CANON/IMG_0001.JPG").
     private func getData(absolute path: String) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: base) else { throw URLError(.badURL) }
+        cardReads += 1
+        model?.beginTransfer()
+        defer { cardReads -= 1; model?.endTransfer() }
+        let url = try contentURL(path)
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         let (data, response) = try await session.data(for: request)

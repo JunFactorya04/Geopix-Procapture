@@ -5,6 +5,7 @@ struct LiveTabRoot: View {
     @Environment(CameraRig.self) private var rig
     @Environment(BoxStore.self) private var store
     @State private var showCameras = false
+    @Environment(Navigator.self) private var nav
 
     var body: some View {
         content
@@ -20,6 +21,8 @@ struct LiveTabRoot: View {
             // A Sony or Canon on the USB-C port connects by itself ("plug in and go").
             .task { if USBCameraBrowser.isAllowed { USBCameraBrowser.shared.start() } }
             .onChange(of: USBCameraBrowser.shared.found) { old, found in
+                // Do not take the data-cable session from Media.
+                guard nav.tab == .live, !MediaLibrary.shared.isImporting else { return }
                 for item in found where !old.contains(item) {
                     guard let entry = item.entry, [.sony, .canon].contains(entry.cameraBrand), !rig.isFull, !rig.isConnected(entry) else { continue }
                     rig.connect(entry)
