@@ -65,6 +65,22 @@ struct Viewfinder: View {
                     .padding(.top, minimal ? 40 : 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .allowsHitTesting(false)
+                if let hint = camera.touchAFHint {
+                    Text(hint)
+                        .font(.footnote.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, minimal ? 70 : 44)
+                        .allowsHitTesting(false)
+                        .task(id: hint) {
+                            try? await Task.sleep(for: .seconds(4))
+                            if camera.touchAFHint == hint { camera.touchAFHint = nil }
+                        }
+                }
                 if camera.loupe && camera.magnification == 1 {
                     LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
@@ -78,6 +94,9 @@ struct Viewfinder: View {
                 SpatialTapGesture().onEnded { value in
                     camera.focusPoint = CGPoint(x: min(max(value.location.x / size.width, 0.05), 0.95),
                                                 y: min(max(value.location.y / size.height, 0.05), 0.95))
+                    // The camera's AF frame follows, on the picture itself (it may be cropped to fill).
+                    let imageSize = camera.isDemo ? CGSize(width: 3, height: 2) : (camera.frame?.size ?? CGSize(width: 3, height: 2))
+                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: true))
                 }
             )
         }
@@ -91,7 +110,7 @@ struct Viewfinder: View {
         .animation(.snappy, value: badge)
         .modifier(ShutterFlash(trigger: camera.flash))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Live view. Focus \(camera.focusDistanceText). Tap to move the focus point.")
+        .accessibilityLabel("Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
     }
 
     /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.

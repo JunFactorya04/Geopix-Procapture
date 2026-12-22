@@ -183,6 +183,30 @@ final class CanonCCAPITransport: CameraTransport {
         fire("POST", "shooting/control/recbutton", ["action": start ? "start" : "stop"])
     }
 
+    /// Touch AF: the camera reports where the live view image sits on the sensor (`flipdetail?kind=info`
+    /// → image positionx/positiony/positionwidth/positionheight); the tap is mapped into that rectangle
+    /// and sent as `afframeposition`. Without that geometry nothing is sent (no guessed coordinates).
+    func moveAFFrame(to point: CGPoint, thenFocus: Bool) {
+        Task { [weak self] in
+            guard let self else { return }
+            guard let info = try? await self.getJSON("shooting/liveview/flipdetail?kind=info"),
+                  let image = info.obj("image"),
+                  let x = image.num("positionx"), let y = image.num("positiony"),
+                  let w = image.num("positionwidth"), let h = image.num("positionheight"), w > 0, h > 0 else {
+                self.model?.touchAFHint = "This Canon did not report its live view frame, so the AF point can't be moved from here."
+                return
+            }
+            let target = TouchAF.canonPosition(point, image: CGRect(x: x, y: y, width: w, height: h))
+            do {
+                try await self.send("PUT", "shooting/liveview/afframeposition", ["positionx": target.x, "positiony": target.y])
+            } catch {
+                self.model?.touchAFHint = "Camera refused the AF point: \(error.localizedDescription)"
+                return
+            }
+            if thenFocus { self.halfPress() }
+        }
+    }
+
     func halfPress() {
         Task {
             try? await send("POST", "shooting/control/shutterbutton/manual", ["action": "half_press", "af": true])
