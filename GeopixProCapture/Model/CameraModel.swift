@@ -23,6 +23,8 @@ protocol CameraTransport: AnyObject {
     /// Video: switch the body to movie mode where the remote API allows it (Canon WiFi + USB; Sony records from Photo via its MOVIE button), start / stop recording.
     func setMovieMode(_ on: Bool)
     func record(_ start: Bool)
+    /// Touch AF: move the camera's AF frame to a unit point on the live picture (see TouchAF.swift).
+    func moveAFFrame(to point: CGPoint, thenFocus: Bool)
 }
 
 /// Camera makers. Canon is first (official CCAPI); the others plug in later as their own transport.
@@ -132,6 +134,8 @@ final class CameraModel {
         didSet { assist.resetPeak(); refreshAssist() }
     }
     var magnification: Double = 1
+    /// Why a tap could not move the camera's AF frame (shown briefly over the live picture).
+    var touchAFHint: String?
     /// Sum of Near/Far step-button moves, so the on-screen focus ring can roll with them.
     var ringKick: Double = 0
     /// Photos pulled from the camera after each shot (newest last), for review.

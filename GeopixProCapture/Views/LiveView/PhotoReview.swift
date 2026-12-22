@@ -74,6 +74,15 @@ struct PhotoReviewSheet: View {
 
     private var landscape: Bool { verticalSize == .compact }
 
+    /// Orientations the review allows. Opened from the landscape monitor it stays landscape: that
+    /// screen is turned by the app, often with the phone's rotation lock on, so allowing portrait
+    /// here made iOS snap the review back to portrait. From a portrait screen the phone may be turned
+    /// either way, so landscape shots can fill the screen sideways.
+    static func reviewMask(host: UIInterfaceOrientationMask, demoLandscape: Bool = false) -> UIInterfaceOrientationMask {
+        if demoLandscape || host == .landscape || host == .landscapeLeft || host == .landscapeRight { return .landscape }
+        return .allButUpsideDown
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -127,10 +136,11 @@ struct PhotoReviewSheet: View {
         }
         .statusBarHidden(fullFrame)
         .onAppear {
-            // While reviewing, the phone may turn either way: landscape shots fill the screen sideways.
+            // See reviewMask: stays landscape from the monitor, free from portrait screens.
             OrientationLock.reviewOpen = true
             // `-demoReviewLandscape` turns the screen sideways for the landscape screenshot.
-            OrientationLock.set(UserDefaults.standard.bool(forKey: "demoReviewLandscape") ? .landscape : .allButUpsideDown)
+            OrientationLock.set(Self.reviewMask(host: restoreOrientation,
+                                                demoLandscape: UserDefaults.standard.bool(forKey: "demoReviewLandscape")))
         }
         .onDisappear {
             OrientationLock.reviewOpen = false

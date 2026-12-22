@@ -191,6 +191,25 @@ final class SonyPTPTransport: CameraTransport {
         }
     }
 
+    // MARK: Touch AF
+
+    func moveAFFrame(to point: CGPoint, thenFocus: Bool) {
+        if let area = props[SonyPropCode.focusArea]?.current, TouchAF.sonyFixedAreas.contains(area) {
+            model?.touchAFHint = "Set Focus Area to Flexible Spot, Zone or Tracking on the camera to move the AF frame from here."
+            return
+        }
+        let value = TouchAF.sonyValue(point)
+        let client = client
+        Task {
+            _ = try? await client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.afAreaPosition)],
+                                              dataOut: SonyPTP.encode(Int64(value), type: 0x0006), name: "AFAreaPosition")
+            guard thenFocus else { return }
+            try? await Self.button(client, SonyPropCode.halfPress, down: true)
+            try? await Task.sleep(for: .milliseconds(600))
+            try? await Self.button(client, SonyPropCode.halfPress, down: false)
+        }
+    }
+
     // MARK: Shutter
 
     func halfPress() {
@@ -313,6 +332,8 @@ enum SonyPropCode {
     static let objectInMemory: UInt16 = 0xD215 // > 0x8000 while shots wait for the remote
     static let driveMode: UInt16 = 0x5013      // still capture mode (single, continuous, timer)
     static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
+    static let focusArea: UInt16 = 0xD22C      // Wide, Zone, Center, Flexible Spot S/M/L, …
+    static let afAreaPosition: UInt16 = 0xD2DC // touch AF: x << 16 | y on a 640 × 480 grid
 }
 
 // MARK: - Sony property data
