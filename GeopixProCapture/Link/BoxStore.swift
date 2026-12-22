@@ -169,7 +169,7 @@ final class BoxStore {
             startDemo()
         } else if Self.bluetoothOnly {
             link = .connecting
-            ble.start()
+            ble.startIfPaired()
         } else {
             lan.start()
             if ble.isEnabled { ble.start() }
@@ -253,7 +253,7 @@ final class BoxStore {
         backoff = 1
         if Self.bluetoothOnly {
             link = .connecting
-            ble.start()
+            ble.startIfPaired()
         } else {
             lan.start()
             if ble.isEnabled { ble.start() }

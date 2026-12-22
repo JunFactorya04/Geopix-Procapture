@@ -116,7 +116,7 @@ final class BLELink: NSObject {
 
     /// Back in the foreground: timers do not run while suspended, so pick up a waiting retry now.
     func resumeIfIdle() {
-        start()
+        startIfPaired()
         reconnectIfIdle()
     }
 
@@ -186,6 +186,11 @@ final class BLELink: NSObject {
             CBCentralManagerOptionRestoreIdentifierKey: Self.restoreID,
             CBCentralManagerOptionShowPowerAlertKey: true,
         ])
+    }
+
+    /// At launch: a phone that never had a box is asked for Bluetooth only once it taps Pair.
+    func startIfPaired() {
+        if !saved.isEmpty { start() }
     }
 
     func scan() {
