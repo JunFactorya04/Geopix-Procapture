@@ -52,6 +52,7 @@ shot 07d_trigger_three_boxes   light control tr "AUTO SHOOT" -triggerFleet
 shot 08_sleep_wake       light control   sw     "AUTO SHOOT"
 shot 09_setting          light control   st     "AUTO SHOOT"
 shot 10_update           light control   ota    "AUTO SHOOT"
+shot 10b_update_wifi     light control   ota    "AUTO SHOOT" -demoUpdate
 shot 11_boxes            light control   _add   "AUTO SHOOT"
 shot 12_live_connect     light live      ""     "AUTO SHOOT"
 shot 13_device           light device    ""     "AUTO SHOOT"

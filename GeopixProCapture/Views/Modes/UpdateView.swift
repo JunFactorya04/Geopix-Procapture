@@ -1,12 +1,19 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-/// Firmware update: list GitHub releases (over cellular), download, then POST the .bin to the box.
+/// Firmware update: list GitHub releases, download and check the .bin, wait for the box's own WiFi, upload.
+/// The file is kept until it is installed, so joining the WiFi or trying again needs no second download.
 @MainActor
 @Observable
 final class FirmwareModel {
     enum Stage: Equatable {
-        case idle, downloading, uploading, done, failed
+        case idle, downloading, waiting, uploading, restarting, done, failed
+    }
+
+    struct File {
+        var name: String
+        var data: Data
     }
 
     var releases: [FirmwareService.Release] = []
@@ -15,10 +22,13 @@ final class FirmwareModel {
     var stage: Stage = .idle
     var progress: Double = 0
     var message = ""
-    var pendingInstall: (name: String, data: Data)?
+    var pendingInstall: File?
+    /// Chosen for install and not on the box yet.
+    private(set) var file: File?
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    var cancellable: Bool { stage == .downloading || stage == .uploading }
+    var cancellable: Bool { stage == .downloading || stage == .waiting || stage == .uploading }
+    var busy: Bool { cancellable || stage == .restarting }
 
     func load() {
         loading = true
@@ -43,8 +53,10 @@ final class FirmwareModel {
                     Task { @MainActor in self.progress = p }
                 }
                 stage = .idle
-                message = "\(release.tag) is downloaded."
-                pendingInstall = (release.tag, data)
+                message = "\(release.tag) is downloaded and checked."
+                let file = File(name: release.tag, data: data)
+                self.file = file
+                pendingInstall = file
             } catch is CancellationError {
                 stage = .idle
                 message = "Stopped"
@@ -61,44 +73,95 @@ final class FirmwareModel {
         do {
             let data = try Data(contentsOf: url)
             try FirmwareService.validate(data)
-            pendingInstall = (url.lastPathComponent, data)
+            let file = File(name: url.lastPathComponent, data: data)
+            self.file = file
+            pendingInstall = file
         } catch {
             stage = .failed
             message = error.localizedDescription
         }
     }
 
-    func install(_ data: Data, store: BoxStore) {
-        stage = .uploading
+    func install(_ file: File, store: BoxStore) {
+        self.file = file
+        stage = .waiting
         progress = 0
-        message = "Going back to the main menu on the box…"
+        message = "Looking for the box WiFi…"
         task = Task {
             do {
-                // The box only accepts an update from its main menu.
-                if store.hub.mode != "MENU" {
-                    store.open(launch: -1, box: 0)
-                    let deadline = Date().addingTimeInterval(10)
-                    while store.hub.mode != "MENU" && Date() < deadline {
-                        try await Task.sleep(for: .milliseconds(250))
-                    }
-                    guard store.hub.mode == "MENU" else {
-                        throw FirmwareService.Failure.box("Go back to the main menu on the box first")
-                    }
-                }
-                message = "Installing…"
-                try await FirmwareService.upload(data) { p in
+                try await waitForBox(store)
+                stage = .uploading
+                message = "Installing \(file.name)… Keep the app open."
+                UIApplication.shared.isIdleTimerDisabled = true
+                defer { UIApplication.shared.isIdleTimerDisabled = false }
+                try await FirmwareService.upload(file.data) { p in
                     Task { @MainActor in self.progress = p }
                 }
+                self.file = nil
+                stage = .restarting
+                message = "Installed. The box is restarting…"
+                let back = await boxIsBack(store)
                 stage = .done
-                message = "Installed. The box is restarting; this page reconnects by itself."
-            } catch is CancellationError {
-                stage = .idle
-                message = "Stopped"
+                message = back ? "Done. The box restarted with \(store.hub.firmware ?? file.name)."
+                    : "Installed. Bring the iPhone near the box to connect again."
             } catch {
-                stage = .failed
-                message = error.localizedDescription
+                if error is CancellationError || Task.isCancelled {
+                    stage = .idle
+                    message = "Stopped"
+                } else {
+                    stage = .failed
+                    message = Self.text(for: error)
+                }
             }
         }
+    }
+
+    /// Returns once the right box answers on its own WiFi from its main menu. The iPhone may have to
+    /// join that WiFi first, so this keeps looking while the steps are on screen.
+    private func waitForBox(_ store: BoxStore) async throws {
+        let deadline = Date().addingTimeInterval(300)
+        var askedForMenu: Date?
+        while Date() < deadline {
+            try Task.checkCancellation()
+            let answer = store.isDemo ? nil : await BoxWiFiProbe.ask()
+            try Task.checkCancellation()
+            switch BoxWiFiProbe.nextStep(answer, expected: store.hub.label) {
+            case .upload:
+                return
+            case .joinWiFi:
+                message = "Waiting for this iPhone to join GEOPIX-\(store.label(of: 0))…"
+            case .wrongBox(let label):
+                message = "This iPhone is on GEOPIX-\(label). Join GEOPIX-\(store.label(of: 0)) instead."
+            case .leaveMode:
+                // The box only accepts an update from its main menu.
+                if let askedForMenu, Date().timeIntervalSince(askedForMenu) > 10 {
+                    throw FirmwareService.Failure.box("Go back to the main menu on the box, then try again")
+                }
+                message = "Going back to the main menu on the box…"
+                if askedForMenu == nil {
+                    askedForMenu = Date()
+                    store.open(launch: -1, box: 0)
+                }
+            }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw FirmwareService.Failure.box("The box WiFi was not found. Turn it on, join it, then try again")
+    }
+
+    /// The box restarts about 1.5 s after the upload and links again over Bluetooth by itself.
+    private func boxIsBack(_ store: BoxStore) async -> Bool {
+        let deadline = Date().addingTimeInterval(60)
+        var dropped = false
+        while Date() < deadline, !Task.isCancelled {
+            if !store.isLive { dropped = true } else if dropped { return true }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return false
+    }
+
+    private static func text(for error: Error) -> String {
+        guard error is URLError else { return error.localizedDescription }
+        return "The box WiFi was lost during the update. If the version above does not change, install again."
     }
 
     func cancel() { task?.cancel() }
@@ -120,7 +183,7 @@ struct UpdateSections: View {
                     Spacer()
                     Text(installed).font(.body.weight(.semibold)).monospacedDigit()
                 }
-                if model.stage == .downloading || model.stage == .uploading || model.stage == .done {
+                if model.stage == .downloading || model.stage == .uploading || model.stage == .restarting || model.stage == .done {
                     ProgressView(value: model.progress)
                         .tint(model.stage == .done ? .green : .blue)
                         .animation(.snappy, value: model.progress)
@@ -130,22 +193,35 @@ struct UpdateSections: View {
                         .font(.footnote)
                         .foregroundStyle(model.stage == .failed ? Color.red : Color.secondary)
                 }
+                if model.stage == .waiting {
+                    JoinBoxWiFiSteps(network: "GEOPIX-\(store.label(of: 0))")
+                }
+                if model.stage == .failed || model.stage == .idle, let file = model.file {
+                    Button("Install \(file.name)") { model.install(file, store: store) }
+                        .secondaryActionStyle()
+                }
                 if model.cancellable {
                     Button("✕ Stop", role: .destructive) { model.cancel() }
                         .buttonStyle(.borderless)
                 }
             }
             .padding(.vertical, 4)
-            .onAppear { if model.releases.isEmpty && !model.loading { model.load() } }
+            .onAppear {
+                if model.releases.isEmpty && !model.loading { model.load() }
+                // `-demoUpdate`: the WiFi steps, for screenshots and UI tests.
+                if store.isDemo, model.file == nil, ProcessInfo.processInfo.arguments.contains("-demoUpdate") {
+                    model.install(.init(name: "v9.9", data: Data()), store: store)
+                }
+            }
                 .alert("Download \(confirmDownload?.tag ?? "") from GitHub?",
                    isPresented: Binding(get: { confirmDownload != nil }, set: { if !$0 { confirmDownload = nil } })) {
                 Button("Cancel", role: .cancel) {}
                 Button("Download") { [release = confirmDownload] in if let release { model.download(release) } }
             }
-                .alert("\(model.pendingInstall?.name ?? "") is ready. Install it on this box now? The box restarts when done.",
+                .alert("\(model.pendingInstall?.name ?? "") is ready. Install it on box \(store.label(of: 0)) now? It goes over the box's own WiFi, and the box restarts when done.",
                    isPresented: Binding(get: { model.pendingInstall != nil }, set: { if !$0 { model.pendingInstall = nil } })) {
                 Button("Cancel", role: .cancel) {}
-                Button("Install") { [data = model.pendingInstall?.data] in if let data { model.install(data, store: store) } }
+                Button("Install") { [file = model.pendingInstall] in if let file { model.install(file, store: store) } }
             }
                 .fileImporter(isPresented: $pickingFile, allowedContentTypes: [UTType(filenameExtension: "bin") ?? .data, .data]) { result in
                 if case .success(let url) = result { model.useFile(url) }
@@ -174,7 +250,7 @@ struct UpdateSections: View {
                     } else if release.hasFirmware {
                         Button("Install") { confirmDownload = release }
                             .secondaryActionStyle()
-                            .disabled(model.cancellable)
+                            .disabled(model.busy)
                     }
                 }
             }
@@ -186,7 +262,7 @@ struct UpdateSections: View {
                     Text("From Files, after saving it from GitHub").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .disabled(model.cancellable)
+            .disabled(model.busy)
         } header: {
             Text("Install")
         }
@@ -200,5 +276,33 @@ struct UpdateSections: View {
             }
             .disabled(model.loading)
         }
+    }
+}
+
+/// How to put the iPhone on the box's own WiFi. The QR code on the box joins it without typing.
+private struct JoinBoxWiFiSteps: View {
+    let network: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            step(1, "On the box open CONNECT › Phone Link and turn the WiFi on.")
+            step(2, "Scan the WiFi QR code on the box with the iPhone Camera and join \(network).")
+            step(3, "Come back here. The update starts by itself.")
+            Text("Joined but nothing happens? Allow Local Network for Geopix.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            OpenSettingsButton(title: "Open Geopix settings")
+                .buttonStyle(.borderless)
+                .font(.footnote)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n).").font(.subheadline.weight(.bold)).monospacedDigit()
+            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
