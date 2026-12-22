@@ -100,8 +100,9 @@ jobs:
 
   # The owner's Mac is a MacBookPro15,1 on macOS Sequoia: its newest Xcode is 26.3.
   # Build there too so nothing slips in that only a newer Xcode accepts.
+  # Same Xcode 26.3 on the macos-26 runners: macos-15 ones were not available for hours (2026-12-22).
   build-owner-xcode:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
