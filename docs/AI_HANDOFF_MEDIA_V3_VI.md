@@ -12,7 +12,7 @@ Bản All in One dùng mã nền JunFactorya04/Geopix-Procapture tại f4f82c405
 
 | Điểm vào trong GeopixProCapture | Trách nhiệm và điều kiện |
 |---|---|
-| Views/Media/MediaImportSheet.swift | Media → Import → Connected cameras → mở tên Sony → Sony Remote · Slot 1 hoặc Slot 2. Chọn Standard PTP riêng. Canon vào thẳng nguồn đang kết nối. USB chuyển ảnh có hàng riêng khi không bị Live View giữ. |
+| Views/Media/MediaImportSheet.swift | Media → Import → Connected cameras → mở tên Sony → Memory card 1 hoặc Memory card 2 (Sony Remote). Chọn Standard PTP riêng. Canon vào thẳng nguồn đang kết nối. USB chuyển ảnh có hàng riêng khi không bị Live View giữ. |
 | Model/MediaImport.swift | CardSource.camera chọn pageFactory, thumbnail, preview và original. Không gọi listCard cũ để thử Sony Remote vì sẽ đi PTP chuẩn. |
 | Model/CardCatalog.swift | CardPages.next cho từng lượt mở. Ghép cặp theo storage, folder, stem và loại. Một shot có thể gồm nhiều file. Đổi thẻ phải đóng rồi mở lại nguồn. |
 | Link/Cameras/PTPCardReader.swift | Dùng phiên PTP sẵn có, phân biệt remote/ với ptpcard/. Không mở session thứ hai trong khi Live View chiếm thiết bị. |
@@ -36,6 +36,8 @@ Cơ sở là [alpha2go v0.3.0](https://github.com/Knallli/alpha2go/tree/02883425
 | 0x923D | contentID, packed, offsetLo, offsetHi, lengthFlags | packed = slot << 24 OR (fileID AND 0xffff). Khối tối đa 4 MiB, đặt bit 31 của length ở khối cuối. Không cắt offset xuống 32 bit. |
 
 Giải mã little-endian. Số bản ghi tại 0x90. Trong mỗi bản ghi, ID tại +4, created tại +28, modified tại +36, protect tại +64, dummy tại +68. Đọc số byte shot marks rồi bỏ đúng bấy nhiêu trước số file. Mỗi file gồm ID, độ dài và đường dẫn có NUL cuối, format, size 64 bit, UMID 32 byte và ba cờ điều kiện cho khối 8, 76, 16 byte. Vẫn phải tiêu thụ đầy đủ bản ghi dummy hoặc đã thấy. Khử lặp theo ID trong khe, giữ nhiều file cùng shot. Không tự nâng trần parser khi máy trả gói cụt.
+
+**Mới nhất trước (bổ sung sau PR 25).** `SonyNewestFirst` cắt thời gian thành các cửa sổ nối liền nhau, dùng 923B để chọn điểm cắt, gọi 923C với cursor là mốc UTC của điểm cắt rồi đảo thứ tự. Cửa sổ cuối luôn bắt đầu từ 0 nên không sót ảnh. Trong một cửa sổ, trang kế tiếp lùi 1 ms để không mất ảnh chụp liên tiếp trùng mốc thời gian. Nếu máy từ chối cursor giữa danh sách, app quay về đọc từ cũ đến mới. Log ghi `newest first` hoặc `oldest first`.
 
 Chẩn đoán theo log CameraLog với từ khóa Sony V3. Nếu không có dòng khả năng, xem phản hồi 1001, vendor và phiên. Nếu máy báo đang đọc thẻ, chờ máy rảnh. 0x2019 trên nhóm 923B–923E dừng lượt hiện tại. Không phát lại liên tục. Nếu date entries > 0 nhưng không có trang, lấy mã phản hồi và độ dài 923C. Nếu có items nhưng files bằng 0, kiểm tra dummy, đuôi, size, đường dẫn và bộ lọc. Nếu có file nhưng ô trống, xem 923E và giải mã ảnh. Nếu cursor kẹt khi nhiều ảnh trùng thời gian, danh mục có thể thiếu. Đối chiếu qua MTP.
 

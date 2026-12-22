@@ -39,7 +39,7 @@ struct CardSource: Identifiable {
     static func camera(_ slot: CameraSlot, sonySlot: UInt32? = nil) -> CardSource {
         let model = slot.model
         var source = CardSource(id: slot.storageKey, camera: model.mediaCameraName,
-                          detail: slot.entry?.detail ?? "Camera",
+                          detail: sonySlot.map { "Memory card \($0)" } ?? slot.entry?.detail ?? "Camera",
                           list: { try await model.listCard(limit: $0) },
                           thumbnail: { try await model.cardImage($0, thumbnail: true) },
                           original: { try await model.cardOriginal($0) })

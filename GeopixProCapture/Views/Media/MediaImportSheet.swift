@@ -54,7 +54,7 @@ struct MediaImportSheet: View {
                                     NavigationLink {
                                         CardImportView(source: .camera(slot, sonySlot: UInt32(number))) { dismiss() }
                                     } label: {
-                                        Label("Sony Remote · Slot \(number)", systemImage: "sdcard")
+                                        Label("Memory card \(number)", systemImage: "sdcard")
                                     }
                                 }
                                 NavigationLink("Standard PTP") {
@@ -97,7 +97,7 @@ struct MediaImportSheet: View {
                 } header: {
                     Text("Connected cameras")
                 } footer: {
-                    Text("Sony Remote checks support before reading a slot. If unavailable, try Standard PTP or use USB transfer mode. Remote: the cable is in Remote Shooting mode for Live View; set the camera's USB mode to MTP to read its card. Thumbnails are for browsing; only what you pick is saved.")
+                    Text("Memory card won't open? Try Standard PTP or use USB transfer mode. Remote: the cable is in Remote Shooting mode for Live View; set the camera's USB mode to MTP to read its card. Thumbnails are for browsing; only what you pick is saved.")
                 }
 
                 // Canon sends review-size JPEGs after each shot; its originals come from the card above.
@@ -464,7 +464,7 @@ struct CardImportView: View {
         if !storageLabels.isEmpty {
             Picker("Storage", selection: $store) {
                 Text("All storage").tag("")
-                ForEach(storageLabels, id: \.self) { Text($0).tag($0) }
+                ForEach(storageLabels, id: \.self) { Text(CardFile.storageName($0)).tag($0) }
             }
             .pickerStyle(.menu)
         }
@@ -672,7 +672,7 @@ private struct CardPreviewSheet: View {
                     Image(uiImage: photo).resizable().scaledToFit()
                 }
                 if loading { ProgressView() }
-                Text(file.storage + " · " + file.name).font(.caption)
+                Text(file.storageName + " · " + file.name).font(.caption)
                 if let bytes = file.bytes {
                     Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(.caption)
                 }

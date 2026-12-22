@@ -14,6 +14,13 @@ final class CardCatalogTests: XCTestCase {
         XCTAssertTrue(CardFile(path: "PHOTO.jpeg").isJPEG)
     }
 
+    func testStorageNames() {
+        XCTAssertEqual(CardFile.storageName("Slot 2"), "Memory card 2")
+        XCTAssertEqual(CardFile.storageName("card1"), "Memory card 1")
+        XCTAssertEqual(CardFile.storageName("sd"), "sd")
+        XCTAssertEqual(CardFile.storageName("PTP 00010001"), "PTP 00010001")
+    }
+
     func testMissingUSBResponse() {
         XCTAssertFalse(PTPUSBClient.response(Data(), Data()).ok)
         XCTAssertFalse(PTPUSBClient.response(Data([1,2,3]), Data(count: 8)).ok)

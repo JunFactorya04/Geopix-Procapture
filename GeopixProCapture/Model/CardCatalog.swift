@@ -9,6 +9,14 @@ struct CardFile: Identifiable, Hashable {
     var stamp = ""
     var protectionKnown = true
     var id: String { path }
+    /// Card name to show. `storage` itself is part of the saved import identity: never reword it.
+    var storageName: String { Self.storageName(storage) }
+    static func storageName(_ storage: String) -> String {
+        for prefix in ["slot ", "slot", "card", "sd"] where storage.lowercased().hasPrefix(prefix) {
+            if let number = Int(storage.dropFirst(prefix.count)) { return "Memory card \(number)" }
+        }
+        return storage
+    }
     var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     var ext: String { (name as NSString).pathExtension.uppercased() }
     var isRaw: Bool { ["ARW","CR2","CR3","DNG","NEF","RAF","ORF","RW2","SRW"].contains(ext) }

@@ -61,7 +61,8 @@ func entry(_ h: UInt32) -> Data {
  precondition(p.count==5 && Array(p.suffix(3))==[100,2,0])
  if p[0]==0 && p[1]==0 {data=packets[0]}
  else {
- precondition(UInt64(p[0]) | (UInt64(p[1])<<32) == 1760000099000)
+ let at=UInt64(p[0]) | (UInt64(p[1])<<32)
+ precondition(at==1760000098999 || (remoteMode=="stuck" && at==1760000099000))
  data=remoteMode=="stuck" ? packets[0] : packets[1]
  }
  case 0x923E:
@@ -146,10 +147,11 @@ func entry(_ h: UInt32) -> Data {
  let sony=PTPCardReader(wire,model:nil,sony:true)
  let feed=sony.sonyPages(slot:2)
  let start=try await feed.next()
- precondition(start.files.count==101 && start.more)
- let jpg=start.files[0]
- precondition(jpg.protected && jpg.isJPEG && jpg.group == start.files[1].group && start.files[1].isRaw)
- precondition(start.files[3].bytes == 1<<33 && start.files[3].name=="clip.MP4")
+ precondition(start.files.count==101 && !start.more)
+ precondition(start.files.first!.name=="DSC00099.JPG" && start.files.last!.name=="DSC00000.ARW")
+ let jpg=start.files[99]
+ precondition(jpg.protected && jpg.isJPEG && jpg.group == start.files[100].group && start.files[100].isRaw)
+ precondition(start.files[98].bytes == 1<<33 && start.files[98].name=="clip.MP4")
  let tail=try await feed.next()
  precondition(tail.files.isEmpty && !tail.more)
  let tiny=try await sony.image(jpg,thumbnail:true)
@@ -169,13 +171,33 @@ func entry(_ h: UInt32) -> Data {
  let next=sony.sonyPages(slot:2)
  do {
  let part=try await next.next()
- if mode=="stuck" {
- let stopped=try await next.next()
- precondition(!stopped.more && stopped.note.contains("stalled"))
- } else {precondition(mode=="empty" && !part.more)}
+ if mode=="stuck" { precondition(!part.more && part.note.contains("stalled")) } else {precondition(mode=="empty" && !part.more)}
  } catch {precondition(["none","busy","noSlot"].contains(mode))}
  if mode != "stuck" {precondition(wire.remoteCalls == (mode=="none" ? [0x1001] : [0x1001,0x923b]))}
  }
+ // A card of 1,000 shots over several days, listed through the real walker.
+ for daily in [false,true] {
+ let zone:Int64=8*3_600_000
+ let taken=(0..<1000).map{UInt64(1_790_000_000_000)+UInt64($0/250)*86_400_000+UInt64($0%250/30)*1_000}
+ let local=taken.map{UInt64(Int64($0)+zone)}
+ let dates=daily ? Array(Set(local.map{$0/86_400_000*86_400_000})) : local
+ var asked=0
+ let walk=SonyNewestFirst(dates:dates) { cursor,_ in
+ asked+=1
+ let rows=taken.indices.filter{taken[$0]>cursor}.prefix(100)
+ var page=SonyRemoteContents.Page()
+ page.count=rows.count;page.cursor=rows.last.map{taken[$0]} ?? 0
+ page.firstOffset=zone;page.lastOffset=zone
+ page.items=rows.map{i in .init(id:UInt32(i),created:taken[i],files:[CardFile(path:"\(i).JPG")])}
+ return page
+ }!
+ let head=try await walk.next()
+ precondition(head.first!.name=="999.JPG" && head.count>=30 && asked<=(daily ? 10:4))
+ var names=head.map(\.name)
+ while !walk.finished {names+=try await walk.next().map(\.name)}
+ precondition(names==(0..<1000).reversed().map{"\($0).JPG"})
+ }
+ print("PASS Sony newest first: 1,000 shots in order, none missing or twice, dates per shot and per day")
  let probe=wire.packets[1]
  for n in 0..<probe.count {
  precondition((try? SonyRemoteContents.decode(Data(probe.prefix(n)),slot:1,session:"x",seen:[])) == nil)

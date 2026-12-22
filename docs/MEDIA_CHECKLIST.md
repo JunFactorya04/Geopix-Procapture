@@ -9,6 +9,10 @@ Bản tích hợp đã có code. Điểm vào là Media → Import → Connected
 | USB-C | Dùng cáp dữ liệu. Kiểm tra USB truyền ảnh qua ImageCaptureCore riêng với USB Remote dùng chung phiên điều khiển. Nếu bị giữ phiên, đóng Remote trước khi thử chế độ truyền ảnh. |
 | FTP Inbox | Thử riêng khi app mở, chuyển nền và mở lại. Không gộp kết quả với duyệt thẻ trực tiếp. |
 
+## Kết quả trên máy thật
+
+- 2026-12-22 (bản main 965ec1b): chủ dự án xác nhận nhập được cả JPG và RAW từ thẻ qua Wi-Fi, bằng kết nối Live Control. Chưa ghi model, firmware, khe và chưa so byte bằng cmp. Các đường khác chưa thử.
+
 ## Bộ ảnh thử
 
 1. Chụp trước khi mở app. Có JPEG, RAW, RAW+JPEG, file đánh dấu Protect, ảnh trùng tên khác thư mục hoặc khác thẻ. Duyệt hơn một trang.
