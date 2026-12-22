@@ -40,7 +40,7 @@ void broadcast(const char* text, size_t len);                              // al
 | `snap.dev.host` | box → app | mDNS host name without `.local`, e.g. `geopix-a` |
 | `{"t":"net","s":"<ssid>","p":"<password>"}` | app → box, **BLE only** | Save router credentials (NVS) and connect STA. Reply `{"t":"ack","k":"net"}` at once, then broadcast `st` with the new `sta` state, and `{"t":"cfg","k":"sta","v":2}` when connected. Refuse on WebSocket with `{"t":"err","k":"net","msg":"Use Bluetooth"}` |
 | `{"t":"act","k":"net.forget"}` | app → box | Erase router credentials, STA off |
-| `{"t":"act","k":"ap","v":1}` / `v:0` | app → box | SoftAP on/off (for firmware upload when no router). Ack as usual |
+| `{"t":"act","k":"ap","v":1}` / `v:0` | app → box | SoftAP on/off (for firmware upload when no router). Ack as usual. Not handled up to v2.5: the app asks the user to turn it on in CONNECT › Phone Link |
 
 Frame size: keep **app → box ≤ 180 bytes** on BLE (app enforces it); box → app frames may be any length (chunked, §3.3). SSID ≤ 32 and password ≤ 63 bytes fit in one frame.
 
@@ -111,6 +111,7 @@ Each TX notification = **1 header byte + payload**, payload ≤ (MTU − 3 − 1
 - mDNS: host `geopix-<label lowercase>` (e.g. `geopix-a.local`), service **`_geopix._tcp`** port 80, TXT: `label=A`, `name=Geopix A`, `fw=2.3`, `path=/ws`, `host=geopix-a`.
 - The WebSocket server and `POST /update` must listen on both interfaces (they do if bound to `0.0.0.0`).
 - On the router, firmware upload works the same as on SoftAP: `POST http://<ip>/update`, only from MENU, first byte `0xE9`.
+- Before an upload the app opens `ws://192.168.4.1/ws`, sends `hi` and reads `st.me` and `st.mode` from the snapshot: it uploads only to the box it is linked to, and only in `MENU` (else it sends `open` -1 and waits). There is no firmware transfer over Bluetooth.
 
 ## 5. Acceptance tests (with the iOS app)
 

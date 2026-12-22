@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Finds firmware on GitHub (over cellular: the box has no internet) and uploads it to `POST /update`.
@@ -8,6 +9,8 @@ enum FirmwareService {
         let assetName: String?
         let assetAPIURL: URL?
         let browserURL: URL?
+        /// SHA-256 GitHub computed for the file, lowercase hex. nil when the list does not carry it.
+        var sha256: String?
         var id: String { tag }
         var hasFirmware: Bool { assetName != nil }
     }
@@ -16,12 +19,14 @@ enum FirmwareService {
         case box(String)
         case noFirmware
         case notFirmwareFile
+        case damaged
 
         var errorDescription: String? {
             switch self {
             case .box(let text): return text
             case .noFirmware: return "No firmware file in this release"
-            case .notFirmwareFile: return "Not an ESP32 firmware image"
+            case .notFirmwareFile: return "Not a Geopix firmware file. Choose the one that ends in _firmware.bin"
+            case .damaged: return "The firmware file is damaged or incomplete. Download it again"
             }
         }
     }
@@ -39,8 +44,10 @@ enum FirmwareService {
     private static let boxSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.allowsCellularAccess = false
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 300
+        // Counts from the last byte that moved. The box itself gives up on a silent phone after 50 s.
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 180
+        config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
 
@@ -64,8 +71,17 @@ enum FirmwareService {
                            date: rel.str("published_at").flatMap { iso.date(from: $0) },
                            assetName: asset?.str("name"),
                            assetAPIURL: asset?.str("url").flatMap(URL.init(string:)),
-                           browserURL: asset?.str("browser_download_url").flatMap(URL.init(string:)))
+                           browserURL: asset?.str("browser_download_url").flatMap(URL.init(string:)),
+                           sha256: asset?.str("digest").flatMap(sha256(digest:)))
         }
+    }
+
+    /// GitHub writes `sha256:<64 hex digits>`.
+    static func sha256(digest: String) -> String? {
+        let text = digest.lowercased()
+        guard text.hasPrefix("sha256:") else { return nil }
+        let hex = String(text.dropFirst(7))
+        return hex.count == 64 && hex.allSatisfy(\.isHexDigit) ? hex : nil
     }
 
     /// Downloads the release's firmware. Tries the raw repo copy, then the asset API, then the browser URL.
@@ -86,11 +102,12 @@ enum FirmwareService {
         for request in candidates {
             do {
                 let data = try await fetch(request, progress: progress)
-                try validate(data)
+                try validate(data, sha256: release.sha256)
                 return data
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                if Task.isCancelled { throw CancellationError() }
                 lastError = error
             }
         }
@@ -119,12 +136,24 @@ enum FirmwareService {
         return data
     }
 
-    /// The first byte of an ESP32 app image is 0xE9.
-    static func validate(_ data: Data) throws {
-        guard data.count > 1024, data.first == 0xE9 else { throw Failure.notFirmwareFile }
+    /// Accepts only a complete ESP32-S3 app image. The merged full-flash file and the bootloader also
+    /// start with 0xE9, but have no app description at byte 32. The image carries a SHA-256 of itself in
+    /// its last 32 bytes (byte 23 = 1); `sha256` is the published one, when known.
+    static func validate(_ data: Data, sha256 published: String? = nil) throws {
+        let head = [UInt8](data.prefix(36))
+        guard data.count > 64 * 1024, head[0] == 0xE9,
+              head[12] == 9, head[13] == 0, // chip: ESP32-S3
+              Array(head[32..<36]) == [0x32, 0x54, 0xCD, 0xAB] else { throw Failure.notFirmwareFile }
+        if head[23] == 1, Data(SHA256.hash(data: data.dropLast(32))) != Data(data.suffix(32)) {
+            throw Failure.damaged
+        }
+        if let published {
+            let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard hex == published else { throw Failure.damaged }
+        }
     }
 
-    /// Raw `.bin` body, no multipart. `200 "OK"` = the box reboots ~1.5 s later.
+    /// Raw `.bin` body, no multipart, over the box's own WiFi (check with `BoxWiFiProbe` first). `200 "OK"` = the box reboots ~1.5 s later.
     static func upload(_ firmware: Data, progress: @escaping @Sendable (Double) -> Void) async throws {
         var request = URLRequest(url: URL(string: "http://192.168.4.1/update")!)
         request.httpMethod = "POST"
