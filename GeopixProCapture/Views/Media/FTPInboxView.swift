@@ -15,9 +15,17 @@ struct FTPInboxView: View {
                 }
                 .accessibilityIdentifier("Inbox switch")
                 statusRow
+                if inbox.pausedWhileAway {
+                    Label {
+                        Text("Paused while Geopix was in the background, so the camera marked those shots as failed. On the camera: FTP Transfer › Transfer Status: Only Failed Transfer › OK to send them again.")
+                            .font(.footnote)
+                    } icon: {
+                        Image(systemName: "exclamationmark.arrow.triangle.2.circlepath").foregroundStyle(.orange)
+                    }
+                }
                 if let incoming = inbox.incoming { incomingRow(incoming) }
             } footer: {
-                Text("Keep Geopix open while photos arrive. iOS pauses the inbox in the background and opens it again when you come back.")
+                Text("Keep Geopix open on screen while photos arrive: iOS doesn't let an app receive in the background. Leaving pauses the inbox (you get a notice); coming back opens it again.")
             }
 
             Section {
@@ -67,6 +75,7 @@ struct FTPInboxView: View {
                         step(4, "Send each shot as you lock it (firmware 6.00+): Auto FTP Transfer On · Auto FTP Target › Still Image: Protect Only. Then the Protect key sends it.")
                         step(5, "Or later in one go: FTP Transfer › Target Img (Protect): Only Protected Img. · Transfer Status: Only Non-transfer › OK.")
                         step(6, "One shot from playback: assign FTP Trans. (This Img.) to a custom key.")
+                        step(7, "Camera says the transfer failed? Open Geopix, then FTP Transfer › Transfer Status: Only Failed Transfer › OK.")
                     }
                     .padding(.vertical, 4)
                 } label: {

@@ -38,13 +38,68 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(LookStore.builtIns.map(\.strength), [0.75, 0.65, 0.70, 0.60])
     }
 
+    func testProRegionsAndStats() throws {
+        let rect = CGRect(x: 0,y: 0,width: 128,height: 96)
+        let blue = CIImage(color: CIColor(red: 0.2,green: 0.55,blue: 0.99)).cropped(to:rect)
+        let mask = try XCTUnwrap(PhotoRenderer.regionMask(.sky,in:blue))
+        let samples = PhotoRenderer.sample(mask,limit:128).3
+        XCTAssertGreaterThan(samples[(90*128+64)*4],samples[64*4])
+        var r = PhotoRecipe()
+        r.regions[PhotoRegion.sky.rawValue] = LocalEdit(ev: -1,saturation: -50)
+        let result = PhotoRenderer.apply(r,to:blue,cube:nil)
+        XCTAssertEqual(result.extent,rect)
+        XCTAssertEqual(ChannelStats(PhotoRenderer.sample(result,limit:128).3).total,128*96)
+    }
+
+    func testPasteAndUndo() async throws {
+        let lib = MediaLibrary(folder: folder)
+        let item = try await lib.add(data: try jpeg(gps:false), name:"PRO.JPG",camera:"Test",source:.card)
+        let photo = try XCTUnwrap(item)
+        var r = PhotoRecipe()
+        r.exposure = 1
+        r.regions["Subject"] = LocalEdit(ev:1)
+        let changes = try lib.pasteGlobal(r,to:[photo.id])
+        XCTAssertEqual(changes.count,1)
+        XCTAssertEqual(lib.shots.first?.edit?.regions.isEmpty,true)
+        XCTAssertEqual(try lib.undoPaste(changes),1)
+        XCTAssertNil(lib.shots.first?.edit)
+    }
+
+    func testStillDetailPipeline() throws {
+        let input = CIImage(color: CIColor(red: 0.45, green: 0.36, blue: 0.2))
+            .cropped(to: CGRect(x: 0, y: 0, width: 120, height: 80))
+        var r = PhotoRecipe()
+        for control in EditControl.detail {
+            r[keyPath: control.keyPath] = control.range.lowerBound < 0 ? -20 : 24
+        }
+        let photo = PhotoRenderer.apply(r, to: input, cube: nil)
+        XCTAssertEqual(photo.extent, input.extent)
+        XCTAssertNotNil(PhotoRenderer.cgImage(photo))
+        let video = PhotoRenderer.apply(r, to: input, cube: nil, photo: false)
+        XCTAssertTrue(input === video)
+    }
+
+    func testXMPAdvancedRender() throws {
+        let xml = #"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:GrainAmount="35" crs:ColorGradeMidtoneSat="22" crs:RedHue="15"><crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 12</rdf:li><rdf:li>255, 250</rdf:li></rdf:Seq></crs:ToneCurvePV2012></rdf:Description>"#
+        let (r, skipped, _) = try XMPPreset.read(Data(xml.utf8))
+        XCTAssertFalse(r.isNeutral)
+        XCTAssertEqual(skipped, 0)
+        XCTAssertEqual(r.imported?.curves["ToneCurvePV2012"]?.first?.y, 12)
+        XCTAssertEqual(try JSONDecoder().decode(PhotoRecipe.self, from: JSONEncoder().encode(r)), r)
+        let base = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0,y: 0,width: 64,height: 64))
+        let edited = PhotoRenderer.apply(r, to: base, cube: nil)
+        XCTAssertEqual(edited.extent, base.extent)
+        XCTAssertNotNil(PhotoRenderer.cgImage(edited))
+    }
+
     func testXMPReadsBasicSettingsAndCountsTheRest() throws {
         let soft = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="+0.35" crs:Contrast2012="-12" crs:Saturation="-8" crs:HueAdjustmentGreen="9" crs:Version="15.0"/></rdf:RDF></x:xmpmeta>"#
         let (r, ignored, _) = try XMPPreset.read(Data(soft.utf8))
         XCTAssertEqual(r.exposure, 0.35, accuracy: 0.001)
         XCTAssertEqual(r.contrast, -12)
         XCTAssertEqual(r.saturation, -8)
-        XCTAssertEqual(ignored, 1, "HSL is not followed; the version tag is not a setting")
+        XCTAssertEqual(r.mix?[.green, .hue], 9)
+        XCTAssertEqual(ignored, 0)
         XCTAssertThrowsError(try XMPPreset.read(Data("<!DOCTYPE x [<!ENTITY a 'b'>]><x/>".utf8)))
         XCTAssertThrowsError(try XMPPreset.read(Data("<x/>".utf8)))
     }

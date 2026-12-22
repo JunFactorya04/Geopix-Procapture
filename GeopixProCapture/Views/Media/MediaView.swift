@@ -11,6 +11,8 @@ struct MediaView: View {
     @State private var selecting = false
     @State private var selection = Set<MediaShot.ID>()
     @State private var showImport = UserDefaults.standard.bool(forKey: "demoMediaImport")
+    @State private var lastPaste: [MediaLibrary.EditChange] = []
+    @State private var confirmPaste = false
     @State private var confirmRemove = false
     @State private var note: String?
     @State private var demoEditor: MediaShot.ID?
@@ -143,6 +145,19 @@ struct MediaView: View {
                 demoDetail = shot.id
             }
         }
+        .confirmationDialog("Replace global edits on \(selectedShots.filter { !$0.isVideo }.count) photos?",
+                            isPresented:$confirmPaste,titleVisibility:.visible) {
+            Button("Paste edits") {
+                guard let recipe = PhotoClipboard.shared.recipe else { return }
+                do {
+                    let changed = try library.pasteGlobal(recipe,to:selection)
+                    if !changed.isEmpty { lastPaste = changed }
+                    note = "Updated \(changed.count) photos"
+                } catch { note = error.localizedDescription }
+            }
+        } message: {
+            Text("Keeps each photo’s masks. Videos are skipped. Undo the last paste from Edits before leaving this screen.")
+        }
         .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove from Geopix", role: .destructive) {
                 library.remove(selection)
@@ -223,6 +238,21 @@ struct MediaView: View {
                 barLabel("Save to Photos", "photo.badge.plus")
             }
             .disabled(selection.isEmpty)
+            Menu {
+                Button("Copy edits") {
+                    PhotoClipboard.shared.recipe = selectedShots.first?.edit
+                    note = "Copied global edits"
+                }.disabled(selectedShots.count != 1 || selectedShots.first?.edit == nil || selectedShots.first?.isVideo == true)
+                Button("Paste edits") { confirmPaste = true }
+                    .disabled(PhotoClipboard.shared.recipe == nil || !selectedShots.contains { !$0.isVideo })
+                Button("Undo last paste") {
+                    do {
+                        let count = try library.undoPaste(lastPaste)
+                        lastPaste = []
+                        note = "Restored \(count) photos"
+                    } catch { note = error.localizedDescription }
+                }.disabled(lastPaste.isEmpty)
+            } label: { barLabel("Edits","doc.on.doc") }
             Button(role: .destructive) {
                 confirmRemove = true
             } label: {
