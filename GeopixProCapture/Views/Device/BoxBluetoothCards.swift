@@ -8,7 +8,7 @@ struct BoxBluetoothCards: View {
         let box = store.box
         let indices = store.current == 0 ? [0] + store.hub.members.map(\.slot) : [store.current]
         VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
                 ForEach(indices, id: \.self) { index in
                     PeerCard(index: index, isCamera: true)
                         .id("cam-\(index)-\(store.label(of: index))")

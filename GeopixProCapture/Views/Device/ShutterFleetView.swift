@@ -19,13 +19,15 @@ struct ShutterFleetView: View {
                 Spacer()
                 Text("\(3 - fleet.free)/3 shutter targets").font(.subheadline).monospacedDigit()
             }
+            .padding(.horizontal, 16) // the list row clips its corners
             Text(fleet.free == 0
                  ? "All 3 places are taken. Pause one target to add another. App control stays connected."
                  : "Put only one camera in remote pairing mode, then tap Pair auto. App control takes no place.")
                 .font(.footnote)
                 .foregroundStyle(fleet.free == 0 ? Color.orange : Color.secondary)
                 .lineLimit(2, reservesSpace: true)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                .padding(.horizontal, 16)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
                 ForEach(fleet.cameras) { cameraCard($0) }
                 phoneCard
             }
@@ -42,6 +44,7 @@ struct ShutterFleetView: View {
             Text("Only the ticked targets fire here. The G2 Test above also fires the wired output and every connected shutter.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
         }
         .disabled(!isCurrent)
         .onChange(of: fleet.ready) { _, ready in selected &= ready }
@@ -84,9 +87,8 @@ struct ShutterFleetView: View {
                 }
             }
             .frame(height: 36)
-            Text(cam.assigned ? "\(cam.bodyName) · \(cam.suffix)" : "No camera")
+            Text(cam.assigned ? cam.bodyName : "No camera")
                 .font(.caption.bold())
-                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             CameraPlacement(key: placementKey(cam), label: "\(label) · CAM \(cam.id)", noteOnly: true)
@@ -95,7 +97,18 @@ struct ShutterFleetView: View {
                 .opacity(cam.assigned ? 1 : 0)
                 .disabled(!cam.assigned)
                 .accessibilityHidden(!cam.assigned)
-            status(cam.label, on: cam.online)
+            HStack(spacing: 4) {
+                status(cam.label, on: cam.online)
+                Spacer(minLength: 0)
+                Text(cam.suffix)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel("Address ends in \(cam.suffix)")
+                    .accessibilityHidden(!cam.assigned)
+            }
             mainButton(cam)
             timing(cam)
         }
