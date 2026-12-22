@@ -46,6 +46,9 @@ extension BoxState {
     var bleUp: Bool { st.flag("bleUp") }
     var bleSecondsLeft: Int { st.int("bleT") ?? 0 }
     var bondMask: Int { st.int("bp") ?? 0 }
+    /// The phone remote is a phone that also runs this app on the box, so both share one pairing:
+    /// forgetting it would drop the app. nil on firmware that does not say (v2.4.1).
+    var remoteSharesApp: Bool? { st.int("bhApp").map { $0 != 0 } }
     /// Firmware with NimBLE multi-link reports each Bluetooth peer on its own ("bs" Sony, "bh" phone remote).
     var multiLink: Bool { st.int("bs") != nil || st.int("bh") != nil }
     var sonyLink: PeerLink { peer("bs", legacy: "SONY") }
@@ -55,9 +58,12 @@ extension BoxState {
     var remoteLink: PeerLink { peer("bh", legacy: "PHONE") }
     var bleActive: Bool { sonyLink != .off || remoteLink != .off }
     var bleLinked: Bool { sonyLink == .linked || remoteLink == .linked }
-    /// "Sony", "Sony + Phone", "Phone…" (… = waiting), or "Off".
+    /// "Sony", "Canon + Phone", "Phone…" (… = waiting), or "Off".
     var bleSummary: String {
-        let parts = [(sonyLink, "Sony"), (remoteLink, "Phone")]
+        // Firmware from before `bsB` only links Sony bodies; newer ones name the maker, or none for a mixed group.
+        let maker = CameraCatalog.maker(st.str("bsB"))?.rawValue
+            ?? (st["bsB"] == nil && st["mcV"] == nil ? "Sony" : "Camera")
+        let parts = [(sonyLink, maker), (remoteLink, "Phone")]
             .filter { $0.0 != .off }
             .map { $0.1 + ($0.0 == .linked ? "" : "…") }
         return parts.isEmpty ? "Off" : parts.joined(separator: " + ")

@@ -44,6 +44,9 @@ jobs:
             build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
           test -d build/Debug-iphonesimulator/GeopixProCapture.app
 
+      - name: Box Bluetooth link against simulated CoreBluetooth
+        run: python3 scripts/test_ble_link.py
+
       - name: Build for device (unsigned, catches device-only API issues)
         run: |
           set -o pipefail
