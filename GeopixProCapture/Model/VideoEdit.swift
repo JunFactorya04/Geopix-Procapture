@@ -88,7 +88,7 @@ enum VideoTools {
     static func composition(_ asset: AVAsset, box: RecipeBox) async throws -> AVVideoComposition {
         try await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
             let (r, cube) = box.get()
-            request.finish(with: PhotoRenderer.apply(r, to: request.sourceImage, cube: cube), context: PhotoRenderer.context)
+            request.finish(with: PhotoRenderer.apply(r, to: request.sourceImage, cube: cube, photo: false), context: PhotoRenderer.context)
         })
     }
 

@@ -1,3 +1,4 @@
+import Vision
 import SwiftUI
 import CoreImage
 import ImageIO
@@ -61,6 +62,66 @@ struct LUTCube: Equatable, @unchecked Sendable {
 }
 
 /// What the person did to one photo. Neutral values = no change.
+struct RawDevelopment: Codable, Hashable, Sendable {
+    var kelvin = 0.0
+    var tint = 0.0
+    var ev = 0.0
+    var boost = -1.0
+}
+
+enum PhotoRegion: String, Codable, CaseIterable, Sendable {
+    case subject = "Subject", sky = "Blue sky", skin = "Skin tones"
+    func weight(_ red: Double, _ green: Double, _ blue: Double, height: Double) -> Double {
+        func ramp(_ x: Double) -> Double { min(1,max(0,x)) }
+        switch self {
+        case .subject: return 0
+        case .sky:
+            return ramp((blue-red-0.025)*6) * ramp((blue-green+0.015)*12)
+                * ramp((blue-0.24)*4) * ramp((height-0.2)*3)
+        case .skin:
+            let cb = 0.5 - 0.169*red - 0.331*green + 0.5*blue
+            let cr = 0.5 + 0.5*red - 0.419*green - 0.081*blue
+            return ramp((0.105-abs(cb-0.405))*32) * ramp((0.1-abs(cr-0.603))*32)
+                * ramp((red-green)*18) * ramp((red-0.1)*8)
+        }
+    }
+}
+struct LocalEdit: Codable, Hashable, Sendable {
+    var ev = 0.0
+    var saturation = 0.0
+}
+struct ChannelStats: Sendable {
+    var bins = Array(repeating: Array(repeating: 0, count: 256), count: 3)
+    var bright = 0
+    var dark = 0
+    var total = 0
+    init(_ pixels: [UInt8]) {
+        for i in stride(from: 0, to: pixels.count - pixels.count % 4, by: 4) where pixels[i+3] != 0 {
+            for c in 0..<3 { bins[c][Int(pixels[i+c])] += 1 }
+            if max(pixels[i],pixels[i+1],pixels[i+2]) >= 254 { bright += 1 }
+            if max(pixels[i],pixels[i+1],pixels[i+2]) <= 1 { dark += 1 }
+            total += 1
+        }
+    }
+}
+
+extension PhotoRecipe {
+    mutating func updateColor(_ edit: (inout ImportedColor) -> Void) {
+        var c = imported ?? ImportedColor()
+        edit(&c)
+        imported = c.active || c.values.keys.contains(where: { $0.hasSuffix("Hue") }) ? c : nil
+    }
+    func forPaste(raw: Bool) -> Self {
+        var r = self
+        r.useRaw = raw
+        if !raw { r.develop = RawDevelopment() }
+        r.trimStart = nil
+        r.trimEnd = nil
+        r.regions = [:]
+        return r
+    }
+}
+
 struct PhotoRecipe: Codable, Hashable {
     /// Built-in look name ("Japan_Daylight") or "user:<uuid>" for an imported .cube. nil = no look.
     var look: String?
@@ -77,15 +138,40 @@ struct PhotoRecipe: Codable, Hashable {
     var temperature = 0.0
     var tint = 0.0
     /// Per-colour hue / saturation / luminance (Color tab). nil = untouched.
+    var imported: ImportedColor?
     var mix: ColorMix?
     /// Develop from the RAW file instead of the camera JPEG.
+    var develop = RawDevelopment()
+    var regions: [String:LocalEdit] = [:]
     var useRaw = false
+    var whites = 0.0
+    var blacks = 0.0
+    var clarity = 0.0
+    var texture = 0.0
+    var sharpen = 0.0
+    var noise = 0.0
+    var vignette = 0.0
+
+    var grain: Double {
+        get { imported?["GrainAmount"] ?? 0 }
+        set {
+            var settings = imported ?? ImportedColor()
+            if newValue > 0 { settings.values["GrainAmount"] = min(100,newValue) }
+            else { settings.values.removeValue(forKey: "GrainAmount") }
+            imported = settings.active ? settings : nil
+        }
+    }
+
+    var hasDetail: Bool {
+        [whites, blacks, clarity, texture, sharpen, noise, vignette].contains { $0 != 0 }
+    }
+
     /// Video only: the part of the clip to keep, in seconds (nil = from the start / to the end).
     var trimStart: Double?
     var trimEnd: Double?
 
     var isNeutral: Bool {
-        look == nil && trimStart == nil && trimEnd == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -93,11 +179,22 @@ struct PhotoRecipe: Codable, Hashable {
 
     // Every key is optional when reading, so recipes saved by older versions still open.
     enum CodingKeys: String, CodingKey {
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, useRaw, trimStart, trimEnd
+        case develop, regions
+        case whites, blacks, clarity, texture, sharpen, noise, vignette
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        develop = try c.decodeIfPresent(RawDevelopment.self, forKey: .develop) ?? RawDevelopment()
+        regions = try c.decodeIfPresent([String:LocalEdit].self, forKey: .regions) ?? [:]
+        whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
+        blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
+        texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
+        sharpen = try c.decodeIfPresent(Double.self, forKey: .sharpen) ?? 0
+        noise = try c.decodeIfPresent(Double.self, forKey: .noise) ?? 0
+        vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         look = try c.decodeIfPresent(String.self, forKey: .look)
         strength = try c.decodeIfPresent(Double.self, forKey: .strength) ?? 1
         exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
@@ -108,6 +205,7 @@ struct PhotoRecipe: Codable, Hashable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
         tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+        imported = try c.decodeIfPresent(ImportedColor.self, forKey: .imported)
         mix = try c.decodeIfPresent(ColorMix.self, forKey: .mix)
         useRaw = try c.decodeIfPresent(Bool.self, forKey: .useRaw) ?? false
         trimStart = try c.decodeIfPresent(Double.self, forKey: .trimStart)
@@ -124,11 +222,21 @@ struct PhotoRecipe: Codable, Hashable {
 
 /// One adjustable value of the recipe: what the setting cells and the ring work on.
 enum EditControl: String, CaseIterable, Identifiable {
+    case whites, blacks, clarity, texture, sharpen, noise, vignette, grain
+    static let detail: [EditControl] = [.whites, .blacks, .clarity, .texture, .sharpen, .noise, .vignette, .grain]
     case strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .whites: return "Whites"
+        case .blacks: return "Blacks"
+        case .clarity: return "Clarity"
+        case .texture: return "Texture"
+        case .sharpen: return "Sharpen"
+        case .noise: return "Denoise"
+        case .vignette: return "Vignette"
+        case .grain: return "Grain"
         case .strength: return "Look"
         case .exposure: return "Exp"
         case .contrast: return "Contrast"
@@ -143,6 +251,7 @@ enum EditControl: String, CaseIterable, Identifiable {
 
     var range: ClosedRange<Double> {
         switch self {
+        case .grain, .noise, .sharpen: return 0...100
         case .strength: return 0...1
         case .exposure: return -3...3
         default: return -100...100
@@ -162,6 +271,14 @@ enum EditControl: String, CaseIterable, Identifiable {
 
     var keyPath: WritableKeyPath<PhotoRecipe, Double> {
         switch self {
+        case .whites: return \.whites
+        case .blacks: return \.blacks
+        case .clarity: return \.clarity
+        case .texture: return \.texture
+        case .sharpen: return \.sharpen
+        case .noise: return \.noise
+        case .vignette: return \.vignette
+        case .grain: return \.grain
         case .strength: return \.strength
         case .exposure: return \.exposure
         case .contrast: return \.contrast
@@ -423,6 +540,7 @@ final class LookStore {
     func savePreset(name: String, recipe: PhotoRecipe) -> UserLook {
         var r = recipe
         r.useRaw = false
+        r.regions = [:]
         r.trimStart = nil
         r.trimEnd = nil
         let entry = UserLook(name: name, recipe: r)
@@ -445,13 +563,116 @@ final class LookStore {
     }
 }
 
-/// The part of a Lightroom / Camera Raw preset Geopix can follow: the first rdf:Description's crs:
-/// attributes. Core Image and Adobe sliders respond differently, so this is close, not identical.
+/// Approximate Adobe's global adjustments in display RGB. Store parameters, never baked pixels.
+struct ImportedColor: Codable, Hashable, Sendable {
+    struct Point: Codable, Hashable, Sendable {
+        let x: Int
+        let y: Int
+    }
+    var curves: [String: [Point]] = [:]
+    var values: [String: Double] = [:]
+    subscript(_ key: String) -> Double { values[key] ?? 0 }
+    var active: Bool {
+        !curves.isEmpty || values.contains { k,d in
+            if k == "GrainSize" || k == "GrainFrequency" { return false }
+            if k.hasPrefix("ColorGrade") || k.hasPrefix("SplitToning") {
+                return (k.hasSuffix("Sat") || k.hasSuffix("Saturation") || k.hasSuffix("Lum")) && d != 0
+            }
+            return d != 0
+        }
+    }
+    static let channels = ["Red", "Green", "Blue"]
+    static let zones = ["Shadow", "Midtone", "Highlight", "Global"]
+    static let curveKeys = ([""] + channels).map { "ToneCurvePV2012" + $0 }
+    static var fields: [String] {
+        var result = ["ShadowTint", "GrainAmount", "GrainSize", "GrainFrequency",
+                      "SplitToningBalance", "ColorGradeBlending"]
+        for c in channels { result += [c + "Hue", c + "Saturation"] }
+        for z in zones {
+            result += ["ColorGrade" + z + "Lum", "ColorGrade" + z + "Hue", "ColorGrade" + z + "Sat"]
+            if z == "Shadow" || z == "Highlight" {
+                result += ["SplitToning" + z + "Hue", "SplitToning" + z + "Saturation"]
+            }
+        }
+        return result
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [ImportedColor: LUTCube] = [:]
+    func cube() -> LUTCube? {
+        guard !curves.isEmpty || values.keys.contains(where: { !$0.hasPrefix("Grain") }) else { return nil }
+        Self.lock.lock()
+        if let hit = Self.cache[self] { Self.lock.unlock(); return hit }
+        Self.lock.unlock()
+        let c = bake()
+        Self.lock.lock()
+        if Self.cache.count >= 6 { Self.cache.removeAll() }
+        Self.cache[self] = c
+        Self.lock.unlock()
+        return c
+    }
+
+    private func map(_ x: Double, _ points: [Point]?) -> Double {
+        guard let p = points, let first = p.first, let last = p.last else { return x }
+        let t = x * 255
+        if t <= Double(first.x) { return Double(first.y) / 255 }
+        guard let i = p.firstIndex(where: { Double($0.x) >= t }), i > 0 else { return Double(last.y) / 255 }
+        let a = p[i-1], b = p[i]
+        let f = (t - Double(a.x)) / Double(max(1, b.x - a.x))
+        return (Double(a.y) + f * Double(b.y - a.y)) / 255
+    }
+
+    typealias RGB = SIMD3<Double>
+    func bake() -> LUTCube {
+        let n = 33
+        let table: [RGB] = (0..<n).map { i in
+            let v = map(Double(i) / Double(n-1), curves["ToneCurvePV2012"])
+            return RGB(map(v, curves["ToneCurvePV2012Red"]), map(v, curves["ToneCurvePV2012Green"]),
+                       map(v, curves["ToneCurvePV2012Blue"]))
+        }
+        var primaries = [RGB]()
+        for (i, c) in Self.channels.enumerated() {
+            var p = RGB(repeating: 0)
+            let h = self[c+"Hue"] / 200
+            p[(i+1)%3] = max(0,h)
+            p[(i+2)%3] = max(0,-h)
+            p[i] = 1
+            let gray = (p.x + p.y + p.z) / 3
+            primaries.append((p - gray) * (1 + self[c+"Saturation"]/100))
+        }
+        let grades: [RGB] = Self.zones.map { z in
+            let h = (values["ColorGrade"+z+"Hue"] ?? self["SplitToning"+z+"Hue"]) * .pi / 180
+            let s = (values["ColorGrade"+z+"Sat"] ?? self["SplitToning"+z+"Saturation"]) / 400
+            let tint = RGB(cos(h),cos(h - 2 * .pi / 3),cos(h + 2 * .pi / 3))
+            return tint * s + self["ColorGrade"+z+"Lum"] / 400
+        }
+        let width = 0.25 + (values["ColorGradeBlending"] ?? 50) / 200
+        let center = 0.5 - self["SplitToningBalance"] / 400
+        let shadowTint = RGB(0.4,-0.6,0.4) * (self["ShadowTint"]/500)
+        var data = [Float]()
+        data.reserveCapacity(n*n*n*4)
+        for b in table {
+            for g in table {
+                for r in table {
+                    let v = RGB(r.x,g.y,b.z)
+                    let mean = (v.x + v.y + v.z) / 3
+                    var out = RGB(repeating: mean)
+                    for i in 0..<3 { out += primaries[i] * (v[i] - mean) }
+                    let y = v.x*0.2126 + v.y*0.7152 + v.z*0.0722
+                    let t = min(1,max(0,(y-center)/width * 0.5 + 0.5))
+                    let low = (1-t)*(1-t), high = t*t
+                    out += grades[0]*low + grades[1]*(1-low-high)
+                    out += grades[2]*high + grades[3] + shadowTint*low
+                    for i in 0..<3 { data.append(Float(min(1,max(0,out[i])))) }
+                    data.append(1)
+                }
+            }
+        }
+        return LUTCube(size: n, data: data.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+}
+
 enum XMPPreset {
-    private static let used: Set<String> = [
-        "crs:Exposure2012", "crs:Contrast2012", "crs:Highlights2012", "crs:Shadows2012",
-        "crs:Saturation", "crs:IncrementalTemperature", "crs:IncrementalTint",
-    ]
     /// Bookkeeping attributes that are not looks.
     private static let meta: Set<String> = [
         "crs:PresetType", "crs:UUID", "crs:Version", "crs:ProcessVersion", "crs:HasSettings",
@@ -462,26 +683,73 @@ enum XMPPreset {
 
     static func read(_ data: Data) throws -> (PhotoRecipe, ignored: Int, name: String?) {
         guard data.count <= 1_048_576, let xml = String(data: data, encoding: .utf8),
-              !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw EditError.badLook }
+              !data.contains(0), !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw EditError.badLook }
         let reader = Reader()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
-        guard parser.parse(), !reader.attributes.isEmpty else { throw EditError.badLook }
+        guard parser.parse(), parser.parserError == nil else { throw EditError.badLook }
         let a = reader.attributes
-        func v(_ k: String, _ limit: Double = 100) -> Double {
-            guard let s = a[k], let d = Double(s.replacingOccurrences(of: "+", with: "")), d.isFinite else { return 0 }
-            return min(limit, max(-limit, d))
+        var used = Set<String>()
+        func v(_ k: String, _ limit: Double = 100, _ floor: Double? = nil) -> Double {
+            guard let s = a[k], let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d.isFinite else { return 0 }
+            used.insert(k)
+            return min(limit, max(floor ?? -limit, d))
         }
         var r = PhotoRecipe()
+        if let temp = a["crs:Temperature"], let k = Double(temp), (2000...12000).contains(k) {
+            r.develop.kelvin = v("crs:Temperature",12000,2000)
+            r.develop.tint = v("crs:Tint",150)
+        }
+        r.whites = v("crs:Whites2012")
+        r.blacks = v("crs:Blacks2012")
+        r.clarity = v("crs:Clarity2012")
+        r.texture = v("crs:Texture")
+        r.sharpen = v("crs:Sharpness", 150, 0) / 1.5
+        r.noise = v("crs:LuminanceSmoothing", 100, 0)
+        r.vignette = v("crs:PostCropVignetteAmount")
         r.exposure = v("crs:Exposure2012", 3)
         r.contrast = v("crs:Contrast2012")
         r.highlights = v("crs:Highlights2012")
         r.shadows = v("crs:Shadows2012")
         r.saturation = v("crs:Saturation")
+        r.vibrance = v("crs:Vibrance")
         r.temperature = v("crs:IncrementalTemperature")
         r.tint = v("crs:IncrementalTint")
-        guard a.keys.contains(where: used.contains) else { throw EditError.badLook }
+        var mix = ColorMix()
+        for band in ColorMix.Band.allCases {
+            for part in ColorMix.Part.allCases {
+                mix[band,part] = v("crs:" + part.rawValue + "Adjustment" + band.name)
+            }
+        }
+        if !mix.isNeutral { r.mix = mix }
+        var color = ImportedColor()
+        for k in ImportedColor.fields where a["crs:"+k] != nil {
+            let wheel = k.hasPrefix("ColorGrade") || k.hasPrefix("SplitToning")
+            let angle = wheel && k.hasSuffix("Hue")
+            let positive = k.hasPrefix("Grain") || (wheel && !k.hasSuffix("Lum") && !k.hasSuffix("Balance"))
+            let value = v("crs:"+k, angle ? 360 : 100, positive ? 0 : nil)
+            if used.contains("crs:"+k) { color.values[k] = value }
+        }
+        for k in ImportedColor.curveKeys {
+            guard let rows = reader.rows["crs:"+k] else { continue }
+            guard (2...256).contains(rows.count) else { throw EditError.badLook }
+            var points = [ImportedColor.Point]()
+            for row in rows {
+                let pair = row.components(separatedBy: ",").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                guard row.filter({ $0 == "," }).count == 1, pair.count == 2,
+                      (0...255).contains(pair[0]), (0...255).contains(pair[1]),
+                      pair[0] > (points.last?.x ?? -1) else { throw EditError.badLook }
+                points.append(.init(x: pair[0], y: pair[1]))
+            }
+            used.insert("crs:"+k)
+            if points.first?.x != 0 || points.last?.x != 255 || points.contains(where: { $0.x != $0.y }) {
+                color.curves[k] = points
+            }
+        }
+        if color["GrainAmount"] == 0 { color.values = color.values.filter { !$0.key.hasPrefix("Grain") } }
+        if color.active { r.imported = color }
+        guard !used.isEmpty else { throw EditError.badLook }
         let ignored = a.filter { k, value in
             k.hasPrefix("crs:") && !used.contains(k) && !meta.contains(k) && value != "0" && value != "False"
         }.count
@@ -489,31 +757,44 @@ enum XMPPreset {
     }
 
     private final class Reader: NSObject, XMLParserDelegate {
-        var attributes: [String: String] = [:]
+        var attributes: [String:String] = [:]
+        var rows: [String:[String]] = [:]
         var name: String?
+        private var depth = 0
         private var seen = false
-        private var inName = false
+        private var field = ""
         private var text = ""
-
         func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?,
-                    qualifiedName: String?, attributes attrs: [String: String] = [:]) {
-            if element == "rdf:Description", !seen {
+                    qualifiedName: String?, attributes attrs: [String:String] = [:]) {
+            if depth == 0 {
+                guard !seen, element == "rdf:Description" else { return }
                 seen = true
                 attributes = attrs
-            } else if element == "crs:Name" {
-                inName = true
+                depth = 1
+                return
             }
+            depth += 1
+            if depth == 2 {
+                field = element
+                text = ""
+                if ImportedColor.curveKeys.contains(where: { "crs:"+$0 == field }) { rows[field] = [] }
+            }
+            if depth == 4 && element == "rdf:li" { text = "" }
         }
-
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if inName { text += string }
+            if depth == 2 || depth == 4 { text += string }
         }
-
         func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
-            if element == "crs:Name" {
-                inName = false
-                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !t.isEmpty { name = t }
+            guard depth > 0 else { return }
+            defer { depth -= 1 }
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if depth == 4 && element == "rdf:li" {
+                if rows.keys.contains(field) { rows[field, default: []].append(t) }
+                if field == "crs:Name", name == nil, !t.isEmpty { name = t }
+            }
+            if depth == 2 {
+                if field == "crs:Name" { if name == nil && !t.isEmpty { name = t } }
+                else if field.hasPrefix("crs:"), rows[field] == nil { attributes[field] = t }
             }
         }
     }
@@ -527,15 +808,23 @@ enum PhotoRenderer {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
     /// The picture to edit. `maxPixels` nil = full size (Export). RAW goes through Apple's RAW engine;
-    /// if the RAW can't be developed the JPEG (or the RAW's own preview) is used.
-    static func source(_ url: URL, raw: Bool, maxPixels: Int?) -> CIImage? {
-        if raw, let filter = CIRAWFilter(imageURL: url) {
+    /// Refuse unsupported RAW files instead of silently exporting an embedded thumbnail.
+    static func source(_ url: URL, raw: Bool, maxPixels: Int?, develop: RawDevelopment = RawDevelopment()) -> CIImage? {
+        if raw {
+            guard let filter = CIRAWFilter(imageURL: url) else { return nil }
+            if develop.kelvin > 0 {
+                filter.neutralTemperature = Float(min(12000,max(2000,develop.kelvin)))
+                filter.neutralTint = Float(min(150,max(-150,develop.tint)))
+            }
+            if develop.ev != 0 { filter.exposure += Float(min(3,max(-3,develop.ev))) }
+            if develop.boost >= 0 { filter.boostAmount = Float(min(1,develop.boost)) }
             if let maxPixels {
                 let native = filter.nativeSize
                 let long = max(native.width, native.height)
                 if long > 0 { filter.scaleFactor = Float(min(1, CGFloat(maxPixels) / long)) }
             }
             if let image = filter.outputImage, !image.extent.isEmpty, !image.extent.isInfinite { return image }
+            return nil
         }
         if let maxPixels {
             return MediaLibrary.downsample(url, maxPixels: maxPixels)?.cgImage.map { CIImage(cgImage: $0) }
@@ -543,7 +832,47 @@ enum PhotoRenderer {
         return CIImage(contentsOf: url, options: [.applyOrientationProperty: true])
     }
 
-    static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?) -> CIImage {
+    private static func detail(_ r: PhotoRecipe, _ input: CIImage) -> CIImage {
+        let rect = input.extent
+        let scale = max(rect.width,rect.height) / 1600
+        var result = input
+        if r.noise > 0 {
+            result = result.clampedToExtent().applyingFilter("CINoiseReduction", parameters: [
+                "inputNoiseLevel": r.noise * 0.0006, "inputSharpness": 0.0
+            ]).cropped(to: rect)
+        }
+        if r.whites != 0 || r.blacks != 0 {
+            result = result.applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0, y: max(0,r.blacks) * 0.0006),
+                "inputPoint1": CIVector(x: 0.25, y: 0.25 + r.blacks * 0.0013),
+                "inputPoint2": CIVector(x: 0.5, y: 0.5),
+                "inputPoint3": CIVector(x: 0.75, y: 0.75 + r.whites * 0.0013),
+                "inputPoint4": CIVector(x: 1, y: 1 + min(0,r.whites) * 0.0006)
+            ])
+        }
+        for (amount, radius) in [(r.texture, 1.6), (r.clarity, 14.0)] where amount != 0 {
+            let pixels = max(0.5, CGFloat(radius) * scale)
+            let padded = result.clampedToExtent()
+            if amount > 0 {
+                result = padded.applyingFilter("CIUnsharpMask", parameters: [
+                    "inputRadius": pixels, "inputIntensity": amount / 100
+                ]).cropped(to: rect)
+            } else {
+                let soft = padded.applyingFilter("CIGaussianBlur", parameters: ["inputRadius": pixels]).cropped(to: rect)
+                result = result.applyingFilter("CIDissolveTransition", parameters: [
+                    kCIInputTargetImageKey: soft, kCIInputTimeKey: -amount / 200
+                ])
+            }
+        }
+        if r.sharpen > 0 {
+            result = result.clampedToExtent().applyingFilter("CISharpenLuminance", parameters: [
+                "inputSharpness": r.sharpen / 100
+            ]).cropped(to: rect)
+        }
+        return result
+    }
+
+    static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?, photo: Bool = true, overlay: PhotoRegion? = nil) -> CIImage {
         var image = input
         if r.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: r.exposure])
@@ -574,8 +903,14 @@ enum PhotoRenderer {
                 "inputTargetNeutral": CIVector(x: 6500, y: 0),
             ])
         }
+        if photo && r.hasDetail { image = detail(r, image) }
         if let mix = r.mix, !mix.isNeutral {
             let c = ColorMix.cube(for: mix)
+            image = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+                "inputCubeDimension": c.size, "inputCubeData": c.data, "inputColorSpace": sRGB,
+            ])
+        }
+        if let c = r.imported?.cube() {
             image = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
                 "inputCubeDimension": c.size, "inputCubeData": c.data, "inputColorSpace": sRGB,
             ])
@@ -588,11 +923,121 @@ enum PhotoRenderer {
                 kCIInputTargetImageKey: looked, kCIInputTimeKey: r.strength,
             ])
         }
+        if photo && (!r.regions.isEmpty || overlay != nil) {
+            image = localized(r, source: input, image: image, overlay: overlay)
+        }
+        if photo && r.vignette != 0 {
+            let rect = input.extent
+            let radius = hypot(rect.width,rect.height) / 2
+            if let mask = CIFilter(name: "CIRadialGradient", parameters: [
+                "inputCenter": CIVector(x: rect.midX, y: rect.midY),
+                "inputRadius0": radius * 0.32, "inputRadius1": radius,
+                "inputColor0": CIColor(red: 0, green: 0, blue: 0),
+                "inputColor1": CIColor(red: 1, green: 1, blue: 1)
+            ])?.outputImage {
+                let edge = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: r.vignette / 60])
+                image = edge.applyingFilter("CIBlendWithMask", parameters: [
+                    kCIInputBackgroundImageKey: image, "inputMaskImage": mask.cropped(to: rect)
+                ])
+            }
+        }
+        if photo, let settings = r.imported, settings["GrainAmount"] > 0,
+           let noise = CIFilter(name: "CIRandomGenerator")?.outputImage {
+            let size = CGFloat(settings.values["GrainSize"] ?? 25)
+            let scale = max(1, max(input.extent.width,input.extent.height) / 3000 * (1 + size / 25))
+            let amount = CGFloat(settings["GrainAmount"]) / 100
+            let roughness = CGFloat(settings.values["GrainFrequency"] ?? 50) / 100
+            let weight = amount * (0.07 + 0.13 * roughness)
+            let gray = CIVector(x: weight, y: 0, z: 0, w: 0)
+            let grain = noise.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                .cropped(to: input.extent)
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": gray, "inputGVector": gray, "inputBVector": gray,
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                    "inputBiasVector": CIVector(x: 0.5-weight/2, y: 0.5-weight/2, z: 0.5-weight/2, w: 1)
+                ])
+            image = grain.applyingFilter("CIOverlayBlendMode", parameters: [kCIInputBackgroundImageKey: image])
+        }
         return image.cropped(to: input.extent)
     }
 
     static func cgImage(_ image: CIImage) -> CGImage? {
         context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB)
+    }
+}
+
+extension PhotoRenderer {
+    // Core Image bitmap rows start at the bottom. Keep the mask in that coordinate system.
+    static func sample(_ input: CIImage, limit: Int) -> (CIImage, Int, Int, [UInt8]) {
+        let rect = input.extent
+        let scale = min(1,CGFloat(limit)/max(1,rect.width,rect.height))
+        let w = max(1,Int(rect.width*scale)), h = max(1,Int(rect.height*scale))
+        let resized = input.transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(w)/rect.width,y: CGFloat(h)/rect.height))
+        var bytes = [UInt8](repeating: 0,count: w*h*4)
+        bytes.withUnsafeMutableBytes { buffer in
+            context.render(resized, toBitmap: buffer.baseAddress!, rowBytes: w*4,
+                           bounds: CGRect(x: 0,y: 0,width: w,height: h), format: .RGBA8, colorSpace: sRGB)
+        }
+        return (resized,w,h,bytes)
+    }
+
+    private static let masks: NSCache<CIImage,CIImage> = {
+        let store = NSCache<CIImage,CIImage>()
+        store.countLimit = 2
+        return store
+    }()
+    static func regionMask(_ region: PhotoRegion, in input: CIImage) -> CIImage? {
+        let rect = input.extent
+        let mask: CIImage
+        if region == .subject {
+            if let hit = masks.object(forKey: input) { return hit }
+            let (small,w,h,_) = sample(input,limit: 1024)
+            guard let photo = cgImage(small.cropped(to: CGRect(x: 0,y: 0,width: w,height: h))) else { return nil }
+            let request = VNGenerateForegroundInstanceMaskRequest()
+            let handler = VNImageRequestHandler(cgImage: photo, options: [:])
+            do {
+                try handler.perform([request])
+                guard let result = request.results?.first, !result.allInstances.isEmpty else { return nil }
+                let pixels = try result.generateScaledMaskForImage(forInstances: result.allInstances, from: handler)
+                mask = CIImage(cvPixelBuffer: pixels, options: [.colorSpace: NSNull()])
+            } catch { return nil }
+        } else {
+            let (_,w,h,bytes) = sample(input,limit: 640)
+            var plane = [UInt8](repeating: 0,count: w*h)
+            for i in plane.indices {
+                let value = region.weight(Double(bytes[i*4])/255, Double(bytes[i*4+1])/255,
+                                          Double(bytes[i*4+2])/255, height: Double(i/w)/Double(h))
+                plane[i] = UInt8(value * 255)
+            }
+            mask = CIImage(bitmapData: Data(plane), bytesPerRow: w, size: CGSize(width: w,height: h),
+                           format: .L8, colorSpace: nil)
+        }
+        let fitted = mask.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: ["inputRadius": 1.4])
+            .cropped(to: mask.extent)
+            .transformed(by: CGAffineTransform(scaleX: rect.width/mask.extent.width, y: rect.height/mask.extent.height))
+            .transformed(by: CGAffineTransform(translationX: rect.minX,y: rect.minY)).cropped(to: rect)
+        if region == .subject { masks.setObject(fitted,forKey: input) }
+        return fitted
+    }
+
+    static func localized(_ recipe: PhotoRecipe, source: CIImage, image: CIImage, overlay: PhotoRegion?) -> CIImage {
+        var output = image
+        for region in PhotoRegion.allCases {
+            guard let adjustment = recipe.regions[region.rawValue],
+                  let mask = regionMask(region,in: source) else { continue }
+            let adjusted = output.applyingFilter("CIExposureAdjust",parameters: [kCIInputEVKey: adjustment.ev])
+                .applyingFilter("CIColorControls",parameters: [kCIInputSaturationKey: 1+adjustment.saturation/100])
+            output = adjusted.applyingFilter("CIBlendWithMask",parameters: [
+                kCIInputBackgroundImageKey: output, "inputMaskImage": mask])
+        }
+        if let overlay, let mask = regionMask(overlay,in: source) {
+            let red = CIImage(color: CIColor(red: 1,green: 0,blue: 0,alpha: 0.48))
+                .cropped(to: source.extent).composited(over: output)
+            output = red.applyingFilter("CIBlendWithMask",parameters: [
+                kCIInputBackgroundImageKey: output, "inputMaskImage": mask])
+        }
+        return output
     }
 }
 
@@ -660,7 +1105,9 @@ enum PhotoExporter {
     /// location removed unless asked to keep it).
     static func write(source: URL, raw: Bool, metadataFrom: URL, recipe: PhotoRecipe, cube: LUTCube?,
                                   options: ExportOptions, to dest: URL) throws {
-        guard let input = PhotoRenderer.source(source, raw: raw, maxPixels: nil) else { throw EditError.unreadable }
+        guard let input = PhotoRenderer.source(source, raw: raw, maxPixels: nil, develop: recipe.develop) else { throw EditError.unreadable }
+        if recipe.regions[PhotoRegion.subject.rawValue] != nil,
+           PhotoRenderer.regionMask(.subject, in: input) == nil { throw EditError.unreadable }
         // With a frame the photo is only fitted (the frame gives the shape), then the framed
         // picture is fitted to the chosen size.
         var photoOptions = options
@@ -717,7 +1164,7 @@ enum PhotoExporter {
 extension MediaLibrary {
     /// Stores (or clears) the edit of a shot. The camera's files are not touched.
     func setEdit(_ recipe: PhotoRecipe?, for id: MediaShot.ID) {
-        updateShot(id) { $0.edit = (recipe?.isNeutral ?? true) ? nil : recipe }
+        updateShot(id) { $0.edit = (recipe?.isNeutral ?? true) && recipe?.useRaw != true ? nil : recipe }
     }
 
     /// Renders the edit and adds it to the library as a new shot linked to the original.
