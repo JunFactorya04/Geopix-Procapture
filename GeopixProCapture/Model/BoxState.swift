@@ -57,7 +57,8 @@ extension BoxState {
     var bleLinked: Bool { sonyLink == .linked || remoteLink == .linked }
     /// "Sony", "Sony + Phone", "Phone…" (… = waiting), or "Off".
     var bleSummary: String {
-        let parts = [(sonyLink, "Sony"), (remoteLink, "Phone")]
+        let maker = CameraCatalog.maker(st.str("bsB"))?.rawValue ?? "Camera"
+        let parts = [(sonyLink, maker), (remoteLink, "Phone")]
             .filter { $0.0 != .off }
             .map { $0.1 + ($0.0 == .linked ? "" : "…") }
         return parts.isEmpty ? "Off" : parts.joined(separator: " + ")

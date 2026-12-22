@@ -32,18 +32,36 @@ struct ConnectView: View {
                         .card()
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    step(1, "Turn the box on and open CONNECT › Connect to App.")
-                    step(2, "Tap Pair over Bluetooth and type the 6-digit code shown on the box.")
-                    step(3, "Done. Keep Bluetooth on; the app reconnects by itself whenever the box is near.")
+                if let name = store.ble.preferredName {
+                    VStack(spacing: 6) {
+                        Text(name).font(.headline).monospacedDigit()
+                        Text(store.ble.isOpen ? "Loading status…" : store.ble.needsAttention ? "Needs pairing" : "Waiting for this box only")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if let error = store.ble.pairError {
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity)
+                    .card()
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        step(1, "Turn the box on and open CONNECT › Connect to App.")
+                        step(2, "Tap Pair over Bluetooth, choose your box and type the 6-digit code it shows.")
+                        step(3, "Done. Keep Bluetooth on; the app reconnects to this box only, whenever it is near.")
+                    }
+                    .padding()
+                    .card()
                 }
-                .padding()
-                .card()
 
                 Button {
                     showPair = true
                 } label: {
-                    Label("Pair over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
+                    Label(store.ble.saved.isEmpty ? "Pair over Bluetooth" : "Choose box", systemImage: "dot.radiowaves.left.and.right")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }

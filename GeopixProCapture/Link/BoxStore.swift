@@ -45,7 +45,7 @@ final class BoxStore {
     private static let pingInterval: TimeInterval = 4
     private static let deadAfter: TimeInterval = 10
     private static let ackTimeout: TimeInterval = 2
-    private static let busyTimeout: TimeInterval = 25
+    static let busyTimeout: TimeInterval = 25
     private static let memberHiInterval: TimeInterval = 4
     private static let maxFrameBytes = 200
 
@@ -84,6 +84,11 @@ final class BoxStore {
     @ObservationIgnored private var lastHubHi = Date.distantPast
     static let hubHiInterval: TimeInterval = 4
     @ObservationIgnored private var lastStatus: [Int: Date] = [:]
+    /// Trigger lists every member's camera, so all members are watched while it is on screen.
+    @ObservationIgnored var triggerWatching = false
+    private var activeWatches: Set<Int> {
+        triggerWatching && current == 0 ? watched.union(hub.members.map(\.slot)) : watched
+    }
     /// Member boxes whose live status is wanted besides the current one (boxes assigned to cameras).
     @ObservationIgnored private var watched: Set<Int> = []
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -108,6 +113,12 @@ final class BoxStore {
     /// A member is reachable when the hub says so; the hub is reachable while the link is live.
     func isOnline(_ index: Int) -> Bool {
         index == 0 ? isLive : (hub.members.first { $0.slot == index }?.online ?? false)
+    }
+
+    /// The current box is reachable and its status really is its own (name matches the hub's list), so
+    /// firing or changing it cannot reach another box.
+    var currentIsConfirmed: Bool {
+        isLive && isOnline(current) && box.hasSnapshot && box.label == label(of: current)
     }
 
     /// Box index for a label: 0 for the hub, else the Box Link slot; nil when no such box is known.
@@ -149,6 +160,11 @@ final class BoxStore {
         guard !started else { return }
         started = true
         ble.onEvent = { [weak self] event in self?.onBLE(event) }
+        ble.onLog = { CameraLog.add($0) }
+        ble.helloFrame = { [weak self] in
+            guard let ui = self?.cachedUI(box: 0) else { return BLELink.plainHello }
+            return "{\"t\":\"hi\",\"k\":\(JSONText.string(ui))}"
+        }
         if ProcessInfo.processInfo.arguments.contains("-demo") {
             startDemo()
         } else if Self.bluetoothOnly {
@@ -173,7 +189,7 @@ final class BoxStore {
         liveActivity.appDidBecomeActive()
         guard started, !isDemo else { return }
         if Self.bluetoothOnly {
-            ble.start()
+            ble.resumeIfIdle()
             if ble.isOpen, link != .live { becameActive(.bluetooth) }
             return
         }
@@ -196,7 +212,7 @@ final class BoxStore {
     func reconnectNow() {
         guard !isDemo else { return }
         if Self.bluetoothOnly {
-            ble.start()
+            if ble.isOpen { sendHi(box: 0) } else { ble.retrySaved() }
             return
         }
         backoff = 1
@@ -285,11 +301,23 @@ final class BoxStore {
         }
     }
 
+    /// Which member each slot held last, to notice when the hub puts another box there.
+    @ObservationIgnored private var slotLabels: [Int: String] = [:]
+    /// The box the states in `boxes` came from.
+    @ObservationIgnored private var lastBLEHub: UUID?
+
     private func onBLE(_ event: BLELink.Event) {
         guard !isDemo else { return }
         switch event {
         case .open:
-            if !socketOpen { becameActive(.bluetooth) }
+            if !socketOpen {
+                // Nothing of the previous box may show up under the new one.
+                if lastBLEHub != ble.rememberedID { resetBoxes() }
+                lastBLEHub = ble.rememberedID
+                clearInFlight()
+                snapshotLate = false
+                becameActive(.bluetooth, snapshotFollows: true)
+            }
         case .text(let text):
             // Always handled: in the background a stale WiFi socket may still look open.
             if transport == .bluetooth { lastRx = Date() }
@@ -302,7 +330,28 @@ final class BoxStore {
         }
     }
 
-    private func becameActive(_ kind: Transport) {
+    private func resetBoxes() {
+        boxes = [0: BoxState()]
+        current = 0
+        slotLabels.removeAll()
+        watched.removeAll()
+        sensorHistory.removeAll()
+    }
+
+    /// Requests and half-received frames of the link that just ended.
+    private func clearInFlight() {
+        pending.removeAll()
+        pendingKeys.removeAll()
+        lastStatus.removeAll()
+        lastMemberHi.removeAll()
+        chunks.removeAll()
+        ackToasts.removeAll()
+        busyActions.removeAll()
+        busyDeadline.removeAll()
+    }
+
+    /// `snapshotFollows`: BLELink opens on the box's snapshot and hands it over right after.
+    private func becameActive(_ kind: Transport, snapshotFollows: Bool = false) {
         transport = kind
         link = .live
         everConnected = true
@@ -310,7 +359,7 @@ final class BoxStore {
         lastRx = Date()
         lastPing = Date()
         // The box sends nothing by itself: ask for the snapshot (without sections when cached).
-        sendHi(box: 0)
+        if snapshotFollows { lastHubHi = Date() } else { sendHi(box: 0) }
         if current > 0 { requestMemberSnapshot(current) }
     }
 
@@ -360,6 +409,9 @@ final class BoxStore {
 
     func forgetBluetooth() {
         ble.forget()
+        lastBLEHub = nil
+        resetBoxes()
+        clearInFlight()
     }
 
     // MARK: Schema cache
@@ -404,7 +456,7 @@ final class BoxStore {
         if isDemo {
             demoTick += 1
             let fast = ["TRAIL MODE", "MULTI BOX"].contains(box.mode)
-            if fast || demoTick % 2 == 0 { demoBox?.tick(current: current, watched: watched) }
+            if fast || demoTick % 2 == 0 { demoBox?.tick(current: current, watched: activeWatches) }
             lastRx = now
         } else if link == .live {
             if now.timeIntervalSince(lastPing) >= Self.pingInterval {
@@ -428,7 +480,7 @@ final class BoxStore {
                 requestMemberSnapshot(current)
             }
             // Boxes assigned to cameras: ask again when a member's status has gone quiet.
-            for index in watched where index != current && isOnline(index) {
+            for index in activeWatches where index != current && isOnline(index) {
                 let quiet = now.timeIntervalSince(lastStatus[index] ?? .distantPast) > 3
                 if quiet, now.timeIntervalSince(lastMemberHi[index] ?? .distantPast) >= Self.memberHiInterval {
                     requestMemberSnapshot(index)
@@ -452,6 +504,7 @@ final class BoxStore {
             busyDeadline[id] = nil
             busyActions.remove(id)
             ackToasts[id] = nil
+            if id == "0|mc.t1" { showToast("The box did not confirm. Check the photos before shooting again.") }
         }
     }
 
@@ -464,6 +517,7 @@ final class BoxStore {
             var s = boxes[index] ?? BoxState()
             s.applySnapshot(withCachedSchema(msg, box: index))
             boxes[index] = s
+            if index == 0 { dropReplacedMembers() }
             if index == 0 { backoff = 1 }
             sendFrame(t: "act", k: "tsync", v: Double(Self.localEpoch), box: index)
             if index == 0 { refreshLiveActivity() }
@@ -471,6 +525,7 @@ final class BoxStore {
             var s = boxes[index] ?? BoxState()
             s.applyStatus(msg)
             boxes[index] = s
+            if index == 0 { dropReplacedMembers() }
             lastStatus[index] = Date()
             recordSample(index, s)
             if index == 0 { refreshLiveActivity() }
@@ -512,6 +567,21 @@ final class BoxStore {
         }
     }
 
+    /// The hub put another box in a slot: what was stored for that slot belongs to the old one.
+    private func dropReplacedMembers() {
+        for member in hub.members {
+            let slot = member.slot
+            let known = slotLabels.updateValue(member.label, forKey: slot)
+            guard let known, known != member.label else { continue }
+            boxes[slot] = nil
+            sensorHistory[slot] = nil
+            chunks[slot] = nil
+            lastStatus[slot] = nil
+            lastMemberHi[slot] = nil
+            for id in pending.keys where id.hasPrefix("\(slot)|") { clearPending(id) }
+        }
+    }
+
     /// Member frames: `#<slot>|<id>|<idx>|<cnt>|<text piece>`.
     private func handleChunk(_ text: String) {
         let parts = text.dropFirst().split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
@@ -545,10 +615,16 @@ final class BoxStore {
 
     /// Sends one frame. Frames over 200 bytes make the box drop the client, so they are refused here.
     @discardableResult
-    private func sendFrame(t: String, k: String? = nil, v: Double? = nil, box index: Int) -> Bool {
+    private func sendFrame(t: String, k: String? = nil, v: Double? = nil, rev: Int? = nil, box index: Int) -> Bool {
         if isDemo {
             demoBox?.receive(t: t, k: k, v: v, box: index)
             return true
+        }
+        // Forgetting the phone remote can delete the bond this app uses on some firmware: never sent.
+        // "Stop HID" / "Turn off" (bt.po) ends the remote and keeps the bond.
+        if k == "bt.fp" {
+            showToast("Not sent: it could remove this app's own pairing. Turn the phone remote off instead.")
+            return false
         }
         guard link == .live, socketOpen || ble.isOpen else {
             showToast("Not connected")
@@ -557,6 +633,7 @@ final class BoxStore {
         var parts = ["\"t\":\(JSONText.string(t))"]
         if let k { parts.append("\"k\":\(JSONText.string(k))") }
         if let v { parts.append("\"v\":\(JSONText.number(v))") }
+        if let rev { parts.append("\"r\":\(rev)") }
         if index > 0 { parts.append("\"b\":\(index)") }
         let frame = "{" + parts.joined(separator: ",") + "}"
         guard transmit(frame) else {
@@ -588,14 +665,18 @@ final class BoxStore {
         pendingKeys.insert(id)
     }
 
-    /// Runs an action. `busy` shows a spinner until ack/err (25 s safety); `toast` is shown on ack.
-    func act(_ key: String, _ value: Double? = nil, box index: Int? = nil, busy: Bool = false, toast: String? = nil) {
+    /// Runs an action. `busy` shows a spinner until ack/err (25 s safety, or `timeout`); `toast` is shown on ack.
+    /// Camera commands (`mc.*`) carry the camera list revision when the box reports one, so a box whose
+    /// cameras changed in between refuses them (BLE_HANDOFF.md §9).
+    func act(_ key: String, _ value: Double? = nil, box index: Int? = nil, busy: Bool = false,
+             timeout: TimeInterval = BoxStore.busyTimeout, toast: String? = nil) {
         let index = index ?? current
         let id = "\(index)|\(key)"
-        guard sendFrame(t: "act", k: key, v: value, box: index) else { return }
+        let rev = index == 0 && key.hasPrefix("mc.") ? hub.st.int("mcRev") : nil
+        guard sendFrame(t: "act", k: key, v: value, rev: rev, box: index) else { return }
         if busy {
             busyActions.insert(id)
-            busyDeadline[id] = Date().addingTimeInterval(Self.busyTimeout)
+            busyDeadline[id] = Date().addingTimeInterval(timeout)
         }
         if let toast { ackToasts[id] = toast }
     }

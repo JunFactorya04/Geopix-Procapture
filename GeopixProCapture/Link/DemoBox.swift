@@ -4,6 +4,14 @@ import Foundation
 /// Lets people (and App Review) try the whole app without hardware.
 @MainActor
 final class DemoBox {
+    /// `-multiCam`: one box with three cameras (mcV 1). `-triggerFleet`: one camera on each of three boxes.
+    private let multi: Bool
+    /// Same rows as `st.cams`: state, brand, half-press ms, hold ms, address suffix.
+    private var rows: [[Any]] = [
+        [3, 1, 100, 5, "01:02:11"], [3, 2, 100, 5, "01:02:22"], [3, 3, 0, 5, "01:02:33"],
+    ]
+    private var names = ["ILCE-7M4", "EOS R6m2", "Nikon Z6 III"]
+    private var cameraCount: Int { rows.indices.filter(cameraReady).count }
     private struct Sim {
         var label: String
         var online = true
@@ -42,7 +50,9 @@ final class DemoBox {
     private let deliver: (JSONObject, Int) -> Void
     private let started = Date()
 
-    init(deliver: @escaping (JSONObject, Int) -> Void) {
+    init(multi: Bool = ProcessInfo.processInfo.arguments.contains("-multiCam"),
+         deliver: @escaping (JSONObject, Int) -> Void) {
+        self.multi = multi
         self.deliver = deliver
         sections = (try? JSONSerialization.jsonObject(with: Data(DemoData.sectionsJSON.utf8))) as? [Any] ?? []
         let base = ((try? JSONSerialization.jsonObject(with: Data(DemoData.cfgJSON.utf8))) as? [String: Double]) ?? [:]
@@ -78,7 +88,20 @@ final class DemoBox {
             a.tpStart = Date().addingTimeInterval(-87 * 5)
             a.tpNext = Date().addingTimeInterval(3.2)
         }
-        sims = [0: a, 1: b, 2: c]
+        if ProcessInfo.processInfo.arguments.contains("-triggerFleet") {
+            b.run = false
+            c.online = true
+            b.sony = 2
+            c.sony = 2
+            b.bonds = 1
+            c.bonds = 1
+        }
+        if multi {
+            a.run = false
+            a.remote = 0
+            a.bonds = 1
+            sims = [0: a]
+        } else { sims = [0: a, 1: b, 2: c] }
     }
 
     // MARK: Phone → box
@@ -103,8 +126,66 @@ final class DemoBox {
         }
     }
 
+    /// The three shutter targets of `-multiCam`, with the box's rules: at most 3, never drop one to add another.
+    private func cameraAct(_ k: String, _ value: Int) {
+        guard var s = sims[0] else { return }
+        let free = freeTargets(s)
+        var ok = true
+        switch k {
+        case "bt.phone":
+            if s.remote == 0 {
+                ok = free > 0
+                if ok { s.remote = 2 }
+            }
+        case "bt.po":
+            s.remote = 0
+        case "mc.t1":
+            ok = ShutterFleet(status(0))?.permits(value) == true
+            if ok { s.shots += 1 }
+        default:
+            guard let slot = k.last.flatMap({ Int(String($0)) }), (1...3).contains(slot) else {
+                ok = false
+                break
+            }
+            let i = slot - 1
+            let brand = rows[i][1] as? Int ?? 0
+            switch k.dropLast() {
+            case "mc.p":
+                ok = free > 0 && brand == 0
+                if ok { rows[i] = [3, slot, slot == 3 ? 0 : 100, 5, "01:02:0\(slot)"]; names[i] = "" }
+            case "mc.c":
+                ok = brand != 0 && (cameraReady(i) || free > 0)
+                if ok { rows[i][0] = 3 }
+            case "mc.d":
+                ok = brand != 0
+                if ok { rows[i][0] = 4 }
+            case "mc.f":
+                rows[i] = [0, 0, 0, 0, ""]
+                names[i] = ""
+            case "mc.h":
+                ok = brand != 0 && brand != 3 && (0...300).contains(value)
+                if ok { rows[i][2] = value }
+            case "mc.w":
+                ok = brand != 0 && (5...500).contains(value)
+                if ok { rows[i][3] = value }
+            default:
+                ok = false
+            }
+        }
+        s.sony = cameraCount > 0 ? 2 : 0
+        sims[0] = s
+        reply(ok ? ["t": "ack", "k": k] : ["t": "err", "k": k, "msg": "Unavailable"], 0)
+        reply(["t": "st", "st": status(0)], 0, after: 0.1)
+    }
+
+    private func cameraReady(_ i: Int) -> Bool { (rows[i][0] as? Int) == 3 }
+    private func freeTargets(_ s: Sim) -> Int { 3 - cameraCount - (s.remote == 0 ? 0 : 1) }
+
     private func act(_ k: String, _ v: Double?, _ box: Int) {
         guard var s = sims[box] else { return }
+        if multi, box == 0, k.hasPrefix("mc.") || k == "bt.phone" || k == "bt.po" {
+            return cameraAct(k, Int(v ?? 0))
+        }
         let now = Date()
         switch k {
         case "start":
@@ -315,6 +396,16 @@ final class DemoBox {
             "boxes": i == 0 ? members() : [],
             "d": sensor ? (s.distance as Any) : (NSNull() as Any),
         ]
+        if ProcessInfo.processInfo.arguments.contains("-triggerFleet"), (0..<3).contains(i), s.sony > 0 {
+            st["bsP"] = ["S07", "C10", "N03"][i]
+            st["bsB"] = ["S", "C", "N"][i]
+        }
+        if multi && i == 0 {
+            st["mcV"] = 1
+            st["mcFree"] = freeTargets(s)
+            st["cams"] = rows
+            st["camN"] = names
+        }
         if sensor {
             st["base"] = 4.25
             st["amp"] = now < s.detectedUntil ? 4200 : 1380

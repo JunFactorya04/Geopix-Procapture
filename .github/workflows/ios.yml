@@ -27,6 +27,9 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
+      - name: Box Bluetooth link against simulated CoreBluetooth
+        run: python3 scripts/test_ble_link.py
+
       - name: Build for iOS Simulator
         run: |
           set -o pipefail
