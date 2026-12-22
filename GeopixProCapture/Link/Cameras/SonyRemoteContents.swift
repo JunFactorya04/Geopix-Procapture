@@ -302,7 +302,7 @@ extension PTPCardReader {
                 }.joined(separator: " ")
                 CameraLog.add("Sony V3 slot \(slot) \(summary)")
                 guard missing.isEmpty else {
-                    throw SonyCard.Failure("Sony Remote Transfer not advertised. Choose Standard PTP or USB MTP.")
+                    throw SonyCard.Failure("This camera does not offer its memory card this way. Choose Standard PTP or USB MTP.")
                 }
                 supportsSonyPreview = ops.contains(Remote.preview)
                 let data = try await read(Remote.dates, [slot], "923B Dates")
@@ -310,7 +310,7 @@ extension PTPCardReader {
                 CameraLog.add("Sony V3 slot \(slot) date entries \(count)")
                 guard count > 0 else {
                     finished = true
-                    return CardPages.Batch(files: [], more: false, note: "Slot \(slot) has no dates. No list requested.")
+                    return CardPages.Batch(files: [], more: false, note: "Memory card \(slot) is empty.")
                 }
                 if !Self.oldestFirst { newest = SonyNewestFirst(dates: Remote.dateValues(data), fetch: fetch) }
                 started = true
@@ -319,7 +319,7 @@ extension PTPCardReader {
                 do {
                     let files = try await walk.next()
                     finished = walk.finished
-                    let note = "Sony · Slot \(slot) · \(walk.seen.count) items, newest first"
+                    let note = "Memory card \(slot) · \(walk.seen.count) items, newest first"
                         + (walk.stalled ? " · Incomplete list, cursor stalled" : "")
                     CameraLog.add("Sony V3 \(note), \(pageNumber) requests, \(files.count) files")
                     return CardPages.Batch(files: files, more: !finished, note: note)
@@ -340,7 +340,7 @@ extension PTPCardReader {
             finished = page.count < 100 || stuck
             cursor = page.cursor
             seen.formUnion(page.ids)
-            let note = "Sony · Slot \(slot) · \(seen.count) items, oldest first" + (stuck ? " · Incomplete list, cursor stalled" : "")
+            let note = "Memory card \(slot) · \(seen.count) items, oldest first" + (stuck ? " · Incomplete list, cursor stalled" : "")
             CameraLog.add("Sony V3 \(note), page \(pageNumber), \(page.files.count) files")
             return CardPages.Batch(files: page.files, more: !finished, note: note)
         }

@@ -12,7 +12,7 @@ Bản All in One dùng mã nền JunFactorya04/Geopix-Procapture tại f4f82c405
 
 | Điểm vào trong GeopixProCapture | Trách nhiệm và điều kiện |
 |---|---|
-| Views/Media/MediaImportSheet.swift | Media → Import → Connected cameras → mở tên Sony → Sony Remote · Slot 1 hoặc Slot 2. Chọn Standard PTP riêng. Canon vào thẳng nguồn đang kết nối. USB chuyển ảnh có hàng riêng khi không bị Live View giữ. |
+| Views/Media/MediaImportSheet.swift | Media → Import → Connected cameras → mở tên Sony → Memory card 1 hoặc Memory card 2 (Sony Remote). Chọn Standard PTP riêng. Canon vào thẳng nguồn đang kết nối. USB chuyển ảnh có hàng riêng khi không bị Live View giữ. |
 | Model/MediaImport.swift | CardSource.camera chọn pageFactory, thumbnail, preview và original. Không gọi listCard cũ để thử Sony Remote vì sẽ đi PTP chuẩn. |
 | Model/CardCatalog.swift | CardPages.next cho từng lượt mở. Ghép cặp theo storage, folder, stem và loại. Một shot có thể gồm nhiều file. Đổi thẻ phải đóng rồi mở lại nguồn. |
 | Link/Cameras/PTPCardReader.swift | Dùng phiên PTP sẵn có, phân biệt remote/ với ptpcard/. Không mở session thứ hai trong khi Live View chiếm thiết bị. |

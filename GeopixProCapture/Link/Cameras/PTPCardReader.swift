@@ -82,7 +82,7 @@ final class PTPCardReader {
             }
             if op == 0x101B && [0x2005, 0x201D].contains(r.code) { partialSupported = false }
             if op == 0x923B && [0x201D, 0x2013].contains(r.code) {
-                throw SonyCard.Failure(String(format: "Sony 923B (0x%04X). Slot empty or unavailable. Check the slot and retry.", r.code))
+                throw SonyCard.Failure(String(format: "Sony 923B (0x%04X). No memory card in this slot, or it is unavailable. Check it and retry.", r.code))
             }
             throw SonyCard.failure(name, r.code)
         }
