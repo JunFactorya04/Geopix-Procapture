@@ -14,7 +14,11 @@ struct ShutterFleet {
         let suffix: String
         /// Name the body advertised when it was paired (`camN`); nil when the box does not report it.
         let name: String?
+        /// Own timing instead of the box's shared Focus Delay / Shutter pulse (`camO`); nil when not reported.
+        let overrides: Int?
 
+        var ownFocus: Bool { (overrides ?? 0) & 1 != 0 }
+        var ownHold: Bool { (overrides ?? 0) & 2 != 0 }
         var bit: Int { 1 << (id - 1) }
         var title: String { ["Camera", "Sony", "Canon", "Nikon"][brand] }
         /// "Sony α7 IV" when the box names the body, else the brand.
@@ -58,6 +62,7 @@ struct ShutterFleet {
               let rows = st["cams"] as? [[Any]], rows.count == 3 else { return nil }
         // Optional, and never a reason to refuse the list.
         let names = st["camN"] as? [String] ?? []
+        let own = st["camO"] as? [Int] ?? []
         var cameras: [Camera] = []
         for (i, row) in rows.enumerated() {
             guard row.count == 5,
@@ -69,7 +74,7 @@ struct ShutterFleet {
                   state != 3 || (brand != 0 && !suffix.isEmpty) else { return nil }
             let name = names.count == 3 && brand != 0 && !names[i].isEmpty ? names[i] : nil
             cameras.append(Camera(id: i + 1, state: state, brand: brand, focus: focus, hold: hold,
-                                  suffix: suffix, name: name))
+                                  suffix: suffix, name: name, overrides: own.count == 3 ? own[i] : nil))
         }
         guard cameras.filter(\.online).count + (phone == 2 ? 1 : 0) <= 3 else { return nil }
         self.cameras = cameras

@@ -11,6 +11,8 @@ final class DemoBox {
         [3, 1, 100, 5, "01:02:11"], [3, 2, 100, 5, "01:02:22"], [3, 3, 0, 5, "01:02:33"],
     ]
     private var names = ["ILCE-7M4", "EOS R6m2", "Nikon Z6 III"]
+    /// Own timing per camera, as `st.camO`; 0 follows the shared settings.
+    private var own = [0, 0, 0]
     private var cameraCount: Int { rows.indices.filter(cameraReady).count }
     private struct Sim {
         var label: String
@@ -152,7 +154,7 @@ final class DemoBox {
             switch k.dropLast() {
             case "mc.p":
                 ok = free > 0 && brand == 0
-                if ok { rows[i] = [3, slot, slot == 3 ? 0 : 100, 5, "01:02:0\(slot)"]; names[i] = "" }
+                if ok { rows[i] = [3, slot, slot == 3 ? 0 : 100, 5, "01:02:0\(slot)"]; names[i] = ""; own[i] = 0 }
             case "mc.c":
                 ok = brand != 0 && (cameraReady(i) || free > 0)
                 if ok { rows[i][0] = 3 }
@@ -163,11 +165,11 @@ final class DemoBox {
                 rows[i] = [0, 0, 0, 0, ""]
                 names[i] = ""
             case "mc.h":
-                ok = brand != 0 && brand != 3 && (0...300).contains(value)
-                if ok { rows[i][2] = value }
+                ok = brand != 0 && brand != 3 && (-1...300).contains(value)
+                if ok { rows[i][2] = value < 0 ? 100 : value; own[i] = value < 0 ? own[i] & ~1 : own[i] | 1 }
             case "mc.w":
-                ok = brand != 0 && (5...500).contains(value)
-                if ok { rows[i][3] = value }
+                ok = brand != 0 && (value == -1 || (5...500).contains(value))
+                if ok { rows[i][3] = value < 0 ? 5 : value; own[i] = value < 0 ? own[i] & ~2 : own[i] | 2 }
             default:
                 ok = false
             }
@@ -405,6 +407,8 @@ final class DemoBox {
             st["mcFree"] = freeTargets(s)
             st["cams"] = rows
             st["camN"] = names
+            st["camO"] = own
+            st["bhApp"] = 0
         }
         if sensor {
             st["base"] = 4.25

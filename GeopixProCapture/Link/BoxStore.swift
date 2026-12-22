@@ -620,10 +620,10 @@ final class BoxStore {
             demoBox?.receive(t: t, k: k, v: v, box: index)
             return true
         }
-        // Forgetting the phone remote can delete the bond this app uses on some firmware: never sent.
-        // "Stop HID" / "Turn off" (bt.po) ends the remote and keeps the bond.
-        if k == "bt.fp" {
-            showToast("Not sent: it could remove this app's own pairing. Turn the phone remote off instead.")
+        // Remote and app on the same phone share one pairing: forgetting it would drop the app too.
+        // Another phone can be forgotten freely.
+        if k == "bt.fp", state(index).remoteSharesApp == true {
+            showToast("This phone also runs the app. Turn the phone remote off instead.")
             return false
         }
         guard link == .live, socketOpen || ble.isOpen else {

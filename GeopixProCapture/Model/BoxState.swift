@@ -46,6 +46,9 @@ extension BoxState {
     var bleUp: Bool { st.flag("bleUp") }
     var bleSecondsLeft: Int { st.int("bleT") ?? 0 }
     var bondMask: Int { st.int("bp") ?? 0 }
+    /// The phone remote is a phone that also runs this app on the box, so both share one pairing:
+    /// forgetting it would drop the app. nil on firmware that does not say (v2.4.1).
+    var remoteSharesApp: Bool? { st.int("bhApp").map { $0 != 0 } }
     /// Firmware with NimBLE multi-link reports each Bluetooth peer on its own ("bs" Sony, "bh" phone remote).
     var multiLink: Bool { st.int("bs") != nil || st.int("bh") != nil }
     var sonyLink: PeerLink { peer("bs", legacy: "SONY") }

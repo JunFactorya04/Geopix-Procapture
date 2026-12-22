@@ -184,7 +184,7 @@ Snapshot `st` keys for the app (keep the old ones for older apps):
 | `bsT`, `bhT` | seconds left before auto-off of a waiting Sony / phone remote |
 | `bleT` | legacy: seconds left before auto-off of a waiting peer (smallest) |
 
-Commands (`set`/`act` keys): `bt.sony` pair/connect camera, `bt.phone` pair phone remote, `bt.so` camera off, `bt.po` phone remote off, `bt.off` both off, `bt.fs` / `bt.fp` forget camera / phone bond (the app never sends `bt.fp`: the same iPhone often holds one bond for both the remote and the app). The app shows per-peer "Turn off" only when `bs`/`bh` exist; otherwise it falls back to one "Turn Bluetooth off" and warns that pairing one side drops the other.
+Commands (`set`/`act` keys): `bt.sony` pair/connect camera, `bt.phone` pair phone remote, `bt.so` camera off, `bt.po` phone remote off, `bt.off` both off, `bt.fs` / `bt.fp` forget camera / phone bond (`bhApp` in `st`: 1 = the remote is a phone that also has app control, so both share one bond; then the app offers only `bt.po` and never sends `bt.fp`, and the box should treat `bt.fp` as stop with the bond kept. 0 = another phone: `bt.fp` deletes that phone's bond only. Absent, as in v2.4.1: the app asks the user which phone it is). The app shows per-peer "Turn off" only when `bs`/`bh` exist; otherwise it falls back to one "Turn Bluetooth off" and warns that pairing one side drops the other.
 
 Tests: Sony shutter lag with the phone also linked (compare with Sony alone, Burst 5/10/20 at H), heap with SoftAP + 2 BLE links, Sony auto-reconnect while the phone stays linked.
 
@@ -201,6 +201,7 @@ One box fires up to **three shutter targets**: CAM 1-3 and the phone remote (HID
 | `cams` | three rows in CAM order: `[state, brand, half-press ms 0-300, hold ms 5-500, address suffix]`, empty slot `[0,0,0,0,""]` |
 | `bh` | phone remote, as in §8; 1 and 2 both hold a place |
 | `camN` | optional: three names as advertised when paired (`"ILCE-7M4"`), `""` = unknown |
+| `camO` | optional: three flags, bit 1 = own half press, bit 2 = own hold, 0 = follows the shared Focus Delay / Shutter pulse (default after pairing). `cams` always holds the effective ms |
 | `mcRev` | optional: 1-65535, random start at boot, bumped when a CAM slot's address or the remote phone changes (not on pause, reconnect or timing) |
 
 State: 0 empty, 1 scanning, 2 connecting, 3 ready, 4 paused, 5 reconnecting, 6 full, 7 none found, 8 several found, 9 open failed, 10 save failed. Brand: 0 none, 1 Sony, 2 Canon, 3 Nikon.
@@ -210,8 +211,8 @@ State: 0 empty, 1 scanning, 2 connecting, 3 ready, 4 paused, 5 reconnecting, 6 f
 | `mc.p1`-`mc.p3` | 0 | scan and pair into an empty slot, brand detected by the box |
 | `mc.c1`-`mc.c3` / `mc.d1`-`mc.d3` | 0 | reconnect / pause (gives the place back) |
 | `mc.f1`-`mc.f3` | 0 | unassign the slot, bond kept |
-| `mc.h1`-`mc.h3` | 0-300 | half-press lead, ms (not Nikon) |
-| `mc.w1`-`mc.w3` | 5-500 | full-press hold, ms |
+| `mc.h1`-`mc.h3` | 0-300 | own half-press lead, ms (not Nikon); -1 = back to shared, only with `camO` |
+| `mc.w1`-`mc.w3` | 5-500 | own full-press hold, ms; -1 = back to shared, only with `camO` |
 | `bt.phone` / `bt.po` | 0 | phone remote on / stop (bond kept) |
 | `mc.t1` | 1-14 | fire this group once, no wired output: bits 1, 2, 4 = CAM 1-3, 8 = phone; at most 3 bits, all ready, else `err` |
 

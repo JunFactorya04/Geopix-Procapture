@@ -54,7 +54,7 @@ final class TriggerFleetUITests: XCTestCase {
         let selectC = app.buttons["Select Box C"]
         reach(selectC, in: app)
         XCTAssertTrue(app.buttons["Select Box B"].exists)
-        XCTAssertFalse(app.buttons["Forget phone remote"].exists)
+        XCTAssertTrue(app.buttons["Forget phone"].exists, "another phone can still be forgotten")
         selectC.tap()
         XCTAssertTrue(app.buttons["Show all boxes"].waitForExistence(timeout: 5))
     }

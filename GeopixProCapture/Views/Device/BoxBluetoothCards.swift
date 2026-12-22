@@ -153,8 +153,8 @@ private struct PeerCard: View {
                     }
                 }
             } else if !isCamera {
-                Text("Phone shutter only. App control is separate.")
-                    .font(.caption).foregroundStyle(.secondary)
+                ForgetRemoteButton(index: index, label: label, enabled: paired && valid(label) && !busy)
+                    .frame(maxWidth: .infinity, minHeight: 32)
             }
         }
         .padding(12)
@@ -162,6 +162,52 @@ private struct PeerCard: View {
         .card()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title), \(state)")
+    }
+}
+
+/// Forgets the phone used as shutter remote. When that phone is the one running this app, the pairing is
+/// shared and only turning the remote off is offered; older firmware cannot tell, so the user is asked.
+struct ForgetRemoteButton: View {
+    @Environment(BoxStore.self) private var store
+    let index: Int
+    let label: String
+    let enabled: Bool
+    @State private var asking = false
+
+    var body: some View {
+        let shared = store.state(index).remoteSharesApp
+        Group {
+            if shared == true {
+                Text("Shared with this app")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHint("Turn the remote off instead of forgetting it")
+            } else {
+                Button("Forget phone", role: .destructive) { asking = true }
+                    .buttonStyle(.borderless)
+                    .disabled(!enabled)
+            }
+        }
+        .font(.footnote)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .alert("Forget the phone remote on Box \(label)?", isPresented: $asking) {
+            if shared == nil {
+                Button("It is another phone: forget", role: .destructive) { send("bt.fp") }
+                Button("It is this iPhone: turn off only") { send("bt.po") }
+            } else {
+                Button("Forget", role: .destructive) { send("bt.fp") }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(shared == nil
+                 ? "If this iPhone is the remote, forgetting it can also disconnect this app from the box."
+                 : "That phone has to pair again to be used as a remote. This app stays connected.")
+        }
+    }
+
+    private func send(_ key: String) {
+        guard enabled, store.label(of: index) == label, store.state(index).label == label else { return }
+        store.act(key, box: index)
     }
 }
 

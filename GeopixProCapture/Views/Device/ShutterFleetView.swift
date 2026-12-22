@@ -21,7 +21,7 @@ struct ShutterFleetView: View {
             }
             Text(fleet.free == 0
                  ? "All 3 places are taken. Pause one target to add another. App control stays connected."
-                 : "Put only one camera in remote pairing mode, then tap Pair auto. The box detects its brand.")
+                 : "Put only one camera in remote pairing mode, then tap Pair auto. App control takes no place.")
                 .font(.footnote)
                 .foregroundStyle(fleet.free == 0 ? Color.orange : Color.secondary)
                 .lineLimit(2, reservesSpace: true)
@@ -120,13 +120,19 @@ struct ShutterFleetView: View {
     private func timing(_ cam: ShutterFleet.Camera) -> some View {
         Menu {
             if cam.hasHalfPress {
-                Menu("Half press · \(cam.focus) ms") {
+                Menu("Half press · " + timingText(cam.focus, own: cam.ownFocus, cam)) {
+                    if cam.overrides != nil {
+                        Button("Use shared Focus Delay") { send("mc.h\(cam.id)", -1) }.disabled(!cam.ownFocus)
+                    }
                     ForEach([0, 50, 100, 150, 200, 250, 300], id: \.self) { ms in
                         Button("\(ms) ms") { send("mc.h\(cam.id)", ms) }
                     }
                 }
             }
-            Menu("Hold · \(cam.hold) ms") {
+            Menu("Hold · " + timingText(cam.hold, own: cam.ownHold, cam)) {
+                if cam.overrides != nil {
+                    Button("Use shared Shutter pulse") { send("mc.w\(cam.id)", -1) }.disabled(!cam.ownHold)
+                }
                 ForEach([5, 10, 25, 50, 100, 200, 500], id: \.self) { ms in
                     Button("\(ms) ms") { send("mc.w\(cam.id)", ms) }
                 }
@@ -139,6 +145,10 @@ struct ShutterFleetView: View {
         .opacity(cam.assigned ? 1 : 0)
         .accessibilityHidden(!cam.assigned)
         .accessibilityLabel("CAM \(cam.id) settings")
+    }
+
+    private func timingText(_ ms: Int, own: Bool, _ cam: ShutterFleet.Camera) -> String {
+        "\(ms) ms" + (cam.overrides == nil || own ? "" : " (shared)")
     }
 
     private var phoneCard: some View {
@@ -155,11 +165,7 @@ struct ShutterFleetView: View {
             } else {
                 wideButton("Stop HID", enabled: true) { send("bt.po", toast: "Phone remote stopped") }
             }
-            Text("App control uses no place")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
+            ForgetRemoteButton(index: 0, label: label, enabled: isCurrent && store.hub.bondMask & 2 != 0)
                 .frame(minHeight: 28)
         }
         .fleetCard()
