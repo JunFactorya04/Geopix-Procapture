@@ -99,3 +99,47 @@ final class SonyPTPParserTests: XCTestCase {
         }
     }
 }
+
+final class SonyCardReadTests: XCTestCase {
+    func testPTPList() throws {
+        var data = Data()
+        for n: UInt32 in [2, 0x10001, 0x20001] { data.appendLE(n) }
+        XCTAssertEqual(try SonyCard.ids(data), [0x10001, 0x20001])
+        XCTAssertThrowsError(try SonyCard.ids(Data(data.dropLast())))
+        XCTAssertThrowsError(try SonyCard.ids(Data(repeating: 255, count: 4)))
+        XCTAssertEqual(try SonyCard.ids(Data(count: 4)), [])
+    }
+
+    func testRemoteObjectsExcluded() {
+        for h: UInt32 in [0, 0xFFFFC001, 0xFFFFC002, .max] {
+            XCTAssertFalse(SonyCard.usable(h))
+        }
+        XCTAssertTrue(SonyCard.usable(0x01000003))
+    }
+
+    func testCardEntry() {
+        func entry(_ name: String, storage: UInt32 = 0x10001, format: UInt16 = 0x3801) -> CardFile? {
+            var d = Data()
+            d.appendLE(UInt32(0x10001))
+            d.appendLE(format)
+            d.appendLE(UInt16(1))
+            d.appendLE(UInt32(1024))
+            d.append(Data(count: 40))
+            d.append(UInt8(name.utf16.count + 1))
+            d.appendUTF16Z(name)
+            return SonyCard.file(d, storage: storage, handle: 7, session: "test")
+        }
+        XCTAssertEqual(entry("DSC001.JPG")?.path, "ptpcard/test/65537/7/DSC001.JPG")
+        XCTAssertEqual(entry("DSC001.ARW", format: 0xB101)?.isRaw, true)
+        XCTAssertEqual(entry("DSC001.JPG")?.protected, true)
+        XCTAssertEqual(entry("MOV.MP4")?.isJPEG, false)
+        XCTAssertNil(entry("../photo.JPG"))
+        XCTAssertNil(entry("wrong.JPG", storage: 0x20001))
+        XCTAssertNil(entry("folder.JPG", format: 0x3001))
+    }
+
+    func testErrorsShowCode() {
+        XCTAssertTrue(SonyCard.failure("GetStorageIDs", 0x2005).message.contains("0x2005"))
+        XCTAssertTrue(SonyCard.failure("GetObjectHandles", 0x200F).message.contains("denied"))
+    }
+}

@@ -17,6 +17,7 @@ final class SonyPTPTransport: CameraTransport {
     private weak var model: CameraModel?
     private let host: String
     private let client: PTPChannel
+    private(set) lazy var cardReader = PTPCardReader(client, model: model, sony: true)
     private var runTask: Task<Void, Never>?
     private var props: [UInt16: SonyProp] = [:]
     private var nudgeRemainder = 0.0
@@ -69,6 +70,10 @@ final class SonyPTPTransport: CameraTransport {
             await refreshProps()
             var lastProps = Date()
             while !Task.isCancelled {
+                if cardReader.busy > 0 {
+                    try await Task.sleep(for: .milliseconds(60))
+                    continue
+                }
                 try await liveFrame()
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
@@ -513,5 +518,20 @@ enum SonyPTP {
         case .drive:
             return drives.first { $0.1 == text }?.0
         }
+    }
+}
+
+extension SonyPTPTransport {
+    var canTryCard: Bool { true }
+    func listCard(limit: Int) async throws -> [CardFile] {
+        try await cardReader.pages().first(limit)
+    }
+
+    func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
+        try await cardReader.image(file, thumbnail: thumbnail)
+    }
+
+    func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
+        try await cardReader.original(file)
     }
 }

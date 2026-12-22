@@ -13,6 +13,8 @@ struct MediaFile: Codable, Hashable, Identifiable {
     var bytes: Int64
     var sha256: String
     var inPhotos = false
+    /// Identity on the camera's card (storage, folder, name, size, date), nil for other sources.
+    var cardKey: String?
 
     var id: String { storedName }
     var ext: String { (name as NSString).pathExtension.uppercased() }
@@ -176,15 +178,27 @@ final class MediaLibrary {
     /// `byContent`: duplicates are found by SHA-256 instead of by name (iPhone Photos picks, whose
     /// names are not unique), and the file becomes its own shot.
     func add(fileAt tmp: URL, name: String, camera: String, source: MediaShot.Source,
-             expectedBytes: Int64? = nil, byContent: Bool = false) async throws -> MediaShot? {
+             expectedBytes: Int64? = nil, byContent: Bool = false,
+             cardKey: String? = nil, cardGroup: String? = nil) async throws -> MediaShot? {
         let fm = FileManager.default
         defer { try? fm.removeItem(at: tmp) }
-        if !byContent, contains(camera: camera, name: name) { return nil }
+        if cardKey == nil, !byContent, contains(camera: camera, name: name) { return nil }
         let (bytes, hash) = try await Task.detached(priority: .utility) { try Self.digest(tmp) }.value
         guard bytes > 0 else { throw MediaError.empty }
         if let expectedBytes, expectedBytes != bytes { throw MediaError.mismatch }
         // Another copy of the same file may have finished while this one was being checked.
-        if byContent {
+        if let cardKey {
+            // Identical bytes under the same name are never stored twice: imported before card keys
+            // existed, over the other link (WiFi / USB), or backed up to both card slots.
+            for i in shots.indices where shots[i].camera == camera {
+                guard let j = shots[i].files.firstIndex(where: { $0.sha256 == hash && $0.name == name }) else { continue }
+                if shots[i].files[j].cardKey == nil {
+                    shots[i].files[j].cardKey = cardKey
+                    save()
+                }
+                return shots[i]
+            }
+        } else if byContent {
             if shots.contains(where: { $0.files.contains { $0.sha256 == hash } }) { return nil }
         } else if contains(camera: camera, name: name) {
             return nil
@@ -195,9 +209,12 @@ final class MediaLibrary {
         if !ext.isEmpty { stored += "." + ext }
         let dest = folder.appendingPathComponent(stored)
         try fm.moveItem(at: tmp, to: dest)
-        let file = MediaFile(name: name, storedName: stored, bytes: bytes, sha256: hash)
+        let file = MediaFile(name: name, storedName: stored, bytes: bytes, sha256: hash, cardKey: cardKey)
 
-        let stem = byContent ? Self.stem(of: name) + "#" + String(hash.prefix(12)) : Self.stem(of: name)
+        var stem = cardGroup ?? (byContent ? Self.stem(of: name) + "#" + String(hash.prefix(12)) : Self.stem(of: name))
+        if cardKey != nil, shots.contains(where: { $0.camera == camera && $0.stem == stem && $0.files.contains { $0.name == name } }) {
+            stem += "#" + String(hash.prefix(12))
+        }
         let shot: MediaShot
         if let i = shots.firstIndex(where: { $0.camera == camera && $0.stem == stem }) {
             shots[i].files.append(file)

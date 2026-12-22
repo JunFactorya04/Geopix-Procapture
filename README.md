@@ -1,5 +1,8 @@
 # Geopix Pro Capture (iOS)
 
+**Media V3** (card browsing over WiFi and USB): [hand-off and tests](docs/AI_HANDOFF_MEDIA_V3_VI.md) ·
+[real-camera checklist](docs/MEDIA_CHECKLIST.md) · [third-party code](ThirdParty/README.md)
+
 Native SwiftUI app for the Geopix box (ESP32). It replaces the box's web page: the phone joins the
 box's own WiFi (`GEOPIX-<label>`) and talks to it directly over `ws://192.168.4.1/ws` with
 Network.framework. No WebView, no local server.

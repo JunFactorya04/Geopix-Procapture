@@ -27,6 +27,14 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
+      - name: Media card readers against simulated cameras (PTP, Sony, Canon CCAPI, USB)
+        run: |
+          mkdir -p screenshots
+          for t in test_card_core test_card_import test_usb_reader; do
+            echo "== $t"; python3 scripts/$t.py
+          done 2>&1 | tee screenshots/card-tests.txt
+          test "${PIPESTATUS[0]}" -eq 0
+
       - name: Build for iOS Simulator
         run: |
           set -o pipefail

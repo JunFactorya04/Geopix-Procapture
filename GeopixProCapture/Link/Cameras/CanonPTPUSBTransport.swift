@@ -9,6 +9,7 @@ import Foundation
 final class CanonPTPUSBTransport: CameraTransport {
     private weak var model: CameraModel?
     private let client: PTPChannel
+    private(set) lazy var cardReader = PTPCardReader(client, model: model, sony: false)
     private var runTask: Task<Void, Never>?
     /// Current EOS property values (code → raw value) and what the camera accepts.
     private var values: [UInt32: UInt32] = [:]
@@ -55,6 +56,10 @@ final class CanonPTPUSBTransport: CameraTransport {
             _ = try await client.transaction(EOSOp.setDevicePropValueEx, dataOut: EOS.propPayload(EOSProp.evfOutput, 2), name: "EVF to PC")
             model?.connection = .connected
             while !Task.isCancelled {
+                if cardReader.busy > 0 {
+                    try await Task.sleep(for: .milliseconds(60))
+                    continue
+                }
                 try await liveFrame()
                 if Date().timeIntervalSince(lastEvent) > 0.4 {
                     await pollEvents()
@@ -243,43 +248,16 @@ final class CanonPTPUSBTransport: CameraTransport {
 
     var canBrowseCard: Bool { true }
 
-    /// Newest files on the first card, folders skipped. Paths look like "ptp/<handle>/IMG_0001.JPG".
     func listCard(limit: Int) async throws -> [CardFile] {
-        let s = try await client.transaction(PTPIP.Op.getStorageIDs, name: "StorageIDs", timeout: 8)
-        guard s.ok, let storage = EOS.u32Array(s.data).first(where: { $0 & 0xFFFF != 0 }) else { return [] }
-        let h = try await client.transaction(PTPIP.Op.getObjectHandles, params: [storage, 0, 0], name: "ObjectHandles", timeout: 30)
-        guard h.ok else { return [] }
-        var files: [CardFile] = []
-        for handle in EOS.u32Array(h.data).reversed() where files.count < limit {
-            guard let info = await objectInfo(handle), !info.isFolder else { continue }
-            files.append(CardFile(path: "ptp/\(handle)/\(info.name)", protected: info.protected))
-        }
-        return files
+        try await cardReader.pages().first(limit)
     }
 
     func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data {
-        guard let handle = EOS.handle(of: file) else { throw URLError(.badURL) }
-        if !thumbnail, !file.isRaw, let info = await objectInfo(handle), info.size < 20_000_000 {
-            let r = try await client.transaction(PTPIP.Op.getObject, params: [handle], name: "GetObject",
-                                                 timeout: SonyPTPTransport.shotTimeout(bytes: info.size))
-            if r.ok { return r.data }
-        }
-        let r = try await client.transaction(PTPIP.Op.getThumb, params: [handle], name: "GetThumb", timeout: 10)
-        guard r.ok, !r.data.isEmpty else { throw URLError(.cannotDecodeContentData) }
-        return r.data
+        try await cardReader.image(file, thumbnail: thumbnail)
     }
 
     func cardOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
-        guard let handle = EOS.handle(of: file) else { throw URLError(.badURL) }
-        let size = await objectInfo(handle)?.size ?? 0
-        model?.beginTransfer()
-        defer { model?.endTransfer() }
-        let r = try await client.transaction(PTPIP.Op.getObject, params: [handle], name: "GetOriginal",
-                                             timeout: SonyPTPTransport.shotTimeout(bytes: size) * 2)
-        guard r.ok else { throw URLError(.badServerResponse) }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".partial")
-        try r.data.write(to: url)
-        return (url, Int64(r.data.count))
+        try await cardReader.original(file)
     }
 }
 

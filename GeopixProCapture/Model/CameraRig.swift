@@ -10,7 +10,9 @@ struct CameraEntry: Codable, Hashable, Identifiable {
     var id: String { "\(brand)|\(host)" }
     /// `host` of a camera on the iPhone's USB-C port.
     static let usbHost = "usb"
-    var isUSB: Bool { host == Self.usbHost }
+    static func cable(_ host: String) -> Bool { host == usbHost || host.hasPrefix("usb:") }
+    var isUSB: Bool { Self.cable(host) }
+    var deviceID: String? { host.hasPrefix("usb:") ? String(host.dropFirst(4)) : nil }
     var cameraBrand: CameraBrand { CameraBrand(rawValue: brand) ?? .canon }
 
     /// "Canon · CCAPI · 172.20.10.3"
@@ -105,7 +107,7 @@ final class CameraRig {
     // MARK: Adding and removing
 
     func connect(_ entry: CameraEntry) {
-        if let existing = slots.first(where: { $0.entry?.id == entry.id }) {
+        if let existing = slots.first(where: { $0.entry?.id == entry.id }) ?? replugged(entry) {
             selectedID = existing.id
             if existing.isOffline { reconnect(existing) }
             return
@@ -119,6 +121,22 @@ final class CameraRig {
         selectedID = slot.id
         model.connect(brand: entry.cameraBrand, host: entry.host)
         remember(entry)
+    }
+
+    /// iOS may give a camera a new USB id each time it is plugged in: the dropped slot of the same
+    /// body takes the new id (and keeps its boxes) instead of a second slot appearing.
+    private func replugged(_ entry: CameraEntry) -> CameraSlot? {
+        guard entry.isUSB, let slot = slots.first(where: { $0.isOffline && Self.sameCable($0.entry, entry) }) else { return nil }
+        let boxes = slot.boxes
+        slot.entry = entry
+        if !boxes.isEmpty { assignments[slot.storageKey] = boxes }
+        remember(entry)
+        return slot
+    }
+
+    static func sameCable(_ a: CameraEntry?, _ b: CameraEntry) -> Bool {
+        guard let a, a.isUSB, b.isUSB, a.brand == b.brand else { return false }
+        return a.name == b.name || a.host == CameraEntry.usbHost
     }
 
     /// A camera found by the scan that was used before connects by itself, once per app session.
@@ -239,7 +257,8 @@ final class CameraRig {
         guard !entry.host.hasPrefix("demo-") else { return }
         var e = entry
         if let old = recents.first(where: { $0.id == entry.id }), e.name.isEmpty { e.name = old.name }
-        recents.removeAll { $0.id == entry.id }
+        // One row per camera on the cable, whatever id iOS gave it last time.
+        recents.removeAll { $0.id == entry.id || Self.sameCable($0, entry) }
         recents.insert(e, at: 0)
         if recents.count > 6 { recents.removeLast(recents.count - 6) }
         saveRecents()

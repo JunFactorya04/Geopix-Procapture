@@ -112,6 +112,8 @@ struct DeviceView: View {
 
             Text("App \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .font(.caption).foregroundStyle(.tertiary)
+            NavigationLink("Acknowledgements") { AcknowledgementsView() }
+                .font(.caption)
         }
         .padding()
         .card()
