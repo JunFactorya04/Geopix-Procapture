@@ -311,6 +311,49 @@ final class MediaLibrary {
         save()
     }
 
+    struct EditChange {
+        let id: MediaShot.ID
+        let before: PhotoRecipe?
+        let after: PhotoRecipe?
+    }
+
+    /// Persist once, and only publish the new state after the atomic write succeeds.
+    func pasteGlobal(_ copied: PhotoRecipe, to ids: Set<MediaShot.ID>) throws -> [EditChange] {
+        var next = shots
+        var changes = [EditChange]()
+        for i in next.indices where ids.contains(next[i].id) && !next[i].isVideo {
+            let shot = next[i]
+            let raw = shot.hasRaw && (!shot.hasJPEG || (shot.edit?.useRaw ?? copied.useRaw))
+            var pasted = copied.forPaste(raw: raw)
+            pasted.regions = shot.edit?.regions ?? [:]
+            let value: PhotoRecipe? = pasted.isNeutral && !raw ? nil : pasted
+            guard shot.edit != value else { continue }
+            changes.append(EditChange(id:shot.id,before:shot.edit,after:value))
+            next[i].edit = value
+        }
+        if !changes.isEmpty {
+            try JSONEncoder().encode(next).write(to: manifestURL,options:.atomic)
+            shots = next
+        }
+        return changes
+    }
+
+    func undoPaste(_ changes: [EditChange]) throws -> Int {
+        var next = shots
+        let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id,$0) })
+        var count = 0
+        for i in next.indices {
+            guard let change = byID[next[i].id], next[i].edit == change.after else { continue }
+            next[i].edit = change.before
+            count += 1
+        }
+        if count > 0 {
+            try JSONEncoder().encode(next).write(to:manifestURL,options:.atomic)
+            shots = next
+        }
+        return count
+    }
+
     /// Changes one shot's entry in the manifest.
     func updateShot(_ id: MediaShot.ID, _ change: (inout MediaShot) -> Void) {
         guard let i = shots.firstIndex(where: { $0.id == id }) else { return }
@@ -403,4 +446,12 @@ final class MediaLibrary {
             save()
         }
     }
+}
+
+
+@MainActor
+@Observable
+final class PhotoClipboard {
+    static let shared = PhotoClipboard()
+    var recipe: PhotoRecipe?
 }

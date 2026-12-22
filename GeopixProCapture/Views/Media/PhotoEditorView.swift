@@ -84,6 +84,11 @@ struct PhotoEditorView: View {
         VStack(spacing: 0) {
             topBar
             stage
+            if pro && !isVideo {
+                Picker("Pro",selection:$tool) {
+                    ForEach(ProTool.allCases,id: \.self) { t in Text(t.rawValue).tag(t) }
+                }.pickerStyle(.segmented).padding(.horizontal,12).padding(.vertical,9)
+            } else {
             Picker("Tool", selection: $tab) {
                 ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -91,7 +96,9 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)
+            }
             Group {
+                if pro && !isVideo { proPanel } else {
                 switch tab {
                 case .looks: looksPanel
                 case .adjust: adjustPanel
@@ -100,6 +107,7 @@ struct PhotoEditorView: View {
                 case .frame: framePanel
                 case .export: if isVideo { videoExportPanel } else { exportPanel }
                 }
+            }
             }
             .frame(height: Self.panelHeight, alignment: .top)
         }
@@ -112,8 +120,18 @@ struct PhotoEditorView: View {
         .onChange(of: options.size) { _, _ in renderFrame() }
         .onChange(of: after) { _, _ in renderFrame() }
         .onChange(of: recipe) { old, new in
-            if old.useRaw != new.useRaw, !isVideo { Task { await loadBase() } } else { render() }
+            if !isVideo && (old.useRaw != new.useRaw || (new.useRaw && old.develop != new.develop)) {
+                baseTask?.cancel()
+                generation += 1
+                reloadID += 1
+                baseTask = Task {
+                    try? await Task.sleep(for: .milliseconds(180))
+                    if !Task.isCancelled { await loadBase() }
+                }
+            } else { render() }
         }
+        .onChange(of: visibleMask) { _,_ in render() }
+        .onChange(of: showGraph) { _,_ in render() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.lookTypes) { result in
             guard case .success(let url) = result else { return }
             Task { await importLook(url) }
@@ -127,7 +145,7 @@ struct PhotoEditorView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Keeps this look and every adjustment, to use on other photos.")
+            Text("Saves global edits. Local masks stay with this photo.")
         }
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -147,6 +165,8 @@ struct PhotoEditorView: View {
         }
         .sensoryFeedback(.selection, trigger: recipe)
         .onDisappear {
+            previewTask?.cancel()
+            baseTask?.cancel()
             exportJob?.cancel()
             player?.pause()
         }
@@ -157,7 +177,7 @@ struct PhotoEditorView: View {
     private var topBar: some View {
         HStack(spacing: 14) {
             Button("Cancel") {
-                if recipe.sameLook(as: initial) { dismiss() } else { confirmDiscard = true }
+                if recipe == initial { dismiss() } else { confirmDiscard = true }
             }
             .buttonStyle(.bordered)
             Spacer(minLength: 0)
@@ -213,7 +233,7 @@ struct PhotoEditorView: View {
                                 .padding(8)
                         }
                     }
-            } else if options.frame.isActive, let framed {
+            } else if !pro, options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
                     .scaledToFit()
@@ -240,6 +260,266 @@ struct PhotoEditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .overlay(alignment: .topTrailing) {
+            if !isVideo {
+                VStack(alignment:.trailing,spacing:6) {
+                    HStack {
+                        Button(pro ? "Close Pro" : "Pro") { pro.toggle(); if pro { compare = false } }
+                        Button { showGraph.toggle() } label: { Image(systemName:"chart.bar.xaxis") }
+                            .accessibilityLabel("RGB histogram")
+                        Menu {
+                            Button("Copy edits") { PhotoClipboard.shared.recipe = recipe; note = "Copied global edits" }
+                            Button("Paste edits") {
+                                if let copied = PhotoClipboard.shared.recipe {
+                                    commit { r in
+                                        let local = r.regions
+                                        r = copied.forPaste(raw:r.useRaw)
+                                        r.regions = local
+                                    }
+                                }
+                            }.disabled(PhotoClipboard.shared.recipe == nil)
+                        } label: { Image(systemName:"doc.on.doc") }
+                    }.buttonStyle(.bordered).tint(.white)
+                        .background(.black.opacity(0.6),in:Capsule())
+                    if showGraph && visibleMask == nil { histogram }
+                }.padding(6)
+            }
+        }
+    }
+
+    private enum ProTool: String, CaseIterable { case curve = "Curve", wheels = "Grade", raw = "RAW", mask = "Mask" }
+    @State private var pro = false
+    @State private var tool = ProTool.curve
+    @State private var channel = 0
+    @State private var anchor: Int?
+    @State private var wheel = "Midtone"
+    @State private var region = PhotoRegion.subject
+    @State private var showRegion = false
+    @State private var showGraph = false
+    @State private var stats = ChannelStats([])
+    @State private var reloadID = 0
+    @State private var baseTask: Task<Void,Never>?
+    @State private var previewTask: Task<Void,Never>?
+    @State private var editingPro = false
+    @State private var nativeTemperature = 5500.0
+    @State private var nativeTint = 0.0
+    @State private var nativeBoost = 0.0
+    @State private var originalRAW: UIImage?
+    private var visibleMask: PhotoRegion? { pro && tool == .mask && showRegion ? region : nil }
+
+    private func continuous(_ change: (inout PhotoRecipe) -> Void) {
+        if !editingPro { push(); editingPro = true }
+        change(&recipe)
+    }
+    private func row(_ label: String, _ value: Double, _ range: ClosedRange<Double>,
+                     step: Double = 1, set: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 6) {
+            Text(label).frame(width: 68,alignment: .leading)
+            Slider(value: Binding(get: { value }, set: set),in: range,step: step,
+                   onEditingChanged: { if !$0 { editingPro = false } })
+            Text(String(format: step < 1 ? "%.2f" : "%.0f", value))
+                .monospacedDigit().frame(width: 50,alignment: .trailing)
+        }.font(.caption.bold())
+    }
+
+    private var proPanel: some View {
+        VStack(spacing: 6) {
+            switch tool {
+            case .curve: curvePanel
+            case .wheels: wheels
+            case .raw: rawPanel
+            case .mask: maskPanel
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal,12)
+    }
+
+    private var curveKey: String { ImportedColor.curveKeys[channel] }
+    private var points: [ImportedColor.Point] {
+        recipe.imported?.curves[curveKey] ?? [.init(x: 0,y: 0),.init(x: 255,y: 255)]
+    }
+    @ViewBuilder private var curvePanel: some View {
+        HStack {
+            Picker("Channel",selection: $channel) {
+                ForEach(0..<4,id: \.self) { i in Text(["RGB","R","G","B"][i]).tag(i) }
+            }.pickerStyle(.segmented)
+            Button("Reset") { commit { r in r.updateColor { $0.curves[curveKey] = nil } } }
+        }
+        Canvas { ctx, size in
+            let p = points
+            var grid = Path()
+            for i in 1...3 {
+                let x = size.width * CGFloat(i)/4, y = size.height * CGFloat(i)/4
+                grid.move(to: CGPoint(x:x,y:0)); grid.addLine(to: CGPoint(x:x,y:size.height))
+                grid.move(to: CGPoint(x:0,y:y)); grid.addLine(to: CGPoint(x:size.width,y:y))
+            }
+            ctx.stroke(grid,with: .color(.gray.opacity(0.35)))
+            var line = Path()
+            let color: Color = [Color.accentColor,.red,.green,.blue][channel]
+            for (i, point) in p.enumerated() {
+                let x = CGFloat(point.x)*size.width/255
+                let y = CGFloat(255-point.y)*size.height/255
+                if i == 0 { line.move(to: CGPoint(x:x,y:y)) }
+                else { line.addLine(to: CGPoint(x:x,y:y)) }
+                ctx.fill(Path(ellipseIn: CGRect(x:x-4,y:y-4,width:8,height:8)), with: .color(color))
+            }
+            ctx.stroke(line,with:.color(color),lineWidth:2)
+        }
+        .frame(height: 138)
+        .background(Color.primary.opacity(0.04))
+        .overlay {
+            GeometryReader { geo in
+                Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        var p = points
+                        let x = Int(min(255,max(0,drag.location.x*255/max(1,geo.size.width))).rounded())
+                        let y = Int(min(255,max(0,255-drag.location.y*255/max(1,geo.size.height))).rounded())
+                        if anchor == nil {
+                            let closest = p.indices.min { abs(p[$0].x-x) < abs(p[$1].x-x) } ?? 0
+                            if abs(p[closest].x-x) > 9 && p.count < 256 {
+                                let insertion = p.firstIndex { $0.x > x } ?? p.count
+                                p.insert(.init(x:x,y:y),at:insertion)
+                                anchor = insertion
+                            } else { anchor = closest }
+                        }
+                        guard let index = anchor, p.indices.contains(index) else { return }
+                        let fixed = index == 0 || index == p.count-1
+                        let offset = fixed ? p[index].x : min(p[index+1].x-1,max(p[index-1].x+1,x))
+                        p[index] = .init(x:offset,y:y)
+                        continuous { r in r.updateColor { $0.curves[curveKey] = p } }
+                    }.onEnded { _ in editingPro = false; anchor = nil })
+            }
+        }.padding(.horizontal,6)
+        Text("Tap to add a point · Drag to shape · Undo to remove").font(.caption2)
+    }
+
+    private func wheelValue(_ zone: String, _ field: String) -> Double {
+        let c = recipe.imported ?? ImportedColor()
+        return c.values["ColorGrade"+zone+field] ?? c["SplitToning"+zone+(field == "Sat" ? "Saturation" : field)]
+    }
+    private func dial(_ z: String) -> some View {
+        let h = wheelValue(z,"Hue"), s = wheelValue(z,"Sat")
+        let colors = (0...24).map { Color(hue:Double($0)/24,saturation:1,brightness:1) }
+        return VStack(spacing: 3) {
+            GeometryReader { geo in
+                let radius = min(geo.size.width,geo.size.height)/2
+                ZStack {
+                    Circle().fill(AngularGradient(colors: colors,center:.center))
+                    Circle().fill(RadialGradient(colors:[.white,.clear],center:.center,startRadius:0,endRadius:radius))
+                    Circle().stroke(.black,lineWidth:3).frame(width:11,height:11)
+                        .overlay(Circle().stroke(.white,lineWidth:1))
+                        .offset(x: CGFloat(cos(h * .pi/180)*s/100)*radius,
+                                y: CGFloat(sin(h * .pi/180)*s/100)*radius)
+                }.frame(width:2*radius,height:2*radius)
+                .position(x:geo.size.width/2,y:geo.size.height/2)
+                .gesture(DragGesture(minimumDistance: 1).onChanged { d in
+                    wheel = z
+                    let x = Double(d.location.x-geo.size.width/2), y = Double(d.location.y-geo.size.height/2)
+                    let angle = (atan2(y,x)*180/Double.pi+360).truncatingRemainder(dividingBy:360)
+                    let sat = min(100,hypot(x,y)*100/max(1,Double(radius)))
+                    continuous { r in r.updateColor {
+                        $0.values["ColorGrade"+z+"Hue"] = angle.rounded()
+                        $0.values["ColorGrade"+z+"Sat"] = sat.rounded()
+                    } }
+                }.onEnded { _ in editingPro = false })
+            }.frame(height: 84)
+            Button(z) { wheel = z }.font(.caption.bold()).tint(wheel == z ? Color.accentColor : Color.secondary)
+        }
+    }
+    @ViewBuilder private var wheels: some View {
+        HStack { dial("Shadow"); dial("Midtone"); dial("Highlight") }
+        row("Light",wheelValue(wheel,"Lum"),-100...100) { v in
+            continuous { r in r.updateColor { $0.values["ColorGrade"+wheel+"Lum"] = v } }
+        }
+        row("Balance",recipe.imported?["SplitToningBalance"] ?? 0,-100...100) { v in
+            continuous { r in r.updateColor { $0.values["SplitToningBalance"] = v } }
+        }
+        Button("Reset " + wheel) {
+            commit { r in r.updateColor { c in
+                for key in Array(c.values.keys) where key.hasPrefix("ColorGrade"+wheel) || key.hasPrefix("SplitToning"+wheel) {
+                    c.values[key] = nil
+                }
+            } }
+        }.font(.caption.bold())
+    }
+
+    @ViewBuilder private var rawPanel: some View {
+        if recipe.useRaw && shot?.hasRaw == true {
+            HStack {
+                Text(recipe.develop.kelvin == 0 ? "As shot" : "Manual WB")
+                Spacer()
+                Button("As shot") { commit { $0.develop.kelvin = 0; $0.develop.tint = 0 } }
+                Button("Reset RAW") { commit { $0.develop = RawDevelopment() } }
+            }.font(.caption.bold())
+            row("Kelvin",recipe.develop.kelvin == 0 ? nativeTemperature : recipe.develop.kelvin,2000...12000,step:50) { v in
+                continuous { r in
+                    if r.develop.kelvin == 0 { r.develop.tint = nativeTint }
+                    r.develop.kelvin = v
+                }
+            }
+            row("Tint",recipe.develop.kelvin == 0 ? nativeTint : recipe.develop.tint,-150...150) { v in
+                continuous { r in
+                    if r.develop.kelvin == 0 { r.develop.kelvin = nativeTemperature }
+                    r.develop.tint = v
+                }
+            }
+            row("RAW EV",recipe.develop.ev,-3...3,step:0.05) { v in continuous { $0.develop.ev = v } }
+            row("Boost",recipe.develop.boost < 0 ? nativeBoost : recipe.develop.boost,0...1,step:0.01) { v in continuous { $0.develop.boost = v } }
+            if recipe.develop.boost < 0 { Text("Boost uses the camera decoder default").font(.caption2) }
+        } else if canUseRaw {
+            Button("Switch to RAW") { commit { $0.useRaw = true } }
+        } else {
+            Text("Open a supported RAW file for sensor adjustments. Use Adjust → Temp for JPEG.")
+                .font(.callout)
+        }
+    }
+
+    @ViewBuilder private var maskPanel: some View {
+        Picker("Region",selection:$region) {
+            ForEach(PhotoRegion.allCases,id: \.self) { item in Text(item.rawValue).tag(item) }
+        }.pickerStyle(.segmented)
+        HStack {
+            Toggle("Show mask",isOn:$showRegion).fixedSize()
+            Spacer()
+            Button("Reset") { commit { $0.regions[region.rawValue] = nil } }
+        }.font(.caption.bold())
+        row("EV",recipe.regions[region.rawValue]?.ev ?? 0,-2...2,step:0.05) { v in
+            changeRegion { $0.ev = v }
+        }
+        row("Sat",recipe.regions[region.rawValue]?.saturation ?? 0,-100...100) { v in
+            changeRegion { $0.saturation = v }
+        }
+        Text(region == .subject ? "Vision · all foreground subjects" : "Color selection · check the red overlay for overlap")
+            .font(.caption2)
+    }
+    private func changeRegion(_ f: (inout LocalEdit) -> Void) {
+        var setting = recipe.regions[region.rawValue] ?? LocalEdit()
+        f(&setting)
+        continuous { $0.regions[region.rawValue] = setting == LocalEdit() ? nil : setting }
+    }
+
+    private var histogram: some View {
+        VStack(spacing: 3) {
+            Canvas { ctx,size in
+                let peak = max(1,stats.bins.map { $0.max() ?? 0 }.max() ?? 0)
+                for c in 0..<3 {
+                    var line = Path()
+                    for i in 0..<256 {
+                        let level = sqrt(Double(stats.bins[c][i])/Double(peak))
+                        let point = CGPoint(x:CGFloat(i)*size.width/255,y:size.height*(1-CGFloat(level)))
+                        if i == 0 { line.move(to:point) } else { line.addLine(to:point) }
+                    }
+                    ctx.stroke(line,with:.color([Color.red,.green,.blue][c]),lineWidth:1)
+                }
+            }.frame(width:144,height:54)
+            Text(String(format:"Dark %.1f%%   Clip %.1f%%",100*Double(stats.dark)/Double(max(1,stats.total)),
+                        100*Double(stats.bright)/Double(max(1,stats.total))))
+                .foregroundStyle(stats.bright > 0 ? Color.orange : Color.white)
+                .font(.caption2.monospacedDigit())
+        }.padding(6).background(.black.opacity(0.75),in:RoundedRectangle(cornerRadius:8))
+        .allowsHitTesting(false)
     }
 
     // MARK: Looks
@@ -265,8 +545,13 @@ struct PhotoEditorView: View {
                                     r.strength = 1
                                 } else {
                                     let raw = r.useRaw
+                                    let local = r.regions
+                                    let start = r.trimStart, end = r.trimEnd
                                     r = u.recipe
                                     r.useRaw = raw
+                                    r.regions = local
+                                    r.trimStart = start
+                                    r.trimEnd = end
                                 }
                             }
                         }
@@ -381,8 +666,17 @@ struct PhotoEditorView: View {
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
-                .frame(width: 140, alignment: .leading)
+                .frame(minWidth: 80, alignment: .leading)
                 Spacer()
+                if !isVideo {
+                    Button(EditControl.detail.contains(control) ? "Basic" : "Detail") {
+                        accumulated = 0
+                        dragging = false
+                        control = EditControl.detail.contains(control) ? .exposure : .whites
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
                 Button {
                     commit { $0[keyPath: control.keyPath] = control.neutral }
                 } label: {
@@ -409,7 +703,7 @@ struct PhotoEditorView: View {
                 dragging = false
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                ForEach(EditControl.allCases.filter { $0 != .strength }) { c in cell(c) }
+                ForEach(EditControl.detail.contains(control) ? EditControl.detail : EditControl.allCases.filter { $0 != .strength && !EditControl.detail.contains($0) }) { c in cell(c) }
             }
         }
         .padding(10)
@@ -1091,17 +1385,45 @@ struct PhotoEditorView: View {
 
     private func loadBase() async {
         guard let shot else { return }
+        reloadID += 1
+        let token = reloadID
+        let settings = recipe.develop
         let raw = recipe.useRaw ? shot.files.first(where: \.isRaw) : nil
         guard let file = raw ?? shot.previewFile else { failed = true; return }
         let url = library.url(of: file)
         let isRaw = raw != nil
-        let (big, tiny) = await Task.detached(priority: .userInitiated) {
-            (PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600), PhotoRenderer.source(url, raw: isRaw, maxPixels: 200))
+        let needOriginal = isRaw && originalRAW == nil
+        let (big, tiny, original, defaults) = await Task.detached(priority: .userInitiated) {
+            let src = PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600, develop: settings)
+            let thumb = src.map { $0.transformed(by: CGAffineTransform(scaleX: 0.125,y: 0.125)) }
+            let reference = needOriginal && settings != RawDevelopment()
+                ? PhotoRenderer.source(url,raw: true,maxPixels:1600) : src
+            let unedited = (!isRaw || needOriginal) ? reference.flatMap { PhotoRenderer.cgImage($0) } : nil
+            var defaults: [Double] = []
+            if needOriginal, let decoder = CIRAWFilter(imageURL:url) {
+                defaults = [Double(decoder.neutralTemperature),Double(decoder.neutralTint),Double(decoder.boostAmount)]
+            }
+            return (src,thumb,unedited,defaults)
         }.value
-        guard let big else { failed = true; return }
+        guard token == reloadID, !Task.isCancelled else { return }
+        guard let big else {
+            generation += 1
+            base = nil; before = nil; after = nil; framed = nil; failed = true
+            note = "Cannot decode this file. Switch to JPEG if available."
+            return
+        }
+        if defaults.count == 3 {
+            nativeTemperature = min(12000,max(2000,defaults[0]))
+            nativeTint = min(150,max(-150,defaults[1]))
+            nativeBoost = min(1,max(0,defaults[2]))
+        }
+        failed = false
         base = big
         small = tiny
-        before = await Task.detached(priority: .userInitiated) { PhotoRenderer.cgImage(big).map(UIImage.init(cgImage:)) }.value
+        if let original {
+            before = UIImage(cgImage:original)
+            if isRaw { originalRAW = before }
+        } else { before = originalRAW }
         render()
         await renderThumbs()
     }
@@ -1124,13 +1446,26 @@ struct PhotoEditorView: View {
         generation += 1
         let g = generation
         let r = recipe
-        Task {
+        let mask = visibleMask
+        let graph = showGraph && mask == nil
+        previewTask?.cancel()
+        previewTask = Task {
+            try? await Task.sleep(for:.milliseconds(55))
+            guard !Task.isCancelled, g == generation else { return }
             let cube = await looks.cube(for: r.look)
-            let image = await Task.detached(priority: .userInitiated) {
-                PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: base, cube: cube)).map(UIImage.init(cgImage:))
+            guard !Task.isCancelled, g == generation else { return }
+            let (output, chart, missing) = await Task.detached(priority: .userInitiated) {
+                let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
+                let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
+                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask)
+                let cg = PhotoRenderer.cgImage(result)
+                let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
+                return (cg,chart,missing)
             }.value
-            guard g == generation, let image else { return }
-            after = image
+            guard !Task.isCancelled, g == generation, let output else { return }
+            if missing { note = "No subject detected. Reset Subject before exporting." }
+            if let chart { stats = chart }
+            after = UIImage(cgImage:output)
         }
     }
 
@@ -1166,12 +1501,14 @@ struct PhotoEditorView: View {
             r.strength = b.strength
             return (b.id, r)
         }
+        let still = !isVideo
         items += looks.user.map { ($0.id.uuidString, $0.recipe) }
         for (id, r) in items {
+            guard !Task.isCancelled else { return }
             let cube = await looks.cube(for: r.look)
-            out[id] = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube)).map(UIImage.init(cgImage:)) }.value
+            out[id] = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still)).map(UIImage.init(cgImage:)) }.value
         }
-        thumbs = out
+        if !Task.isCancelled { thumbs = out }
     }
 
     private func importLook(_ url: URL) async {
@@ -1183,11 +1520,19 @@ struct PhotoEditorView: View {
                     r.strength = 1
                 } else {
                     let raw = r.useRaw
+                    let local = r.regions
+                    let start = r.trimStart, end = r.trimEnd
                     r = entry.recipe
                     r.useRaw = raw
+                    r.regions = local
+                    r.trimStart = start
+                    r.trimEnd = end
                 }
             }
-            note = ignored > 0 ? "Imported “\(entry.name)” · \(ignored) settings not supported" : "Imported “\(entry.name)”"
+            if !isVideo && !recipe.useRaw && entry.recipe.develop.kelvin > 0 {
+                note = "Absolute Kelvin requires RAW"
+            } else { note = ignored > 0 ? "Imported “\(entry.name)” · \(ignored) settings not supported" : "Imported “\(entry.name)”"
+            }
             await renderThumbs()
         } catch {
             note = error.localizedDescription
