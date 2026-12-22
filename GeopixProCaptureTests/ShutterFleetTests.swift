@@ -23,7 +23,7 @@ final class ShutterFleetTests: XCTestCase {
         XCTAssertNil(parse(#"{"me":"A","bs":2,"bh":0}"#))
         let bad = [
             example.replacingOccurrences(of: #""mcV":1"#, with: #""mcV":2"#),
-            example.replacingOccurrences(of: #,"bh":2"#, with: ""),
+            example.replacingOccurrences(of: #","bh":2"#, with: ""),
             example.replacingOccurrences(of: #",[4,3,0,5,"01:02:33"]"#, with: ""),
             example.replacingOccurrences(of: "[3,1,", with: "[11,1,"),
             example.replacingOccurrences(of: "[3,1,", with: "[3,0,"),
