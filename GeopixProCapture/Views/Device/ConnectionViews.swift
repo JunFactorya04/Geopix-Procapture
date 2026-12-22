@@ -24,7 +24,10 @@ struct ConnectionCard: View {
                     Button("Pair") { showPair = true }
                 } else {
                     Menu("Change") {
-                        Button("Pair another box") { showPair = true }
+                        if !store.ble.isOpen {
+                            Button("Reconnect now") { store.reconnectNow() }
+                        }
+                        Button("Choose a saved or nearby box") { showPair = true }
                         Button("Forget this box", role: .destructive) { store.forgetBluetooth() }
                     }
                 }
@@ -74,7 +77,9 @@ struct ConnectionCard: View {
         case .unsupported: return "Not available on this device"
         default: break
         }
-        if ble.isOpen { return "Connected · keeps the box live in the background" }
+        if let name = ble.preferredName {
+            return (ble.isOpen ? "Connected · " : ble.needsAttention ? "Needs pairing · " : "Waiting · ") + name
+        }
         if ble.connectingID != nil || ble.rememberedID != nil { return "Waiting for the box…" }
         return "Not paired"
     }
@@ -128,49 +133,24 @@ struct BluetoothPairSheet: View {
                           systemImage: "info.circle")
                         .font(.subheadline)
                 }
-                Section {
-                    if ble.found.isEmpty {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text(ble.radio == .off ? "Turn on Bluetooth" : "Looking for Geopix boxes…")
-                                .foregroundStyle(.secondary)
+                if !ble.saved.isEmpty {
+                    Section("Saved boxes") {
+                        ForEach(ble.saved) { item in
+                            boxRow(item.id, item.name, saved: true)
                         }
                     }
-                    ForEach(ble.found) { item in
-                        Button {
-                            if ble.isOpen, ble.rememberedID == item.id {
-                                dismiss()
-                            } else if ble.isOpen || ble.connectingID != nil {
-                                switchTo = item
-                            } else {
-                                pick(item.id)
-                            }
-                        } label: {
-                            HStack {
-                                Label {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(item.name)
-                                        Text(ble.rememberedID == item.id ? "Paired" : "Tap to pair")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                } icon: {
-                                    Image(systemName: "shippingbox")
-                                }
-                                Spacer()
-                                if ble.connectingID == item.id {
-                                    ProgressView()
-                                } else if ble.isOpen, ble.rememberedID == item.id {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                } else {
-                                    SignalBars(rssi: item.rssi)
-                                }
-                            }
-                        }
-                        .foregroundStyle(.primary)
+                }
+                Section("Nearby · new boxes") {
+                    let nearby = ble.found.filter { candidate in
+                        !ble.saved.contains(where: { $0.id == candidate.id })
                     }
-                } header: {
-                    Text("Nearby boxes")
+                    if nearby.isEmpty {
+                        Text(ble.radio == .off ? "Turn on Bluetooth" : "No other boxes found")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(nearby) { item in
+                        boxRow(item.id, item.name, saved: false)
+                    }
                 }
                 if let error = ble.pairError {
                     Section {
@@ -189,7 +169,7 @@ struct BluetoothPairSheet: View {
                 get: { switchTo != nil }, set: { if !$0 { switchTo = nil } }
             ), titleVisibility: .visible) {
                 if let item = switchTo {
-                    Button("Disconnect and connect \(item.name)") { pick(item.id) }
+                    Button("Use and remember \(item.name)") { pick(item.id) }
                 }
                 Button("Cancel", role: .cancel) { switchTo = nil }
             } message: {
@@ -204,6 +184,32 @@ struct BluetoothPairSheet: View {
         }
     }
 
+    private func boxRow(_ id: UUID, _ name: String, saved: Bool) -> some View {
+        let ble = store.ble
+        let signal = ble.found.first { $0.id == id }?.rssi
+        let preferred = ble.rememberedID == id
+        return Button {
+            if ble.isOpen && preferred { dismiss() }
+            else if let current = ble.rememberedID, current != id {
+                switchTo = BLELink.Found(id: id, name: name + " · " + String(id.uuidString.suffix(6)), rssi: signal ?? -100)
+            } else { pick(id) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(name + " · " + String(id.uuidString.suffix(6)))
+                    Text(preferred ? (ble.isOpen ? "Connected" : "Auto-connect") : (saved ? "Saved" : "Tap to pair"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if ble.connectingID == id { ProgressView() }
+                else if preferred && ble.isOpen { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                else if let signal { SignalBars(rssi: signal) }
+            }
+        }
+        .foregroundStyle(.primary)
+        .disabled(ble.connectingID != nil || ble.radio != .on)
+    }
+
     private func pick(_ id: UUID) {
         switchTo = nil
         tapped = id
@@ -212,8 +218,8 @@ struct BluetoothPairSheet: View {
 
     private var switchTitle: String {
         let ble = store.ble
-        let current = ble.found.first { $0.id == (ble.connectingID ?? ble.rememberedID) }?.name ?? "the current box"
-        return "Disconnect \(current)?"
+        let current = ble.preferredName ?? "the current box"
+        return "Switch from \(current)?"
     }
 }
 
