@@ -36,6 +36,14 @@ final class ShutterFleetTests: XCTestCase {
         }
     }
 
+    func testSummaryNamesTheMaker() {
+        var box = BoxState()
+        box.st = ["bs": 2, "bh": 2, "bsB": "C"]
+        XCTAssertEqual(box.bleSummary, "Canon + Phone")
+        box.st = ["bs": 2, "bh": 0, "mcV": 1]
+        XCTAssertEqual(box.bleSummary, "Camera")
+    }
+
     func testNamesAreOptional() throws {
         let named = example.replacingOccurrences(of: #""mcFree""#, with: #""camN":["ILCE-7M4","",""],"mcFree""#)
         let fleet = try XCTUnwrap(parse(named))

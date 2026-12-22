@@ -58,9 +58,11 @@ extension BoxState {
     var remoteLink: PeerLink { peer("bh", legacy: "PHONE") }
     var bleActive: Bool { sonyLink != .off || remoteLink != .off }
     var bleLinked: Bool { sonyLink == .linked || remoteLink == .linked }
-    /// "Sony", "Sony + Phone", "Phone…" (… = waiting), or "Off".
+    /// "Sony", "Canon + Phone", "Phone…" (… = waiting), or "Off".
     var bleSummary: String {
-        let maker = CameraCatalog.maker(st.str("bsB"))?.rawValue ?? "Camera"
+        // Firmware from before `bsB` only links Sony bodies; newer ones name the maker, or none for a mixed group.
+        let maker = CameraCatalog.maker(st.str("bsB"))?.rawValue
+            ?? (st["bsB"] == nil && st["mcV"] == nil ? "Sony" : "Camera")
         let parts = [(sonyLink, maker), (remoteLink, "Phone")]
             .filter { $0.0 != .off }
             .map { $0.1 + ($0.0 == .linked ? "" : "…") }
