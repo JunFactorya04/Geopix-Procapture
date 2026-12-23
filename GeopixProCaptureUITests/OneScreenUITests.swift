@@ -6,9 +6,9 @@ final class OneScreenUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     @MainActor
-    private func launch(_ page: String, _ mode: String, _ extra: String...) -> XCUIApplication {
+    private func launch(_ page: String, _ mode: String, tab: String = "control", _ extra: String...) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-place.tab", "control", "-place.detail", page, "-demoMode", mode] + extra
+        app.launchArguments = ["-demo", "-place.tab", tab, "-place.detail", page, "-demoMode", mode] + extra
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -48,7 +48,7 @@ final class OneScreenUITests: XCTestCase {
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
     @MainActor
     func testLiveVideoFits() {
-        let app = launch("", "AUTO SHOOT", "-demoCamera", "sony", "-demoVideo", "STBY", "-place.tab", "live")
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoVideo", "STBY")
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["LUT Euro"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
