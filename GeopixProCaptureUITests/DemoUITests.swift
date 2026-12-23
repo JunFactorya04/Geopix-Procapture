@@ -38,6 +38,13 @@ final class DemoUITests: XCTestCase {
         XCTAssertFalse(importButton.isEnabled, "nothing is imported before a pick")
         first.tap()
         XCTAssertTrue(importButton.isEnabled, "a picked shot can be imported")
+        // Leave the card and open it again: the shots are still there and can be picked.
+        app.navigationBars.buttons["Import from"].firstMatch.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "the card opens with its list again")
+        first.tap()
+        XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
     /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export makes a copy.

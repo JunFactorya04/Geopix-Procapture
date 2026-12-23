@@ -204,166 +204,248 @@ struct MediaImportSheet: View {
 
 /// A camera card as one tile per shot (RAW+JPEG together). Opens on "Not imported"; pick, choose
 /// JPEG / RAW / both and whether to also copy to iPhone Photos. Thumbnails only until Import.
+/// The list itself lives in `CardSession`, so it is still there when the card is opened again.
 struct CardImportView: View {
-    enum Show: String, CaseIterable { case notImported = "Not imported", protected = "Protected", all = "All" }
-    enum Format: String, CaseIterable { case jpeg = "JPEG", raw = "RAW", both = "RAW + JPEG", all = "All" }
-
-    struct CardShot: Identifiable {
-        let stem: String
-        var files: [CardFile]
-        var id: String { files[0].group }
-        var badge: String {
-            let exts = files.map { ($0.name as NSString).pathExtension.uppercased() }
-            return exts.sorted { MediaFile.rawExtensions.contains($0) && !MediaFile.rawExtensions.contains($1) }
-                .map { $0 == "JPEG" ? "JPG" : $0 }.joined(separator: "+")
-        }
-        /// Locked on the camera (any of its files).
-        var protected: Bool { files.contains(where: \.protected) }
-        /// Thumbnail source: the JPEG when there is one (CCAPI thumbnails work for both).
-        var preview: CardFile { files.first { !$0.isRaw } ?? files[0] }
-    }
+    typealias Shot = CardSession.Shot
 
     let source: CardSource
     /// Closes the whole import sheet once the batch has started (the strip on Media shows it).
     var onDone: () -> Void = {}
-    private let library = MediaLibrary.shared
-    @State private var shots: [CardShot] = []
-    @State private var thumbs: [String: UIImage] = [:]
-    @State private var viewing: CardFile?
-    @State private var cursor: CardPages?
-    @State private var store = ""
-    @State private var more = true
-    @State private var fetchingPage = false
-    @State private var pageRequest = 0
-    @State private var importedPaths = Set<String>()
-    @State private var note = ""
-    @State private var loading = true
-    @State private var failedThumbs = Set<String>()
-    @State private var error: String?
-    @State private var show = Show(rawValue: UserDefaults.standard.string(forKey: "demoCardShow") ?? "") ?? .notImported
-    @State private var format = Format.both
-    @State private var alsoToPhotos = false
-    @State private var selection = Set<String>()
-
-    private func wanted(_ shot: CardShot) -> [CardFile] {
-        shot.files.filter { file in
-            switch format {
-            case .jpeg: return file.isJPEG
-            case .raw: return file.isRaw
-            case .both: return file.isRaw || file.isJPEG
-            case .all: return true
-            }
-        }
-    }
-
-    private func imported(_ shot: CardShot) -> Bool {
-        let files = wanted(shot)
-        return !files.isEmpty && files.allSatisfy { importedPaths.contains($0.path) }
-    }
-
-    private var shown: [CardShot] {
-        let visible = shots.filter { (store.isEmpty || $0.preview.storage == store) && !wanted($0).isEmpty }
-        switch show {
-        case .all: return visible
-        case .protected: return visible.filter { $0.protected && !wanted($0).isEmpty }
-        case .notImported: return visible.filter { !imported($0) && !wanted($0).isEmpty }
-        }
-    }
-
-    private var chosenFiles: [CardFile] {
-        shots.filter { selection.contains($0.id) }.flatMap(wanted)
-    }
+    @State private var session: CardSession?
 
     var body: some View {
         Group {
-            if loading {
-                ProgressView("Reading the card…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error, shots.isEmpty {
-                VStack {
-                    ContentUnavailableView("Can't read the card", systemImage: "sdcard", description: Text(error))
-                    Button("Retry") { cursor = nil; loading = true; pageRequest += 1 }
-                        .buttonStyle(.bordered).padding()
-                }
+            if let session {
+                CardGrid(session: session, source: source, onDone: onDone)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        options.padding(.horizontal)
-                        Picker("Show", selection: $show) {
-                            Text("Not imported").tag(Show.notImported)
-                            Text("🔒 \(shots.filter(\.protected).count)").tag(Show.protected)
-                            Text("All \(shots.count)").tag(Show.all)
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal)
-                        HStack {
-                            Text(source.detail)
-                            Spacer()
-                            Text("\(selection.count) selected")
-                        }
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
-                        if shown.isEmpty {
-                            Group {
-                            if show == .protected {
-                                ContentUnavailableView("No protected shots", systemImage: "lock",
-                                                       description: Text("Lock the shots that matter with the camera's Protect key; they show here."))
-                            } else {
-                                ContentUnavailableView("No matching files", systemImage: "photo", description: Text("Try All, a different storage or load more files."))
-                            }
-                            }
-                            .padding(.top, 30)
-                        }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
-                            ForEach(shown) { shot in tile(shot) }
-                        }
-                        if fetchingPage { ProgressView().frame(maxWidth: .infinity) }
-                        else if more {
-                            Button("Load more") { pageRequest += 1 }
-                                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                        }
-                    }
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-                }
-                .safeAreaInset(edge: .bottom) { bottomBar }
+                Color.clear
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("\(source.camera) · Card")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            let session = self.session ?? CardSession.of(source)
+            self.session = session
+            open(session)
+        }
+        .onChange(of: source.link()) { _, link in
+            // The camera came back after a drop: its old addresses are gone, list again.
+            if !link.isEmpty, let session { open(session) }
+        }
+        .onDisappear {
+            session?.close()
+            if !MediaLibrary.shared.isImporting { source.release?() }
+        }
+    }
+
+    private func open(_ session: CardSession) {
+        session.open(source, known: Set(MediaLibrary.shared.shots.flatMap { $0.files.compactMap(\.cardKey) }))
+    }
+}
+
+private struct CardGrid: View {
+    typealias Show = CardSession.Show
+    typealias Format = CardSession.Format
+    typealias Shot = CardSession.Shot
+
+    @Bindable var session: CardSession
+    let source: CardSource
+    let onDone: () -> Void
+    private let library = MediaLibrary.shared
+    @State private var viewing: CardFile?
+    @State private var alsoToPhotos = false
+    @State private var selection = Set<String>()
+
+    private var shown: [Shot] {
+        session.shots.filter { shot in
+            guard session.store.isEmpty || shot.preview.storage == session.store, shot.has(session.format) else { return false }
+            switch session.show {
+            case .all: return true
+            case .protected: return shot.protected
+            case .notImported: return !session.isImported(shot)
+            }
+        }
+    }
+
+    var body: some View {
+        // Worked out once per redraw: a card can hold thousands of shots.
+        let list = shown
+        let chosen = selection.isEmpty ? [] : session.shots.filter { selection.contains($0.id) }
+        Group {
+            if session.shots.isEmpty && session.fetching {
+                ProgressView("Reading the card…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = session.error, session.shots.isEmpty {
+                VStack {
+                    ContentUnavailableView("Can't read the card", systemImage: "sdcard", description: Text(error))
+                    Button("Retry") {
+                        session.open(source, known: Set(library.shots.flatMap { $0.files.compactMap(\.cardKey) }))
+                    }
+                    .buttonStyle(.bordered).padding()
+                }
+            } else {
+                grid(list)
+                    .safeAreaInset(edge: .bottom) { bottomBar(chosen) }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(selection.count == shown.count && !shown.isEmpty ? "None" : "All loaded") {
-                    if selection.count == shown.count { selection = [] } else { selection = Set(shown.map(\.id)) }
+                Button(selection.count == list.count && !list.isEmpty ? "None" : "All loaded") {
+                    if selection.count == list.count { selection = [] } else { selection = Set(list.map(\.id)) }
                 }
-                .disabled(shown.isEmpty)
+                .disabled(list.isEmpty)
             }
         }
         .sheet(item: $viewing) { file in
-            CardPreviewSheet(file: file, source: source, cached: thumbs[file.path])
+            CardPreviewSheet(file: file, source: source, cached: session.cachedThumb(file))
         }
-        .task(id: pageRequest) { await load() }
-        .task(id: "\(show.rawValue)-\(shots.count)-\(pageRequest)-\(fetchingPage)") {
-            if show == .protected && !fetchingPage { await readProperties() }
+        .task(id: "\(session.show.rawValue)-\(session.shots.count)-\(session.fetching)") {
+            if session.show == .protected && !session.fetching { await session.readProperties() }
         }
-        .onChange(of: store) { _, _ in selection.removeAll() }
-        .onChange(of: show) { _, _ in selection.removeAll() }
-        .onChange(of: format) { _, _ in selection.removeAll() }
-        .onDisappear { if !library.isImporting { source.release?() } }
+        .onChange(of: session.store) { _, _ in selection.removeAll() }
+        .onChange(of: session.show) { _, _ in selection.removeAll() }
+        .onChange(of: session.format) { _, _ in selection.removeAll() }
     }
 
-    private func tile(_ shot: CardShot) -> some View {
-        let isSelected = selection.contains(shot.id)
-        return Color(.tertiarySystemFill)
+    private func grid(_ list: [Shot]) -> some View {
+        let last = list.last?.id
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                options.padding(.horizontal)
+                Picker("Show", selection: $session.show) {
+                    Text("Not imported").tag(Show.notImported)
+                    Text("🔒 \(session.shots.count(where: \.protected))").tag(Show.protected)
+                    Text("All \(session.shots.count)").tag(Show.all)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                HStack {
+                    Text(source.detail)
+                    Spacer()
+                    Text("\(selection.count) selected")
+                }
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal)
+                if list.isEmpty && !session.fetching {
+                    Group {
+                        if session.show == .protected {
+                            ContentUnavailableView("No protected shots", systemImage: "lock",
+                                                   description: Text("Lock the shots that matter with the camera's Protect key; they show here."))
+                        } else {
+                            ContentUnavailableView("No matching files", systemImage: "photo", description: Text("Try All, a different storage or load more files."))
+                        }
+                    }
+                    .padding(.top, 30)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                    ForEach(list) { shot in
+                        CardTile(session: session, shot: shot, isSelected: selection.contains(shot.id),
+                                 isImported: session.isImported(shot), dimImported: session.show == .all,
+                                 toggle: { if selection.remove(shot.id) == nil { selection.insert(shot.id) } },
+                                 preview: { viewing = shot.preview })
+                            .onAppear {
+                                session.prefetch(after: shot.id, in: list)
+                                if shot.id == last && session.error == nil { session.loadMore() }
+                            }
+                    }
+                }
+                if session.fetching {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if session.more {
+                    Button("Load more") { session.loadMore() }
+                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                }
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private func bottomBar(_ chosen: [Shot]) -> some View {
+        let files = chosen.flatMap { $0.files(session.format) }
+        // Shots of an earlier visit download only after the camera has listed them again.
+        let checking = chosen.contains { !$0.confirmed }
+        return VStack(spacing: 8) {
+            Picker("Format", selection: $session.format) {
+                ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Also save to iPhone Photos", isOn: $alsoToPhotos)
+                .font(.subheadline)
+            Button {
+                library.importCard(files, from: source, alsoToPhotos: alsoToPhotos)
+                onDone()
+            } label: {
+                Text(library.isImporting ? "Import running…" : checking ? "Checking the card…"
+                     : "Import \(chosen.count) shots · \(files.count) files")
+                    .font(.body.weight(.semibold).monospacedDigit())
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(files.isEmpty || library.isImporting || checking)
+            .accessibilityIdentifier("Import selected")
+        }
+        .padding(.horizontal)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(.bar)
+    }
+
+    private var storageLabels: [String] {
+        Array(Set(session.shots.map { $0.preview.storage }.filter { !$0.isEmpty })).sorted()
+    }
+
+    @ViewBuilder private var options: some View {
+        Text("Tap to select · Hold for preview").font(.caption).foregroundStyle(.secondary)
+        let labels = storageLabels
+        if !labels.isEmpty {
+            Picker("Storage", selection: $session.store) {
+                Text("All storage").tag("")
+                ForEach(labels, id: \.self) { Text(CardFile.storageName($0)).tag($0) }
+            }
+            .pickerStyle(.menu)
+        }
+        let note = session.checking ? "Checking the card for changes…" : session.note
+        if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
+        if session.show == .protected && session.shots.contains(where: { $0.files.contains { !$0.protectionKnown } }) {
+            Text("Protection status unavailable for some files.").font(.caption)
+        }
+        if let error = session.error { Text(error).font(.caption).foregroundStyle(.orange) }
+        if !session.retryFiles.isEmpty {
+            Button("Retry \(session.retryFiles.count) pending files from loaded pages") {
+                library.importCard(session.retryFiles, from: source, alsoToPhotos: alsoToPhotos)
+                onDone()
+            }.disabled(library.isImporting)
+        }
+    }
+}
+
+/// One shot of the card. It holds its own picture, so an arriving thumbnail redraws one tile and
+/// not the grid.
+private struct CardTile: View {
+    let session: CardSession
+    let shot: CardSession.Shot
+    let isSelected: Bool
+    let isImported: Bool
+    let dimImported: Bool
+    let toggle: () -> Void
+    let preview: () -> Void
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Color(.tertiarySystemFill)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let image = thumbs[shot.preview.path] {
+                if let image = image ?? session.cachedThumb(shot.preview) {
                     Image(uiImage: image).resizable().scaledToFill()
-                } else if failedThumbs.contains(shot.preview.path) {
+                } else if failed {
                     Text(shot.stem).font(.caption2).lineLimit(1).minimumScaleFactor(0.6)
                 } else {
-                    ProgressView()
+                    Image(systemName: "photo").foregroundStyle(.tertiary)
                 }
             }
             .clipped()
@@ -396,7 +478,7 @@ struct CardImportView: View {
                     .padding(5)
             }
             .overlay(alignment: .bottomTrailing) {
-                if imported(shot) {
+                if isImported {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 17))
                         .symbolRenderingMode(.palette)
@@ -404,157 +486,30 @@ struct CardImportView: View {
                         .padding(4)
                 }
             }
-            .opacity(imported(shot) && show == .all ? 0.6 : 1)
+            .opacity(isImported && dimImported ? 0.6 : 1)
             .contentShape(Rectangle())
-            .onTapGesture {
-                if isSelected { selection.remove(shot.id) } else { selection.insert(shot.id) }
-            }
+            .onTapGesture(perform: toggle)
             .contextMenu {
-                Button("Preview", systemImage: "eye") { viewing = shot.preview }
-                if failedThumbs.contains(shot.preview.path) {
-                    Button("Retry thumbnail", systemImage: "arrow.clockwise") {
-                        Task { await thumb(shot.preview) }
-                    }
+                Button("Preview", systemImage: "eye", action: preview)
+                if failed {
+                    Button("Retry thumbnail", systemImage: "arrow.clockwise") { attempt += 1 }
                 }
             }
-            .task(id: shot.preview.path) { await thumb(shot.preview) }
-            .onAppear {
-                if more && !fetchingPage && error == nil && shown.last?.id == shot.id {
-                    pageRequest += 1
+            .task(id: "\(shot.preview.path)|\(shot.confirmed)|\(attempt)") {
+                guard image == nil else { return }
+                failed = false
+                do {
+                    image = try await session.thumb(shot.preview, confirmed: shot.confirmed)
+                } catch {
+                    if !Task.isCancelled && !(error is CancellationError) { failed = true }
                 }
             }
-            .onDisappear { for file in shot.files { thumbs[file.path] = nil } }
+            // The shared cache keeps it; thousands of tiles must not.
+            .onDisappear { image = nil }
             .accessibilityElement()
             .accessibilityLabel("\(shot.stem), \(shot.badge)\(shot.protected ? ", protected" : "")")
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
-
-    private var bottomBar: some View {
-        VStack(spacing: 8) {
-            Picker("Format", selection: $format) {
-                ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            Toggle("Also save to iPhone Photos", isOn: $alsoToPhotos)
-                .font(.subheadline)
-            Button {
-                library.importCard(chosenFiles, from: source, alsoToPhotos: alsoToPhotos)
-                onDone()
-            } label: {
-                Text(library.isImporting ? "Import running…" : "Import \(selection.count) shots · \(chosenFiles.count) files")
-                    .font(.body.weight(.semibold).monospacedDigit())
-                    .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(chosenFiles.isEmpty || library.isImporting || fetchingPage)
-            .accessibilityIdentifier("Import selected")
-        }
-        .padding(.horizontal)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
-        .background(.bar)
-    }
-
-    private var storageLabels: [String] {
-        Array(Set(shots.map { $0.preview.storage }.filter { !$0.isEmpty })).sorted()
-    }
-
-    @ViewBuilder private var options: some View {
-        Text("Tap to select · Hold for preview").font(.caption).foregroundStyle(.secondary)
-        if !storageLabels.isEmpty {
-            Picker("Storage", selection: $store) {
-                Text("All storage").tag("")
-                ForEach(storageLabels, id: \.self) { Text(CardFile.storageName($0)).tag($0) }
-            }
-            .pickerStyle(.menu)
-        }
-        if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
-        if show == .protected && shots.contains(where: { $0.files.contains { !$0.protectionKnown } }) {
-            Text("Protection status unavailable for some files.").font(.caption)
-        }
-        if let error { Text(error).font(.caption).foregroundStyle(.orange) }
-        if pendingCount > 0 {
-            Button("Retry \(pendingCount) pending files from loaded pages") {
-                library.importCard(retryFiles, from: source, alsoToPhotos: alsoToPhotos)
-                onDone()
-            }.disabled(library.isImporting)
-        }
-    }
-
-    private var retryFiles: [CardFile] {
-        let pending = source.pending
-        guard !pending.isEmpty else { return [] }
-        return shots.flatMap(\.files).filter { pending.contains(source.key($0)) }
-    }
-    private var pendingCount: Int { retryFiles.count }
-
-    private func load() async {
-        guard !fetchingPage, more else { return }
-        fetchingPage = true
-        defer { fetchingPage = false; loading = false }
-        let pages = cursor ?? source.pages()
-        cursor = pages
-        error = nil
-        do {
-            let batch = try await pages.next()
-            try Task.checkCancellation()
-            more = batch.more
-            note = batch.note
-            var next = shots
-            var index = Dictionary(uniqueKeysWithValues: next.enumerated().map { ($1.id, $0) })
-            let known = Set(library.shots.flatMap { $0.files.compactMap(\.cardKey) })
-            for file in batch.files {
-                if file.versioned && known.contains(source.key(file)) { importedPaths.insert(file.path) }
-                if let i = index[file.group] {
-                    if !next[i].files.contains(where: { $0.path == file.path }) { next[i].files.append(file) }
-                } else {
-                    index[file.group] = next.count
-                    next.append(CardShot(stem: file.stem, files: [file]))
-                }
-            }
-            shots = next
-            CameraLog.add("Card grid: \(shots.count) shots, \(batch.files.count) new files")
-        } catch {
-            guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
-            CameraLog.add("Card browser: \(error.localizedDescription)")
-        }
-    }
-
-    private func readProperties() async {
-        guard let properties = source.properties else { return }
-        var unknown = 0
-        for i in shots.indices {
-            for j in shots[i].files.indices where !shots[i].files[j].protectionKnown {
-                guard !Task.isCancelled, unknown < 3 else { return }
-                let original = shots[i].files[j]
-                if let item = try? await properties(original), item.protectionKnown {
-                    shots[i].files[j] = item
-                } else { unknown += 1 }
-            }
-        }
-    }
-
-    private func thumb(_ file: CardFile) async {
-        guard thumbs[file.path] == nil else { return }
-        failedThumbs.remove(file.path)
-        let key = source.key(file)
-        if file.versioned, let data = await CardCache.shared.image(key), let hit = UIImage(data: data) {
-            thumbs[file.path] = hit
-            return
-        }
-        do {
-            try Task.checkCancellation()
-            let data = try await source.thumbnail(file)
-            try Task.checkCancellation()
-            guard let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            thumbs[file.path] = image
-            if file.versioned { await CardCache.shared.store(data, key: key) }
-        } catch {
-            if !Task.isCancelled { failedThumbs.insert(file.path) }
-        }
-    }
-
 }
 
 /// The shots this camera sent while connected (kept in memory for Live View's review). Pick the

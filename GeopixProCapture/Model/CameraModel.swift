@@ -603,7 +603,7 @@ final class CameraModel {
             return
         }
         if age > 2 { fps = 0 }
-        let weak = hadFrame && (age > 1.5 || fps < 6)
+        let weak = transfers == 0 && hadFrame && (age > 1.5 || fps < 6)
         if weak {
             if weakSince == nil { weakSince = now }
         } else {

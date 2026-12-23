@@ -73,7 +73,7 @@ final class SonyPTPTransport: CameraTransport {
             await refreshProps()
             var lastProps = Date()
             while !Task.isCancelled {
-                if cardReader.busy > 0 {
+                if cardReader.holdsLiveView() {
                     try await Task.sleep(for: .milliseconds(60))
                     continue
                 }

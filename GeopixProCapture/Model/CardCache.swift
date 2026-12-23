@@ -4,7 +4,9 @@ import CryptoKit
 actor CardCache {
     static let shared = CardCache()
     static func key(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Called for every file of a card: String(format:) here was slow enough to feel.
+        let hex = Array("0123456789abcdef".utf8)
+        return String(decoding: SHA256.hash(data: Data(text.utf8)).flatMap { [hex[Int($0 >> 4)], hex[Int($0 & 15)]] }, as: UTF8.self)
     }
     private let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("CardImages-v1", isDirectory: true)
