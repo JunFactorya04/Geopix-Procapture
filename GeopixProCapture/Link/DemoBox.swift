@@ -108,6 +108,16 @@ final class DemoBox {
 
     // MARK: Phone → box
 
+    /// Same checks as the box: empty takes the name away.
+    func rename(_ code: String) {
+        guard code.isEmpty || BoxName(code: code) != nil else {
+            return reply(["t": "err", "k": "name", "msg": "Bad name"], 0)
+        }
+        nameCode = code
+        reply(["t": "ack", "k": "name"], 0)
+    }
+    private var nameCode = ""
+
     func receive(t: String, k: String?, v: Double?, box: Int) {
         guard sims[box]?.online ?? false else { return } // out of reach: no answer
         switch t {
@@ -378,6 +388,7 @@ final class DemoBox {
                              "bst": "N", "bt": 0, "drain": -1, "left": -1, "tm": BoxStore.localEpoch]
         if full {
             d["name"] = "GEOPIX-\(s.label)"
+            if i == 0 { d["nm"] = nameCode }
             d["fw"] = "v2.2"
             d["sta"] = i == 0 ? 2 : 0
             d["ip"] = i == 0 ? "192.168.1.42" : ""

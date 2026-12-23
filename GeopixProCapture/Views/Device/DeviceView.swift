@@ -47,7 +47,7 @@ struct DeviceView: View {
 
     private func tiles(_ box: BoxState) -> [(String, String)] {
         var list: [(String, String)] = []
-        list.append(("Name", (box.name ?? "--").replacingOccurrences(of: "GEOPIX-", with: "Box ")))
+        list.append(("Name", box.label.isEmpty ? "--" : (box.nameCode ?? "").isEmpty ? "Box \(box.label)" : box.shownName))
         list.append(("Firmware", box.firmware ?? "--"))
         let volts = box.batteryMV.map { String(format: " · %.2f V", Double($0) / 1000) } ?? ""
         list.append(("Battery", (box.battery.map { "\($0)%" } ?? "--") + volts))

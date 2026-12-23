@@ -5,6 +5,7 @@ struct ConnectionCard: View {
     @Environment(BoxStore.self) private var store
     @State private var showPair = false
     @State private var showRouter = false
+    @State private var showName = false
     @State private var confirmForgetRouter = false
 
     var body: some View {
@@ -31,6 +32,13 @@ struct ConnectionCard: View {
                         Button("Forget this box", role: .destructive) { store.forgetBluetooth() }
                     }
                 }
+            }
+
+            Divider()
+
+            row(symbol: "tag", title: "Box name", detail: nameText(box), ok: false) {
+                Button("Rename") { showName = true }
+                    .disabled(!store.isLive || box.nameCode == nil || store.isBusy("name", box: 0))
             }
 
             Divider()
@@ -64,6 +72,7 @@ struct ConnectionCard: View {
         .card()
         .sheet(isPresented: $showPair) { BluetoothPairSheet() }
         .sheet(isPresented: $showRouter) { RouterSheet() }
+        .sheet(isPresented: $showName) { BoxNameSheet(current: store.hub.nameCode.flatMap { BoxName(code: $0) }) }
         .confirmationDialog("Forget the WiFi network on the box?", isPresented: $confirmForgetRouter, titleVisibility: .visible) {
             Button("Forget network", role: .destructive) { store.forgetRouter() }
         }
@@ -84,9 +93,15 @@ struct ConnectionCard: View {
         return "Not paired"
     }
 
+    private func nameText(_ box: BoxState) -> String {
+        guard box.hasSnapshot else { return "—" }
+        return box.nameCode == nil ? "\(box.shownName) · update the box to rename it" : box.shownName
+    }
+
     private func boxWiFiText(_ box: BoxState) -> String {
         guard box.hasSnapshot else { return "Join GEOPIX-… in the iPhone's WiFi settings" }
-        let name = box.name ?? "GEOPIX"
+        // The box has no WiFi name until its WiFi first starts; its phone count means nothing before that.
+        guard let name = box.name, !name.isEmpty else { return "Off" }
         if store.transport == .boxWiFi { return "\(name) · this iPhone is on it" }
         let n = box.wifiClients
         return n == 0 ? "\(name) · off or no phones" : "\(name) · \(n) phone\(n == 1 ? "" : "s")"
@@ -191,12 +206,12 @@ struct BluetoothPairSheet: View {
         return Button {
             if ble.isOpen && preferred { dismiss() }
             else if let current = ble.rememberedID, current != id {
-                switchTo = BLELink.Found(id: id, name: name + " · " + String(id.uuidString.suffix(6)), rssi: signal ?? -100)
+                switchTo = BLELink.Found(id: id, name: ble.shownName(name, id: id), rssi: signal ?? -100)
             } else { pick(id) }
         } label: {
             HStack {
                 VStack(alignment: .leading) {
-                    Text(name + " · " + String(id.uuidString.suffix(6)))
+                    Text(ble.shownName(name, id: id))
                     Text(preferred ? (ble.isOpen ? "Connected" : "Auto-connect") : (saved ? "Saved" : "Tap to pair"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -262,6 +277,59 @@ struct RouterSheet: View {
                         if store.joinRouter(ssid: ssid, password: password) { dismiss() }
                     }
                     .disabled(ssid.isEmpty || ssid.utf8.count > 32 || password.utf8.count > 63)
+                }
+            }
+        }
+    }
+}
+
+/// Sets the box's own name: up to 3 letters and a number from 01 to 99.
+struct BoxNameSheet: View {
+    @Environment(BoxStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let current: BoxName?
+    @State private var letters: String
+    @State private var number: Int
+
+    init(current: BoxName?) {
+        self.current = current
+        _letters = State(initialValue: current?.letters ?? "")
+        _number = State(initialValue: current?.number ?? 1)
+    }
+
+    var body: some View {
+        let name = BoxName(letters: letters, number: number)
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Letters, for example TNA", text: $letters)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .onChange(of: letters) { _, text in letters = BoxName.typed(text) }
+                    Picker("Number", selection: $number) {
+                        ForEach(1..<100, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                    }
+                } header: {
+                    Text(name?.full ?? "GEOPIX-")
+                        .font(.title2.weight(.semibold).monospaced())
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                } footer: {
+                    Text("1 to 3 letters and a number from 01 to 99. The pairing stays. In Multi Box the box keeps its letter.")
+                }
+                if current != nil {
+                    Section {
+                        Button("Remove name", role: .destructive) { if store.rename(nil) { dismiss() } }
+                    }
+                }
+            }
+            .navigationTitle("Box name")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { if store.rename(name) { dismiss() } }
+                        .disabled(name == nil || name == current)
                 }
             }
         }

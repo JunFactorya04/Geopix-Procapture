@@ -81,9 +81,18 @@ final class BLELink: NSObject {
         return list
     }()
     var preferredName: String? {
-        saved.first(where: { $0.id == rememberedID }).map {
-            $0.name + " · " + String($0.id.uuidString.suffix(6))
-        }
+        saved.first(where: { $0.id == rememberedID }).map { shownName($0.name, id: $0.id) }
+    }
+    /// The box's name; two boxes with the same name get the end of their Bluetooth ID to tell them apart.
+    func shownName(_ name: String, id: UUID) -> String {
+        let twin = saved.contains { $0.id != id && $0.name == name } || found.contains { $0.id != id && $0.name == name }
+        return twin ? name + " · " + String(id.uuidString.suffix(6)) : name
+    }
+    /// The linked box was renamed.
+    func renamed(to name: String) {
+        guard isOpen, let i = saved.firstIndex(where: { $0.id == peripheral?.identifier }), saved[i].name != name else { return }
+        saved[i].name = name
+        persistSaved()
     }
     /// Name read from the box's Info; set while waiting for its first snapshot.
     @ObservationIgnored private var pendingName: String?
@@ -736,7 +745,7 @@ extension BLELink: CBPeripheralDelegate {
                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                    let label = json["label"] as? String, !label.isEmpty,
                    let version = json["proto"] as? Int, version > 0 {
-                    name = "GEOPIX-" + label
+                    name = BoxName.shown(code: json["nm"] as? String, label: label)
                 }
                 pairingChecked(peripheral, name: name, reason: reason, authFailed: authFailed)
                 return

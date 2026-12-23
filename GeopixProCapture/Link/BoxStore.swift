@@ -74,6 +74,8 @@ final class BoxStore {
     @ObservationIgnored private var pending: [String: (previous: Double?, deadline: Date)] = [:]
     @ObservationIgnored private var busyDeadline: [String: Date] = [:]
     @ObservationIgnored private var ackToasts: [String: String] = [:]
+    /// Box name sent and not answered yet.
+    @ObservationIgnored private var pendingName: String?
     @ObservationIgnored private var chunks: [Int: (id: String, count: Int, pieces: [Int: String])] = [:]
     @ObservationIgnored private var lastRx = Date()
     @ObservationIgnored private var lastPing = Date()
@@ -357,6 +359,7 @@ final class BoxStore {
         lastMemberHi.removeAll()
         chunks.removeAll()
         ackToasts.removeAll()
+        pendingName = nil
         busyActions.removeAll()
         busyDeadline.removeAll()
     }
@@ -407,6 +410,27 @@ final class BoxStore {
         busyActions.insert(id)
         busyDeadline[id] = Date().addingTimeInterval(Self.busyTimeout)
         ackToasts[id] = "Saved. The box is joining your WiFi…"
+        return true
+    }
+
+    /// Gives the linked box its name, or takes it away (nil: back to its letter). The box answers with ack or err.
+    @discardableResult
+    func rename(_ name: BoxName?) -> Bool {
+        guard hub.nameCode != nil else { return false }
+        let code = name?.code ?? ""
+        if isDemo {
+            demoBox?.rename(code)
+        } else {
+            guard link == .live, transmit("{\"t\":\"name\",\"n\":\(JSONText.string(code))}") else {
+                showToast("Not connected")
+                return false
+            }
+        }
+        pendingName = code
+        let id = "0|name"
+        busyActions.insert(id)
+        busyDeadline[id] = Date().addingTimeInterval(Self.busyTimeout)
+        ackToasts[id] = name.map { "The box is now \($0.full)" } ?? "Name removed"
         return true
     }
 
@@ -530,6 +554,7 @@ final class BoxStore {
             boxes[index] = s
             if index == 0 { dropReplacedMembers() }
             if index == 0 { backoff = 1 }
+            if index == 0, !isDemo, !s.label.isEmpty { ble.renamed(to: s.shownName) }
             sendFrame(t: "act", k: "tsync", v: Double(Self.localEpoch), box: index)
             if index == 0 { refreshLiveActivity() }
         case "st":
@@ -548,6 +573,11 @@ final class BoxStore {
             let id = "\(index)|\(k)"
             clearPending(id)
             if let v = msg.num("v") { boxes[index, default: BoxState()].cfg[k] = v }
+            if k == "name", let code = pendingName {
+                pendingName = nil
+                boxes[index, default: BoxState()].dev["nm"] = code
+                if index == 0, !isDemo { ble.renamed(to: state(index).shownName) }
+            }
             let wasBusy = busyActions.contains(id)
             busyActions.remove(id)
             busyDeadline[id] = nil
@@ -563,6 +593,7 @@ final class BoxStore {
             busyActions.remove(id)
             busyDeadline[id] = nil
             ackToasts[id] = nil
+            if k == "name" { pendingName = nil }
             showToast(msg.str("msg") ?? "Not applied")
         case "bl":
             let n = msg.str("n") ?? "?"

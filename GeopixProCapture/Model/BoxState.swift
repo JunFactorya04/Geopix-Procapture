@@ -115,6 +115,10 @@ extension BoxState {
     var minutesLeft: Int { dev.int("left") ?? -1 }
     var drainTenths: Int { dev.int("drain") ?? -1 }
     var name: String? { dev.str("name") }
+    /// The user's name for the box ("TNA-01"), empty when none is set; nil on firmware that has no such name.
+    var nameCode: String? { dev.str("nm") }
+    /// "GEOPIX-TNA-01", or "GEOPIX-A" while the box has no name of its own.
+    var shownName: String { BoxName.shown(code: nameCode, label: label) }
     var firmware: String? { dev.str("fw") }
     var heap: Int? { dev.int("heap") }
     var uptime: Int? { dev.int("up") }
