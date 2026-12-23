@@ -5,6 +5,9 @@ import NetworkExtension
 /// box linked. (Connection › WiFi router above is the box's own setting.)
 struct NetworkCard: View {
     @Environment(CameraRig.self) private var rig
+    @Environment(Navigator.self) private var nav
+    /// Live View was tapped in the sheet: the tab changes once the sheet has closed.
+    @State private var goLive = false
     @State private var open = UserDefaults.standard.bool(forKey: "demoNetworkOpen")
     private let book = NetworkBook.shared
 
@@ -40,7 +43,13 @@ struct NetworkCard: View {
         .padding()
         .card()
         .onAppear { book.watch() }
-        .sheet(isPresented: $open) { NetworkSheet() }
+        .sheet(isPresented: $open, onDismiss: {
+            guard goLive else { return }
+            goLive = false
+            nav.tab = .live
+        }) {
+            NetworkSheet { goLive = true }
+        }
     }
 
     private func status(_ slot: CameraSlot) -> String {
@@ -84,8 +93,9 @@ private struct NetworkRow: View {
 
 struct NetworkSheet: View {
     @Environment(CameraRig.self) private var rig
-    @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
+    /// Called just before the sheet closes to show Live View.
+    let onLive: () -> Void
     @State private var scanner = CameraScanner()
     @State private var renaming = false
     @State private var newName = ""
@@ -175,7 +185,7 @@ struct NetworkSheet: View {
             ForEach(rig.slots) { slot in
                 LinkedCameraRow(slot: slot, onNetwork: book.kind != .none) {
                     rig.selectedID = slot.id
-                    nav.tab = .live
+                    onLive()
                     dismiss()
                 }
                 .swipeActions {

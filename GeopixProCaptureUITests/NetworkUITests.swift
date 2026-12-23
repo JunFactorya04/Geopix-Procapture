@@ -26,7 +26,8 @@ final class NetworkUITests: XCTestCase {
         XCTAssertTrue(live.waitForExistence(timeout: 5))
         live.tap()
         XCTAssertTrue(app.navigationBars["Network"].waitForNonExistence(timeout: 15))
-        XCTAssertTrue(app.tabBars.buttons["Live View"].isSelected)
+        // The tab changes after the sheet has closed.
+        XCTAssertTrue(app.tabBars.buttons["Live View"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
     @MainActor
