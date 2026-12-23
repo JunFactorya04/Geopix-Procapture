@@ -127,6 +127,8 @@ extension BoxState {
     var clock: Int? { dev.int("tm") }
     var hasBatteryTool: Bool { dev.flag("bt") }
     /// Router (STA) link of the box, BLE_HANDOFF.md §2: 0 off, 1 connecting, 2 connected, 3 wrong password, 4 not found.
+    /// Firmware that can join a router reports `dev.sta`; up to v2.5.1 none does.
+    var hasRouter: Bool { dev.int("sta") != nil }
     var routerState: Int { dev.int("sta") ?? 0 }
     var routerIP: String? { dev.str("ip").flatMap { $0.isEmpty ? nil : $0 } }
     var routerStateText: String {
@@ -135,7 +137,7 @@ extension BoxState {
         case 2: return routerIP.map { "Connected · \($0)" } ?? "Connected"
         case 3: return "Wrong password"
         case 4: return "Network not found"
-        default: return "Not set up"
+        default: return hasRouter ? "Not set up" : "Coming later"
         }
     }
 
