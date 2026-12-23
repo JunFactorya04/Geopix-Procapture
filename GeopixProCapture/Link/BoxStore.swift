@@ -203,6 +203,7 @@ final class BoxStore {
 
     func appEnteredBackground() {
         liveActivity.appDidEnterBackground()
+        if started, !isDemo, Self.bluetoothOnly { ble.enteredBackground() }
     }
 
     private func refreshLiveActivity() {

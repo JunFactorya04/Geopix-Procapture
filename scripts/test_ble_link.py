@@ -250,6 +250,12 @@ test=r'''
  try? await Task.sleep(for:.seconds(4.6));precondition(v.requests.count==refusedAt+1)
  w.retrySaved();verify(w,v,a,"A");precondition(w.isOpen && !w.needsAttention)
  print("PASS one refusal is retried, two wait for the user")
+ // Early drops: with the app in the background no timer runs, so iOS must hold the connect at once.
+ drop(nil);drop(nil);let early=v.requests.count
+ w.enteredBackground();precondition(v.requests.count==early+1)
+ drop(nil);precondition(v.requests.count==early+2)
+ w.resumeIfIdle();verify(w,v,a,"A");precondition(w.isOpen)
+ print("PASS background keeps a pending connect after an early drop")
  }
 }
 '''

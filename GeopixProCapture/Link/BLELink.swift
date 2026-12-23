@@ -121,9 +121,18 @@ final class BLELink: NSObject {
 
     /// Back in the foreground: timers do not run while suspended, so pick up a waiting retry now.
     func resumeIfIdle() {
+        inBackground = false
         startIfPaired()
         reconnectIfIdle()
     }
+
+    /// Leaving the foreground: a waiting retry would sleep until the app is opened again, so hand the
+    /// connect to iOS now; it completes when the box is in range, also with the screen locked.
+    func enteredBackground() {
+        inBackground = true
+        reconnectIfIdle()
+    }
+    @ObservationIgnored private var inBackground = false
 
     private func reconnectIfIdle() {
         guard peripheral == nil || peripheral?.state == .disconnected else { return }
@@ -175,10 +184,14 @@ final class BLELink: NSObject {
         failAttempt(Self.wrongCodeHelp, needsUser: manualID != nil || authFailures > 1)
     }
 
-    /// Tries the remembered box again after 2, 4, 8 … 60 s.
+    /// Tries the remembered box again after 2, 4, 8, then every 15 s; at once in the background.
     private func retryLater() {
         guard !needsAttention else { return }
-        let delay = min(60, pow(2, Double(min(autoRetries, 5) + 1)))
+        if inBackground, let p = peripheral, p.state == .disconnected {
+            reconnectRemembered()
+            return
+        }
+        let delay = min(15, pow(2, Double(min(autoRetries, 5) + 1)))
         autoRetries += 1
         let epoch = generation
         Task { @MainActor [weak self] in
