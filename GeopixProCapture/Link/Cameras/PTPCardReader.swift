@@ -4,7 +4,9 @@ import Foundation
 enum SonyCard {
     struct Failure: LocalizedError {
         let message: String
-        init(_ message: String) { self.message = message }
+        let code: UInt16?
+        var isBusy: Bool { code == 0x2019 }
+        init(_ message: String, code: UInt16? = nil) { self.message = message; self.code = code }
         var errorDescription: String? { message }
     }
 
@@ -48,7 +50,7 @@ enum SonyCard {
         case 0x2009: reason = "File changed. Reopen the card."
         default: reason = "Check camera mode and card."
         }
-        return Failure(String(format: "%@ (0x%04X). %@", op, code, reason))
+        return Failure(String(format: "%@ (0x%04X). %@", op, code, reason), code: code)
     }
 }
 
@@ -59,12 +61,28 @@ final class PTPCardReader {
     let sony: Bool
     let session = UUID().uuidString
     private(set) var busy = 0
+    /// The card grid is on screen: live view, which nobody sees then, leaves it the link.
+    private(set) var browsing = 0
     private var partialSupported: Bool?
     init(_ client: PTPChannel, model: CameraModel?, sony: Bool) {
         self.client = client
         self.model = model
         self.sony = sony
     }
+
+    /// Call the returned closure when the grid leaves the screen.
+    func browse() -> () -> Void {
+        browsing += 1
+        model?.beginTransfer() // no stall alarm for the slow live picture meanwhile
+        var open = true
+        return { [self] in
+            guard open else { return }
+            open = false
+            browsing -= 1
+            model?.endTransfer()
+        }
+    }
+
     private var label: String { sony ? "Sony card" : "Canon card" }
     var supportsSonyPreview = false
     func read(_ op: UInt16, _ params: [UInt32], _ name: String,

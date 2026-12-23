@@ -21,6 +21,12 @@ struct CardSource: Identifiable {
     var properties: (@MainActor (CardFile) async throws -> CardFile)?
     var preview: (@MainActor (CardFile) async throws -> Data)?
     var release: (@MainActor () -> Void)?
+    /// Listing costs little: read the whole card, not only what is scrolled to.
+    var listsAll = false
+    /// Tells the camera link that the grid is open; returns what to call when it closes.
+    var browse: (@MainActor () -> () -> Void)?
+    /// Changes when the camera reconnects (empty while it is away): the card must be listed again.
+    var link: @MainActor () -> String = { "" }
 
     @MainActor func pages() -> CardPages {
         pageFactory?() ?? CardPages.catalog { try await list(Int.max) }
@@ -44,11 +50,18 @@ struct CardSource: Identifiable {
                           thumbnail: { try await model.cardImage($0, thumbnail: true) },
                           original: { try await model.cardOriginal($0) })
         if let sony = model.transport as? SonyPTPTransport {
+            // The link reopens by itself after a drop: always ask for the reader of the moment.
+            let reader: @MainActor () -> PTPCardReader = {
+                (model.transport as? SonyPTPTransport)?.cardReader ?? sony.cardReader
+            }
+            source.link = { model.connection == .connected ? reader().session : "" }
+            source.browse = { reader().browse() }
             if let sonySlot {
-                source.pageFactory = { sony.cardReader.sonyPages(slot: sonySlot) }
-                source.preview = { try await sony.cardReader.image($0, thumbnail: false) }
+                source.listsAll = true
+                source.pageFactory = { reader().sonyPages(slot: sonySlot) }
+                source.preview = { try await reader().image($0, thumbnail: false) }
             } else {
-                source.pageFactory = { sony.cardReader.pages() }
+                source.pageFactory = { reader().pages() }
             }
         } else if let canon = model.transport as? CanonPTPUSBTransport {
             source.pageFactory = { canon.cardReader.pages() }
@@ -83,6 +96,7 @@ struct CardSource: Identifiable {
                           thumbnail: { try await reader.thumbnail($0) },
                           original: { try await reader.original($0) })
         source.release = { reader.close() }
+        source.listsAll = true
         return source
     }
 
@@ -104,7 +118,7 @@ struct CardSource: Identifiable {
                 return UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) ?? Data()
             }
         }
-        return CardSource(id: "demo", camera: "ILCE-7M4", detail: "Demo camera · card",
+        var source = CardSource(id: "demo", camera: "ILCE-7M4", detail: "Demo camera · card",
                           list: { _ in files },
                           thumbnail: { await render($0, scale: 0.5) },
                           original: { file in
@@ -113,6 +127,8 @@ struct CardSource: Identifiable {
                               try data.write(to: url)
                               return (url, Int64(data.count))
                           })
+        source.listsAll = true
+        return source
     }()
 }
 

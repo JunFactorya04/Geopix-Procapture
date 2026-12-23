@@ -269,8 +269,10 @@ final class SonyNewestFirst {
 }
 
 extension PTPCardReader {
-    /// Set when starting mid-list cost the link once; the plain listing is used until the app restarts.
-    private static var oldestFirst = false
+    /// Sessions that were lost while starting mid-list. One can be the WiFi; after a second one the
+    /// plain listing is used until the app restarts.
+    private static var lostStarts = Set<String>()
+    private static var oldestFirst: Bool { lostStarts.count >= 2 }
 
     typealias Remote = SonyRemoteContents
 
@@ -319,17 +321,20 @@ extension PTPCardReader {
                 do {
                     let files = try await walk.next()
                     finished = walk.finished
+                    Self.lostStarts = []
                     let note = "Memory card \(slot) · \(walk.seen.count) items, newest first"
                         + (walk.stalled ? " · Incomplete list, cursor stalled" : "")
                     CameraLog.add("Sony V3 \(note), \(pageNumber) requests, \(files.count) files")
                     return CardPages.Batch(files: files, more: !finished, note: note)
                 } catch {
-                    guard walk.seen.isEmpty, !Task.isCancelled else { throw error }
+                    // Busy is not a refusal: asking again later gives the newest shots.
+                    guard walk.seen.isEmpty, !Task.isCancelled,
+                          (error as? SonyCard.Failure)?.isBusy != true else { throw error }
                     CameraLog.add("Sony V3 newest first failed: \(error.localizedDescription). Reading oldest first.")
                     // A refused request leaves the session usable: go on at once. After a lost link
-                    // the next visit (new session) starts with the plain listing.
+                    // the next visit (new session) tries once more.
                     guard error is SonyCard.Failure else {
-                        Self.oldestFirst = true
+                        Self.lostStarts.insert(session)
                         throw error
                     }
                     newest = nil
