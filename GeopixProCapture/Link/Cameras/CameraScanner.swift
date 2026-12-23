@@ -22,6 +22,12 @@ final class CameraScanner {
             if isBoxWiFi { return "Box WiFi (GEOPIX) · \(address)" }
             return "WiFi · \(address)"
         }
+
+        /// The camera is the access point (Sony Wi-Fi Direct, DIRECT-…).
+        var isCameraWiFi: Bool { subnet == "192.168.122" }
+        /// First three numbers of the address. A hint which network this is, never proof: iOS does
+        /// not tell the app the WiFi name, and many routers use the same numbers.
+        var subnet: String { address.split(separator: ".").prefix(3).joined(separator: ".") }
     }
 
     private(set) var found: [CameraEntry] = []
@@ -34,9 +40,9 @@ final class CameraScanner {
         task?.cancel()
         // Demo box (screenshots, App Review): two pretend cameras on a pretend hotspot.
         if ProcessInfo.processInfo.arguments.contains("-demo") {
-            network = NetInfo(interface: "bridge100", address: "172.20.10.1", isHotspot: true, isBoxWiFi: false)
-            found = [CameraEntry(brand: CameraBrand.canon.rawValue, host: "172.20.10.3", name: "Canon EOS R6 Mark III"),
-                     CameraEntry(brand: CameraBrand.sony.rawValue, host: "172.20.10.4", name: "ILCE-7M4")]
+            network = Self.currentNetwork()
+            found = [CameraEntry(brand: CameraBrand.canon.rawValue, host: DemoMode.cameraHost(3), name: "Canon EOS R6 Mark III"),
+                     CameraEntry(brand: CameraBrand.sony.rawValue, host: DemoMode.cameraHost(4), name: "ILCE-7M4")]
             scanning = false
             lastScan = Date()
             return
@@ -47,8 +53,7 @@ final class CameraScanner {
             scanning = false
             return
         }
-        network = NetInfo(interface: pick.name, address: Self.text(pick.addr), isHotspot: pick.name.hasPrefix("bridge"),
-                          isBoxWiFi: (pick.addr & 0xFFFF_FF00) == 0xC0A8_0400)
+        network = Self.info(pick)
         scanning = true
         let hosts = Self.hosts(addr: pick.addr, mask: pick.mask)
         CameraLog.add("Scan \(hosts.count) addresses on \(pick.name) \(Self.text(pick.addr))")
@@ -60,6 +65,21 @@ final class CameraScanner {
             self.lastScan = Date()
             CameraLog.add("Scan found \(results.count): \(results.map(\.detail).joined(separator: ", "))")
         }
+    }
+
+    nonisolated static func info(_ i: Interface) -> NetInfo {
+        NetInfo(interface: i.name, address: text(i.addr), isHotspot: i.name.hasPrefix("bridge"),
+                isBoxWiFi: (i.addr & 0xFFFF_FF00) == 0xC0A8_0400)
+    }
+
+    /// The network this phone is on, read from the phone itself: nothing is sent.
+    nonisolated static func currentNetwork() -> NetInfo? {
+        if DemoMode.launched {
+            return DemoMode.homeNetwork
+                ? NetInfo(interface: "en0", address: "192.168.31.95", isHotspot: false, isBoxWiFi: false)
+                : NetInfo(interface: "bridge100", address: "172.20.10.1", isHotspot: true, isBoxWiFi: false)
+        }
+        return pick(interfaces()).map(info)
     }
 
     func stop() {
@@ -148,6 +168,45 @@ final class CameraScanner {
             if done { return false }
             done = true
             return true
+        }
+    }
+
+    // MARK: Sony without an IP
+
+    enum SonySearch: Equatable {
+        case host(String)
+        case failed(String)
+    }
+
+    /// Where a Sony added without an IP is: its own address on its DIRECT-… WiFi, else the one camera
+    /// that answers on this network.
+    nonisolated static func findSony() async -> SonySearch {
+        guard let net = pick(interfaces()) else {
+            return .failed("This phone is not on WiFi. Join the camera's network, then tap Reconnect.")
+        }
+        if onWiFiDirect(net.addr) { return .host(SonyPTPTransport.defaultHost) }
+        let all = hosts(addr: net.addr, mask: net.mask)
+        CameraLog.add("Look for a Sony on \(net.name) \(text(net.addr))")
+        var found: [String] = []
+        for start in stride(from: 0, to: all.count, by: 48) where !Task.isCancelled {
+            await withTaskGroup(of: String?.self) { group in
+                for host in all[start..<min(start + 48, all.count)] {
+                    group.addTask { await tcpOpen(host, port: PTPIP.port, timeout: 1.0) ? host : nil }
+                }
+                for await host in group { if let host { found.append(host) } }
+            }
+        }
+        CameraLog.add("Sony found at: \(found.isEmpty ? "none" : found.joined(separator: ", "))")
+        return choose(found)
+    }
+
+    nonisolated static func onWiFiDirect(_ addr: UInt32) -> Bool { addr & 0xFFFF_FF00 == 0xC0A8_7A00 }
+
+    nonisolated static func choose(_ found: [String]) -> SonySearch {
+        switch found.count {
+        case 1: return .host(found[0])
+        case 0: return .failed("No Sony camera answered on this WiFi. Turn on Remote Shooting on the camera and check it is on the same network.")
+        default: return .failed("\(found.count) cameras answered on this WiFi. Pick yours in the camera list.")
         }
     }
 

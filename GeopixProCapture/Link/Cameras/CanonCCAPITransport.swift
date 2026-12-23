@@ -66,7 +66,8 @@ final class CanonCCAPITransport: CameraTransport {
         CameraLog.add("CCAPI connect \(base.absoluteString)")
         do {
             let info = try await getJSON("deviceinformation")
-            model?.cameraName = info.str("productname") ?? "Canon"
+            let id = info.str("serialnumber") ?? info.str("guid") ?? info.str("macaddress")
+            guard !Task.isCancelled, model?.accepts(name: info.str("productname") ?? "Canon", id: id) == true else { return }
             try await send("POST", "shooting/liveview", ["liveviewsize": "medium", "cameradisplay": "on"])
             await refreshSettings()
             model?.connection = .connected
@@ -149,6 +150,16 @@ final class CanonCCAPITransport: CameraTransport {
             left -= 5
         }
         for _ in 0..<left { enqueueFocus("\(dir)1") }
+    }
+
+    /// Finger off the ring: of the moves still waiting only the next one goes out.
+    func focusNudgeEnded() {
+        nudgeRemainder = 0
+        while focusQueue.count > 1 {
+            let move = focusQueue.removeLast()
+            let steps = move.hasSuffix("2") ? 5 : (move.hasSuffix("3") ? 20 : 1)
+            model?.focusSteps -= move.hasPrefix("near") ? -steps : steps
+        }
     }
 
     func setFocusMode(_ mode: CameraModel.FocusMode) {

@@ -57,11 +57,16 @@ shot 10b_update_wifi     light control   ota    "AUTO SHOOT" -demoUpdate
 shot 11_boxes            light control   _add   "AUTO SHOOT"
 shot 12_live_connect     light live      ""     "AUTO SHOOT"
 shot 13_device           light device    ""     "AUTO SHOOT"
+# Network: the card in the Device tab, the sheet with two linked cameras, another camera at a known address.
+shot 13b_device_network      light device ""     "AUTO SHOOT" -demoNetwork home -demoCamera sony -demoNetworkCard YES
+shot 13c_network             light device ""     "AUTO SHOOT" -demoNetwork home -demoCamera two -demoNetworkOpen YES
+shot 13d_network_different   dark  device ""     "AUTO SHOOT" -demoNetwork home -demoCamera stranger -demoNetworkOpen YES
 shot 14_dashboard_dark   dark  dashboard ""     "TRAIL MODE"
 shot 15_live_connect_dark dark live      ""     "AUTO SHOOT"
 shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
 # One camera console (simulated a7 IV feed through the real frame pipeline), then two cameras live.
 shot 17_live_console_sony    light live ""  "AUTO SHOOT" -demoCamera sony
+shot 17b_live_sony_refused  dark  live ""  "AUTO SHOOT" -demoCamera refused
 shot 18_live_grid_two        light live ""  "AUTO SHOOT" -demoCamera two
 shot 19_live_console_dark    dark  live ""  "AUTO SHOOT" -demoCamera sony
 shot 21_live_grid_two_dark   dark  live ""  "AUTO SHOOT" -demoCamera two
@@ -73,6 +78,9 @@ shot 20d_review_landscape    dark  live ""  "AUTO SHOOT" -demoReview YES -demoRe
 # Video mode recording, landscape full screen (one camera, then two split), the box sheet with
 # one-tap Auto Shoot, and the Device tab in dark mode.
 shot 22_live_video           light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo YES
+shot 22b_live_video_lut      light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -live.lut.look Euro_Film -live.lut.level 70
+shot 22c_live_video_format   dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo FORMAT
+shot 22d_live_video_full     dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -demoFullScreen YES -live.lut.look Euro_Film -live.lut.level 70
 shot 23_live_fullscreen      dark  live ""  "AUTO SHOOT" -demoCamera sony -demoFullScreen YES
 shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFullScreen YES
 shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A

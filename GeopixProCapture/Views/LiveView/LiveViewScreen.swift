@@ -13,16 +13,19 @@ struct Viewfinder: View {
     /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
     var minimal = false
 
+    /// Video framing: the console shows the whole picture instead of cropping it to the space.
+    private var wholeFrame: Bool { camera.captureMode == .video && !minimal && !camera.isDemo }
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
                 Group {
-                    if camera.isDemo && !camera.demoAllowed {
+                    if camera.isOffline {
                         OfflineFeed(message: camera.lastError, onReconnect: onReconnect)
                     } else if !camera.isDemo {
                         if let frame = camera.frame {
-                            Image(uiImage: frame).resizable().scaledToFill()
+                            Image(uiImage: frame).resizable().aspectRatio(contentMode: wholeFrame ? .fit : .fill)
                         } else {
                             ZStack {
                                 Color.black
@@ -41,26 +44,30 @@ struct Viewfinder: View {
                 }
                     .overlay {
                         // Peaking and zebra from the analyser, stretched over the picture it came from.
-                        if let overlay = camera.assist.overlay, camera.peaking || camera.zebra {
+                        if !camera.isOffline, let overlay = camera.assist.overlay, camera.peaking || camera.zebra {
                             Image(decorative: overlay, scale: 1)
                                 .resizable()
                                 .interpolation(.medium)
-                                .scaledToFill()
+                                .aspectRatio(contentMode: wholeFrame ? .fit : .fill)
                                 .shadow(color: camera.peakingColor.color.opacity(0.6), radius: 1)
                         }
                     }
                     .frame(width: size.width, height: size.height)
+                    .background(wholeFrame ? Color.black : Color.clear)
                     .clipped()
-                    .scaleEffect(camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
+                    .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
                     .animation(.smooth, value: camera.magnification)
-                if camera.grid { GridOverlay().allowsHitTesting(false) }
-                FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf,
-                           sharp: camera.focusMode == .mf && camera.assist.inFocus)
-                    .frame(width: 54, height: 54)
-                    .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
-                    .animation(.snappy, value: camera.focusPoint)
-                    .allowsHitTesting(false)
-                if minimal { minimalOverlays } else { overlays }
+                // Offline there is only the message and its button: nothing is drawn over them.
+                if !camera.isOffline {
+                    if camera.grid { GridOverlay().allowsHitTesting(false) }
+                    FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf,
+                               sharp: camera.focusMode == .mf && camera.assist.inFocus)
+                        .frame(width: 54, height: 54)
+                        .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
+                        .animation(.snappy, value: camera.focusPoint)
+                        .allowsHitTesting(false)
+                    if minimal { minimalOverlays } else { overlays }
+                }
                 LinkBanner()
                     .padding(.top, minimal ? 40 : 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -81,8 +88,8 @@ struct Viewfinder: View {
                             if camera.touchAFHint == hint { camera.touchAFHint = nil }
                         }
                 }
-                if camera.loupe && camera.magnification == 1 {
-                    LoupeView(source: camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
+                if camera.loupe && camera.magnification == 1 && !camera.isOffline {
+                    LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
                         .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : 92)
                         .allowsHitTesting(false)
@@ -96,7 +103,7 @@ struct Viewfinder: View {
                                                 y: min(max(value.location.y / size.height, 0.05), 0.95))
                     // The camera's AF frame follows, on the picture itself (it may be cropped to fill).
                     let imageSize = camera.isDemo ? CGSize(width: 3, height: 2) : (camera.frame?.size ?? CGSize(width: 3, height: 2))
-                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: true))
+                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: true, fit: wholeFrame))
                 }
             )
         }
@@ -109,8 +116,9 @@ struct Viewfinder: View {
         }
         .animation(.snappy, value: badge)
         .modifier(ShutterFlash(trigger: camera.flash))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
+        // Offline the message and Reconnect must be reachable.
+        .accessibilityElement(children: camera.isOffline ? .contain : .ignore)
+        .accessibilityLabel(camera.isOffline ? "Camera offline" : "Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
     }
 
     /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.
@@ -146,6 +154,13 @@ struct Viewfinder: View {
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(badge != nil ? Color.orange : (camera.isDemo ? Color.gray : Color.red), in: Capsule())
                     .foregroundStyle(badge != nil ? Color.black : Color.white)
+                if camera.captureMode == .video, let look = camera.lut.label {
+                    Text(look)
+                        .font(.caption2.weight(.bold)).lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .foregroundStyle(.white)
+                        .background(.black.opacity(0.45), in: Capsule())
+                }
                 Spacer()
                 HStack(spacing: 6) {
                     Text(camera.focusMode.rawValue).font(.caption.weight(.bold))
@@ -215,7 +230,7 @@ private struct OfflineFeed: View {
                 Image(systemName: "wifi.exclamationmark").font(.title2)
                 Text("Camera offline").font(.headline)
                 if let message {
-                    Text(message).font(.caption).multilineTextAlignment(.center).lineLimit(3)
+                    Text(message).font(.caption).multilineTextAlignment(.center).lineLimit(6).minimumScaleFactor(0.8)
                         .foregroundStyle(.white.opacity(0.7))
                 }
                 if let onReconnect {

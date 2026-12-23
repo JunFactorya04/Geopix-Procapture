@@ -22,6 +22,7 @@ struct CameraPhoto: Identifiable, Equatable {
 /// Card browsing and image download; transports without it keep the defaults.
 extension CameraTransport {
     func setMovieMode(_ on: Bool) {}
+    func setSmoothLiveView(_ on: Bool) {}
     func record(_ start: Bool) {}
     var canBrowseCard: Bool { false }
     func listCard(limit: Int) async throws -> [CardFile] { [] }

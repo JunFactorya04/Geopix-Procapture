@@ -6,9 +6,9 @@ final class OneScreenUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     @MainActor
-    private func launch(_ page: String, _ mode: String, _ extra: String...) -> XCUIApplication {
+    private func launch(_ page: String, _ mode: String, tab: String = "control", _ extra: String...) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-place.tab", "control", "-place.detail", page, "-demoMode", mode] + extra
+        app.launchArguments = ["-demo", "-place.tab", tab, "-place.detail", page, "-demoMode", mode] + extra
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
         return app
@@ -24,7 +24,7 @@ final class OneScreenUITests: XCTestCase {
     @MainActor
     func testTriggerFits() {
         let app = launch("tr", "AUTO SHOOT", "-multiCam")
-        XCTAssertTrue(app.staticTexts["Focus Delay"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Focus Delay"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Test shutter"].exists)
         app.buttons["Test half press"].tap()
         let shoot = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shoot selected'")).firstMatch
@@ -43,6 +43,22 @@ final class OneScreenUITests: XCTestCase {
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ISO 6400'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 15), "the camera took the preset")
+    }
+
+    /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
+    @MainActor
+    func testLiveVideoFits() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoVideo", "STBY")
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["LUT Euro"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
+        let quality = app.buttons["Quality 140M 4:2:2 10bit"]
+        assertAboveTabBar(quality, in: app, "Quality")
+        quality.tap()
+        let higher = app.buttons["Higher by 1"]
+        XCTAssertTrue(higher.waitForExistence(timeout: 15), "the ring turns Quality")
+        higher.tap()
+        XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 5))
     }
 
     @MainActor

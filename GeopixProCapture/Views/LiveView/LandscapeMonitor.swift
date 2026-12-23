@@ -103,7 +103,7 @@ private struct SingleLandscape: View {
 
     var body: some View {
         ZStack {
-            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true, minimal: true)
+            Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store), fill: true, minimal: true)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 MonitorTopBar(slot: slot)
@@ -146,7 +146,7 @@ private struct MonitorTopBar: View {
             }
             HStack(spacing: 4) {
                 Circle().fill(camera.statusColor(offline: slot.isOffline)).frame(width: 7, height: 7)
-                Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps)).monospacedDigit()
+                Text(camera.statusText).monospacedDigit()
             }
             .frame(width: 70, alignment: .leading)
             divider
@@ -159,6 +159,7 @@ private struct MonitorTopBar: View {
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(camera.recording ? Color.red : Color.orange))
                 Text(camera.movieFormat ?? "Video")
+                if let look = camera.lut.label { Text("LUT \(look)").foregroundStyle(.orange) }
             } else {
                 Text("PHOTO").foregroundStyle(.orange)
                     .padding(.horizontal, 5).padding(.vertical, 1)
@@ -172,7 +173,9 @@ private struct MonitorTopBar: View {
                 Text("\(camera.shots) shots").monospacedDigit()
             }
             Spacer(minLength: 6)
-            ForEach(slot.boxes, id: \.self) { label in boxText(label) }
+            if camera.captureMode == .photo {
+                ForEach(slot.boxes, id: \.self) { label in boxText(label) }
+            }
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.white)
@@ -244,10 +247,13 @@ private struct RoundKey: View {
     }
 }
 
-/// One row of small cells: Back, (REC), exposure, WB, focus, peaking, grid, Photo/Video.
+/// One row of small cells: Back, exposure, WB, focus, peaking, Photo/Video; grid in Photo, LUT and
+/// the camera's recording format in Video.
 private struct MonitorBottomBar: View {
     @Environment(CameraModel.self) private var camera
     let onClose: () -> Void
+
+    private var video: Bool { camera.captureMode == .video }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -257,18 +263,7 @@ private struct MonitorBottomBar: View {
             .buttonStyle(.plain)
             .frame(maxWidth: 70)
             .accessibilityLabel("Close full screen")
-            if camera.captureMode == .video {
-                Button { camera.toggleRecording() } label: {
-                    VStack(spacing: 0) {
-                        Text("REC").font(.system(size: 8, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
-                        Group { if camera.recording { RecordTimer() } else { Text("STBY") } }
-                            .font(.caption.weight(.bold)).foregroundStyle(camera.recording ? Color.red : Color.green)
-                    }
-                    .modifier(MonitorCellStyle())
-                }
-                .buttonStyle(.plain)
-            }
-            ForEach([CameraModel.Setting.iso, .aperture, .shutter, .ev, .wb], id: \.self) { s in
+            ForEach(video ? [CameraModel.Setting.iso, .aperture, .shutter, .wb] : [.iso, .aperture, .shutter, .ev, .wb], id: \.self) { s in
                 Menu {
                     Picker(s.rawValue, selection: Binding(get: { camera.settings[s] ?? 0 }, set: { camera.set(s, index: $0) })) {
                         ForEach(Array(camera.options(s).enumerated()), id: \.offset) { i, v in Text(v).tag(i) }
@@ -287,9 +282,18 @@ private struct MonitorBottomBar: View {
                     Button(c.rawValue) { camera.peaking = true; camera.peakingColor = c }
                 }
             } label: { cell("PEAK", camera.peaking ? camera.peakingColor.rawValue : "Off") }
-            Button { camera.grid.toggle() } label: { cell("GRID", camera.grid ? "ON" : "OFF") }
-                .buttonStyle(.plain)
-                .accessibilityLabel(camera.grid ? "Grid lines on" : "Grid lines off")
+            if video {
+                Menu { LUTMenu() } label: { cell("LUT", camera.lut.label ?? "Off") }
+                    .accessibilityLabel("LUT \(camera.lut.label ?? "off")")
+                Menu {
+                    ForEach([CameraModel.MovieSetting.file, .rate, .quality]) { s in Menu(s.rawValue) { MovieOptions(setting: s) } }
+                } label: { cell("FORMAT", camera.movieFormat ?? "--") }
+                Menu { MovieOptions(setting: .profile) } label: { cell("PROFILE", camera.movieValues[.profile] ?? "--") }
+            } else {
+                Button { camera.grid.toggle() } label: { cell("GRID", camera.grid ? "ON" : "OFF") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(camera.grid ? "Grid lines on" : "Grid lines off")
+            }
             Menu {
                 Picker("Mode", selection: Binding(get: { camera.captureMode }, set: { camera.setCaptureMode($0) })) {
                     ForEach(CameraModel.CaptureMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -327,10 +331,10 @@ private struct SplitPane: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Viewfinder(badge: detectBadge(slot: slot, store: store), fill: true, minimal: true)
+            Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store), fill: true, minimal: true)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(alignment: .bottomLeading) {
-                    BoxStatusStack(labels: slot.boxes).padding(8)
+                    if camera.captureMode == .photo { BoxStatusStack(labels: slot.boxes).padding(8) }
                 }
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 0) {

@@ -167,7 +167,7 @@ struct ShutterFleetView: View {
             }
             if fleet.phone == 0 {
                 wideButton("Enable HID", enabled: fleet.free > 0) {
-                    send("bt.phone", toast: "Now join \"GEOPIX-\(label) REMOTE\" in the phone's Bluetooth settings")
+                    send("bt.phone", toast: "Now join \"\(store.hub.shownName) REMOTE\" in the phone's Bluetooth settings")
                 }
             } else {
                 wideButton("Stop HID", enabled: true) { send("bt.po", toast: "Phone remote stopped") }

@@ -13,13 +13,14 @@ extension CameraTransport {
 
 enum TouchAF {
     /// A tap in a view of `viewSize` showing a picture of `imageSize` (aspect fill when `fill`,
-    /// otherwise the view already has the picture's shape) as a unit point on the picture.
-    static func imagePoint(tap: CGPoint, viewSize: CGSize, imageSize: CGSize, fill: Bool) -> CGPoint {
+    /// whole picture inside the view when `fit`, otherwise the view already has the picture's shape) as a unit point on the picture.
+    static func imagePoint(tap: CGPoint, viewSize: CGSize, imageSize: CGSize, fill: Bool, fit: Bool = false) -> CGPoint {
         guard viewSize.width > 0, viewSize.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
-        guard fill, imageSize.width > 0, imageSize.height > 0 else {
+        guard fill || fit, imageSize.width > 0, imageSize.height > 0 else {
             return CGPoint(x: clamp(tap.x / viewSize.width), y: clamp(tap.y / viewSize.height))
         }
-        let s = max(viewSize.width / imageSize.width, viewSize.height / imageSize.height)
+        let (sx, sy) = (viewSize.width / imageSize.width, viewSize.height / imageSize.height)
+        let s = fit ? min(sx, sy) : max(sx, sy)
         let shown = CGSize(width: imageSize.width * s, height: imageSize.height * s)
         let x = (tap.x - (viewSize.width - shown.width) / 2) / shown.width
         let y = (tap.y - (viewSize.height - shown.height) / 2) / shown.height

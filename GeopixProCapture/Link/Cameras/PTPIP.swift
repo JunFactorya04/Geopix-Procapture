@@ -16,7 +16,7 @@ enum PTPError: LocalizedError {
         case .timeout(let what): return "The camera did not answer (\(what))"
         case .closed: return "The camera closed the connection"
         case .initFailed(let reason):
-            return reason == 1 ? "The camera refused the connection. Accept it on the camera, or turn Access Authen. off"
+            return reason == 1 ? "The camera refused this phone. Turn Access Authen. off and pair the phone on the camera"
                                : "The camera refused the connection (\(reason))"
         case .badPacket(let what): return "Unexpected data from the camera (\(what))"
         case .response(let code, let op): return String(format: "Camera answered 0x%04X to %@", code, op)
@@ -99,6 +99,14 @@ enum PTPIP {
         guard payload.count >= 20, let connection = payload.le32(at: 0) else { return nil }
         let name = payload.utf16Z(at: 20)
         return (connection, name)
+    }
+
+    /// The 16-byte GUID the camera sends in its Init Command Ack, as hex; nil when it leaves it blank.
+    static func cameraID(_ payload: Data) -> String? {
+        guard payload.count >= 20 else { return nil }
+        let guid = payload.dropFirst(4).prefix(16)
+        guard !guid.allSatisfy({ $0 == 0 }), !guid.allSatisfy({ $0 == 0xFF }) else { return nil }
+        return guid.map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -201,6 +209,10 @@ actor PTPIPClient {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var cameraName = ""
+    private(set) var cameraID: String?
+
+    /// How long the user has to choose OK on the camera when it asks to pair.
+    static let pairingSeconds = 40.0
 
     /// A fixed per-install GUID, so the camera can remember this phone after the first pairing.
     static var guid: [UInt8] {
@@ -218,13 +230,14 @@ actor PTPIPClient {
         try await withTimeout(timeout, "connect") { try await cmd.open() }
         try await cmd.send(PTPIP.initCommandRequest(guid: Self.guid, name: name))
         // The camera may wait for the user to accept the connection on its screen.
-        let ack = try await withTimeout(40, "pairing") { try await cmd.readPacket() }
+        let ack = try await withTimeout(Self.pairingSeconds, "pairing") { try await cmd.readPacket() }
         CameraLog.add("PTP init ack type \(ack.type), \(ack.payload.count) bytes")
         if ack.type == PTPIP.PacketType.initFail.rawValue { throw PTPError.initFailed(ack.payload.le32(at: 0) ?? 0) }
         guard ack.type == PTPIP.PacketType.initCommandAck.rawValue, let info = PTPIP.parseInitAck(ack.payload) else {
             throw PTPError.badPacket("init ack")
         }
         cameraName = info.name
+        cameraID = PTPIP.cameraID(ack.payload)
         CameraLog.add("PTP camera \"\(info.name)\", connection \(info.connection)")
 
         let evt = PTPStream(host: host, port: PTPIP.port)

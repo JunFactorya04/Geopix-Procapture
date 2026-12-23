@@ -296,4 +296,9 @@ enum PTPChannel: Sendable {
 /// `-demo` launch argument: automated tests, CI screenshots and App Review. The normal app has no demo.
 enum DemoMode {
     static let launched = ProcessInfo.processInfo.arguments.contains("-demo")
+    /// `-demoNetwork home`: pretend to be on a home router instead of the iPhone hotspot.
+    static var homeNetwork: Bool { launched && UserDefaults.standard.string(forKey: "demoNetwork") == "home" }
+    /// Screenshots: the Device tab scrolled to its Network card.
+    static var networkCard: Bool { launched && UserDefaults.standard.bool(forKey: "demoNetworkCard") }
+    static func cameraHost(_ n: Int) -> String { (homeNetwork ? "192.168.31." : "172.20.10.") + "\(n)" }
 }
