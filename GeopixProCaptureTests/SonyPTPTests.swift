@@ -78,6 +78,38 @@ final class SonyPTPParserTests: XCTestCase {
         }
     }
 
+    func testWritableNeedsBothFlags() {
+        for (getSet, enabled, writable) in [(1, 1, true), (0, 1, false), (1, 0, false), (1, 2, false)] as [(UInt8, UInt8, Bool)] {
+            var one = desc(0xD26A, type: 0x0002, current: 2, enumeration: [1, 2])
+            one[4] = getSet
+            one[5] = enabled
+            var d = Data()
+            d.appendLE(UInt64(1))
+            d.append(one)
+            XCTAssertEqual(SonyPTP.parseAllProps(d)[0xD26A]?.writable, writable, "\(getSet) \(enabled)")
+        }
+    }
+
+    func testLiveViewPaceDoesNotWaitOnASlowReply() {
+        XCTAssertEqual(LiveViewPace.pause(reply: 0.06, fresh: true), 0)
+        XCTAssertEqual(LiveViewPace.pause(reply: 0.01, fresh: true), LiveViewPace.frame - 0.01, accuracy: 0.0001)
+        // Nothing new yet: a short wait even after a slow answer, never a flood of requests.
+        XCTAssertEqual(LiveViewPace.pause(reply: 0.06, fresh: false), LiveViewPace.retry)
+    }
+
+    func testLiveViewPaceReport() {
+        var pace = LiveViewPace()
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        XCTAssertNil(pace.add(reply: 0.05, bytes: 0, fresh: true, at: start))
+        var lines: [String] = []
+        for n in 1...100 {
+            if let line = pace.add(reply: 0.05, bytes: 80 * 1024, fresh: n % 2 == 0, at: start.addingTimeInterval(Double(n) * 0.05)) {
+                lines.append(line)
+            }
+        }
+        XCTAssertEqual(lines, ["Live view: 10.0 new pictures/s, 20.0 requests/s, reply 50 ms, 80 KB each"])
+    }
+
     func testLiveViewJPEG() {
         var d = Data()
         d.appendLE(UInt32(16))

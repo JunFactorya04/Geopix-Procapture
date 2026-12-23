@@ -10,6 +10,10 @@ protocol CameraTransport: AnyObject {
     func focusStep(_ step: CameraModel.FocusStep)
     /// Continuous focus-ring movement (fraction of the full range); the transport turns it into steps.
     func focusNudge(_ delta: Double)
+    /// The finger left the ring: drop the movement that has not been sent.
+    func focusNudgeEnded()
+    /// Move by a known number of fine steps (back to a mark); nothing is dropped.
+    func focusMove(steps: Int)
     func setFocusMode(_ mode: CameraModel.FocusMode)
     func set(_ setting: CameraModel.Setting, value: String)
     func halfPress()
@@ -23,6 +27,10 @@ protocol CameraTransport: AnyObject {
     /// Video: switch the body to movie mode where the remote API allows it (Canon WiFi + USB; Sony records from Photo via its MOVIE button), start / stop recording.
     func setMovieMode(_ on: Bool)
     func record(_ start: Bool)
+    /// Smaller live pictures for more of them a second (only where the camera offers it).
+    func setSmoothLiveView(_ on: Bool)
+    /// Video: change what the camera records (file format, frame rate, quality, picture profile).
+    func setMovie(_ setting: CameraModel.MovieSetting, value: String)
     /// Touch AF: move the camera's AF frame to a unit point on the live picture (see TouchAF.swift).
     func moveAFFrame(to point: CGPoint, thenFocus: Bool)
 }
@@ -161,6 +169,14 @@ final class CameraModel {
     var recordStart: Date?
     /// "4K 25p" etc. when the camera reports it.
     var movieFormat: String?
+    /// What the camera records in Video, and the values it accepts right now (see MovieSettings.swift).
+    var movieValues: [MovieSetting: String] = [:]
+    var movieOptions: [MovieSetting: [String]] = [:]
+    @ObservationIgnored var pendingMovie: [MovieSetting: Task<Void, Never>] = [:]
+    /// When REC was last pressed here, until the camera confirms it.
+    @ObservationIgnored var recPressedAt: Date?
+    /// Look on the live picture in Video (preview only).
+    let lut = LiveLUT()
     /// The body itself is set to movie. false only when the app cannot switch it and REC would not work (Canon body switch); nil = unknown / not needed.
     var cameraInMovieMode: Bool?
     /// Digital zoom steps of the live picture.
@@ -184,6 +200,8 @@ final class CameraModel {
     var demoAllowed = true
     /// Live-view frames per second actually shown (updated once a second).
     var fps: Double = 0
+    /// The camera's live-view picture size: true = small and smoother, false = large; nil = no choice offered.
+    var smoothLiveView: Bool?
     /// Peaking/zebra/histogram analysis runs only while this camera's monitor is on screen.
     @ObservationIgnored var analysisEnabled = true
     @ObservationIgnored private var fpsCount = 0
@@ -215,8 +233,10 @@ final class CameraModel {
     }
 
     /// Transports hand every decoded live-view frame here.
-    func showFrame(_ image: UIImage) {
+    /// `raw` = the camera's own picture when `image` has a look on it: the assists measure that one.
+    func showFrame(_ image: UIImage, raw: CGImage? = nil) {
         frame = image
+        rawFrame = raw ?? image.cgImage
         lastFrameAt = Date()
         everConnected = true
         if linkHealth == .reconnecting {
@@ -225,40 +245,70 @@ final class CameraModel {
         }
         reconnectAttempt = 0
         countFrame()
-        if analysisEnabled, let cg = image.cgImage { assist.submit(cg, options: analysisOptions) }
+        if analysisEnabled, let cg = rawFrame { assist.submit(cg, options: analysisOptions) }
     }
 
     @ObservationIgnored private var decoding = false
-    @ObservationIgnored private var pendingJPEG: Data?
+    @ObservationIgnored private var pendingInput: LiveInput?
+    /// Newest picture without a look.
+    @ObservationIgnored private(set) var rawFrame: CGImage?
+
+    enum LiveInput: @unchecked Sendable { case jpeg(Data), image(UIImage) }
 
     /// Live-view JPEG from a transport: decoded off the main thread while the next frame is fetched.
     /// If frames arrive faster than they decode, the older waiting one is dropped (always show the newest).
-    func showJPEG(_ data: Data) {
+    /// In Video the chosen look is applied in the same step.
+    func showJPEG(_ data: Data) { show(.jpeg(data)) }
+
+    func show(_ input: LiveInput) {
         guard !decoding else {
-            pendingJPEG = data
+            pendingInput = input
+            return
+        }
+        let cube = captureMode == .video ? lut.cube : nil
+        if case .image(let image) = input, cube == nil {
+            showFrame(image)
             return
         }
         decoding = true
         Task { @MainActor [weak self] in
-            let image = await Self.decodeFrame(data)
+            let (image, raw) = await Self.decodeFrame(input, cube: cube)
             guard let self else { return }
             self.decoding = false
-            if let image, self.transport != nil { self.showFrame(image) }
-            if let next = self.pendingJPEG {
-                self.pendingJPEG = nil
-                self.showJPEG(next)
+            if let image, self.transport != nil { self.showFrame(image, raw: raw) }
+            if let next = self.pendingInput {
+                self.pendingInput = nil
+                self.show(next)
             }
         }
     }
 
-    nonisolated static func decodeFrame(_ data: Data) async -> UIImage? {
+    /// The picture to show and, when a look was applied, the one without it.
+    nonisolated static func decodeFrame(_ input: LiveInput, cube: LUTCube?) async -> (UIImage?, raw: CGImage?) {
         await Task.detached(priority: .userInitiated) {
-            UIImage(data: data)?.preparingForDisplay()
+            let image: UIImage?
+            switch input {
+            case .jpeg(let data): image = UIImage(data: data)?.preparingForDisplay()
+            case .image(let ready): image = ready
+            }
+            guard let cube, let raw = image?.cgImage, let looked = LiveLUTMath.apply(cube, to: raw) else { return (image, nil) }
+            return (UIImage(cgImage: looked), raw)
         }.value
     }
 
-    private func countFrame() {
-        fpsCount += 1
+    /// The camera answered with the picture already on screen: the link is alive, but it is not a new frame.
+    func repeatedFrame() {
+        lastFrameAt = Date()
+        countFrame(new: false)
+    }
+
+    func setSmoothLiveView(_ on: Bool) {
+        smoothLiveView = on
+        transport?.setSmoothLiveView(on)
+    }
+
+    private func countFrame(new: Bool = true) {
+        if new { fpsCount += 1 }
         let elapsed = Date().timeIntervalSince(fpsWindowStart)
         if elapsed >= 1 {
             fps = Double(fpsCount) / elapsed
@@ -301,6 +351,12 @@ final class CameraModel {
         identified = true
         connection = .connected
         focusPosition = DemoScene.foreground.depth
+        if name.contains("Sony") {
+            applyMovie(values: [.file: "XAVC S 4K", .rate: "25p", .quality: "140M 4:2:2 10bit", .profile: "Off"],
+                       options: [.file: ["XAVC HS 4K", "XAVC S 4K", "XAVC S HD", "XAVC S-I 4K", "XAVC S-I HD"],
+                                 .rate: ["50p", "25p"], .quality: ["140M 4:2:2 10bit", "100M 4:2:0 8bit", "60M 4:2:0 8bit"],
+                                 .profile: ["Off"] + (1...11).map { "PP\($0)" }])
+        }
         t.start()
     }
 
@@ -496,10 +552,19 @@ final class CameraModel {
         transport = nil
         connection = .demo
         frame = nil
+        rawFrame = nil
+        pendingInput = nil
+        movieOptions = [:]
+        if resetRecovery {
+            movieValues = [:]
+            movieFormat = nil
+        }
+        recPressedAt = nil
         assist.clear()
         scheduleDemoRender()
         cameraName = ""
         remoteOptions = [:]
+        smoothLiveView = nil
         fps = 0
     }
 
@@ -659,6 +724,11 @@ final class CameraModel {
         transport?.focusNudge(delta)
     }
 
+    func endFocusNudge() { transport?.focusNudgeEnded() }
+
+    /// How much the MF ring moves the lens (Fine / Normal / Fast), remembered on this phone.
+    var ringFeel = FocusRingFeel.saved { didSet { FocusRingFeel.saved = ringFeel } }
+
     func moveFocus(to value: Double) {
         focusPosition = min(max(value, 0), 1)
         scheduleDemoRender()
@@ -690,14 +760,15 @@ final class CameraModel {
             // Over the network a lens has no absolute position: replay the step difference.
             let diff = Int(v) - focusSteps
             guard diff != 0 else { return }
-            transport?.focusNudge(Double(diff) * CanonCCAPITransport.nudgePerFineStep)
+            transport?.focusMove(steps: diff)
             focusSteps = Int(v)
         }
     }
 
     func setCaptureMode(_ mode: CaptureMode) {
         guard mode != captureMode else { return }
-        if recording { toggleRecording() }
+        // Only a recording made here is stopped; one the camera reports while in Photo is left alone.
+        if recording, captureMode == .video { toggleRecording() }
         captureMode = mode
         transport?.setMovieMode(mode == .video)
     }
@@ -707,6 +778,7 @@ final class CameraModel {
         guard recording || !isOffline else { return }
         recording.toggle()
         recordStart = recording ? Date() : nil
+        recPressedAt = Date()
         flash.toggle()
         transport?.record(recording)
     }
@@ -847,11 +919,11 @@ final class SimulatedCameraTransport: CameraTransport {
             self.queued = false
             // Same focus as the last frame: resend it (a camera streams even when nothing changes).
             if let last = self.lastFrame, last.focus == model.focusPosition {
-                model.showFrame(last.image)
+                model.show(.image(last.image))
             } else if let cg = CameraModel.renderDemoScene(focus: model.focusPosition, scale: 1024 / 360) {
                 let image = UIImage(cgImage: cg)
                 self.lastFrame = (model.focusPosition, image)
-                model.showFrame(image)
+                model.show(.image(image))
             }
         }
     }

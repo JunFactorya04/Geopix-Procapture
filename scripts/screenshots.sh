@@ -78,6 +78,9 @@ shot 20d_review_landscape    dark  live ""  "AUTO SHOOT" -demoReview YES -demoRe
 # Video mode recording, landscape full screen (one camera, then two split), the box sheet with
 # one-tap Auto Shoot, and the Device tab in dark mode.
 shot 22_live_video           light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo YES
+shot 22b_live_video_lut      light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -live.lut.look Euro_Film -live.lut.level 70
+shot 22c_live_video_format   dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo FORMAT
+shot 22d_live_video_full     dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -demoFullScreen YES -live.lut.look Euro_Film -live.lut.level 70
 shot 23_live_fullscreen      dark  live ""  "AUTO SHOOT" -demoCamera sony -demoFullScreen YES
 shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFullScreen YES
 shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A
