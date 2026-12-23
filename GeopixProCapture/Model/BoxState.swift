@@ -73,7 +73,9 @@ extension BoxState {
         guard bleTarget == legacy else { return .off }
         return bleUp ? .linked : .waiting
     }
-    var wifiClients: Int { st.int("wifi") ?? 0 }
+    /// Phones on the box's own WiFi. Until that WiFi first starts the box has no WiFi name (`dev.name` is "")
+    /// and firmware up to v2.5.1 reports 2 phones that do not exist.
+    var wifiClients: Int { name == "" ? 0 : st.int("wifi") ?? 0 }
     var espNow: Bool { st.flag("en") }
     var label: String { st.str("me") ?? "" }
     var joinHub: Bool { st.flag("join") }

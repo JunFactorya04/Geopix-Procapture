@@ -29,4 +29,13 @@ final class BoxNameTests: XCTestCase {
         box.dev["nm"] = "TNA-01"
         XCTAssertEqual(box.shownName, "GEOPIX-TNA-01")
     }
+
+    func testNoPhonesWhileTheBoxWiFiHasNeverStarted() {
+        var box = BoxState()
+        box.st["wifi"] = 2
+        box.dev["name"] = ""
+        XCTAssertEqual(box.wifiClients, 0)
+        box.dev["name"] = "GEOPIX-B"
+        XCTAssertEqual(box.wifiClients, 2)
+    }
 }
