@@ -23,6 +23,8 @@ protocol CameraTransport: AnyObject {
     /// Video: switch the body to movie mode where the remote API allows it (Canon WiFi + USB; Sony records from Photo via its MOVIE button), start / stop recording.
     func setMovieMode(_ on: Bool)
     func record(_ start: Bool)
+    /// Smaller live pictures for more of them a second (only where the camera offers it).
+    func setSmoothLiveView(_ on: Bool)
     /// Touch AF: move the camera's AF frame to a unit point on the live picture (see TouchAF.swift).
     func moveAFFrame(to point: CGPoint, thenFocus: Bool)
 }
@@ -184,6 +186,8 @@ final class CameraModel {
     var demoAllowed = true
     /// Live-view frames per second actually shown (updated once a second).
     var fps: Double = 0
+    /// The camera's live-view picture size: true = small and smoother, false = large; nil = no choice offered.
+    var smoothLiveView: Bool?
     /// Peaking/zebra/histogram analysis runs only while this camera's monitor is on screen.
     @ObservationIgnored var analysisEnabled = true
     @ObservationIgnored private var fpsCount = 0
@@ -257,8 +261,19 @@ final class CameraModel {
         }.value
     }
 
-    private func countFrame() {
-        fpsCount += 1
+    /// The camera answered with the picture already on screen: the link is alive, but it is not a new frame.
+    func repeatedFrame() {
+        lastFrameAt = Date()
+        countFrame(new: false)
+    }
+
+    func setSmoothLiveView(_ on: Bool) {
+        smoothLiveView = on
+        transport?.setSmoothLiveView(on)
+    }
+
+    private func countFrame(new: Bool = true) {
+        if new { fpsCount += 1 }
         let elapsed = Date().timeIntervalSince(fpsWindowStart)
         if elapsed >= 1 {
             fps = Double(fpsCount) / elapsed
@@ -459,6 +474,7 @@ final class CameraModel {
         scheduleDemoRender()
         cameraName = ""
         remoteOptions = [:]
+        smoothLiveView = nil
         fps = 0
     }
 

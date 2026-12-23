@@ -37,6 +37,9 @@ final class SonyPTPTransport: CameraTransport {
         client = .usb(usbDevice)
     }
 
+    private var pace = LiveViewPace()
+    private var lastJPEG: Data?
+
     /// One fetch at a time: the app's own shutter and the props poll can both start one.
     private var fetching = false
 
@@ -74,14 +77,17 @@ final class SonyPTPTransport: CameraTransport {
                     try await Task.sleep(for: .milliseconds(60))
                     continue
                 }
-                try await liveFrame()
+                let asked = Date()
+                let fresh = try await liveFrame()
+                let reply = Date().timeIntervalSince(asked)
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
                     await refreshProps()
                     // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
                     if (props[SonyPropCode.objectInMemory]?.current ?? 0) > 0x8000 { await fetchNewShots() }
                 }
-                try? await Task.sleep(for: .milliseconds(40))
+                let pause = LiveViewPace.pause(reply: reply, fresh: fresh)
+                if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -103,27 +109,40 @@ final class SonyPTPTransport: CameraTransport {
 
     /// A timeout or a closed socket ends the session (a late answer would put every later reply out
     /// of step); the camera model then reopens it. A "busy" answer just skips this frame.
-    private func liveFrame() async throws {
+    /// Returns whether the camera had a new picture.
+    private func liveFrame() async throws -> Bool {
+        let asked = Date()
         let r: PTPIPClient.Response
         do {
             r = try await client.transaction(PTPIP.Op.getObject, params: [Self.liveViewHandle], name: "LiveView", timeout: 4)
         } catch let error as PTPError {
             switch error {
             case .timeout, .closed: throw error
-            default: return
+            default: return false
             }
         } catch {
-            return
+            return false
         }
-        guard r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data) else { return }
+        guard r.ok, let jpeg = SonyPTP.liveViewJPEG(r.data) else { return false }
+        let fresh = jpeg != lastJPEG
+        if let line = pace.add(reply: Date().timeIntervalSince(asked), bytes: jpeg.count, fresh: fresh, at: Date()) {
+            CameraLog.add(line)
+        }
+        guard fresh else {
+            model?.repeatedFrame()
+            return false
+        }
+        lastJPEG = jpeg
         model?.showJPEG(jpeg)
+        return true
     }
 
     // MARK: Settings
 
     private func refreshProps() async {
         guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
-        props = SonyPTP.parseAllProps(r.data)
+        // Some bodies list over 360 properties: parsed off the main thread so the picture keeps moving.
+        props = await Task.detached(priority: .userInitiated) { SonyPTP.parseAllProps(r.data) }.value
         let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
         CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
                        + known.map(\.rawValue).joined(separator: " "))
@@ -139,6 +158,8 @@ final class SonyPTPTransport: CameraTransport {
             // move: only report movie, never "turn the dial".
             model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
         }
+        let quality = props[SonyPropCode.liveViewQuality]
+        model.smoothLiveView = quality.flatMap { $0.writable && Set([1, 2]).isSubset(of: $0.enumeration) ? $0.current == 1 : nil }
         if let fm = props[SonyPropCode.focusMode]?.current {
             model.focusMode = fm == 1 ? .mf : (fm == 0x8004 ? .afc : .afs)
         }
@@ -150,6 +171,15 @@ final class SonyPTPTransport: CameraTransport {
         let payload = SonyPTP.encode(raw, type: type)
         let client = client
         Task { _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp") }
+    }
+
+    func setSmoothLiveView(_ on: Bool) {
+        let payload = SonyPTP.encode(on ? 1 : 2, type: props[SonyPropCode.liveViewQuality]?.dataType ?? 0x0002)
+        let client = client
+        Task {
+            _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.liveViewQuality)],
+                                              dataOut: payload, name: "LiveViewQuality")
+        }
     }
 
     func setFocusMode(_ mode: CameraModel.FocusMode) {
@@ -333,6 +363,7 @@ enum SonyPropCode {
     static let driveMode: UInt16 = 0x5013      // still capture mode (single, continuous, timer)
     static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
     static let focusArea: UInt16 = 0xD22C      // Wide, Zone, Center, Flexible Spot S/M/L, …
+    static let liveViewQuality: UInt16 = 0xD26A // 1 = low (smaller pictures), 2 = high
     static let afAreaPosition: UInt16 = 0xD2DC // touch AF: x << 16 | y on a 640 × 480 grid
 }
 
@@ -343,6 +374,48 @@ struct SonyProp: Equatable {
     let dataType: UInt16
     let current: Int64
     let enumeration: [Int64]
+    /// The camera accepts a new value right now (get/set and enabled flags of the descriptor).
+    var writable = false
+}
+
+/// Live-view timing: how long to wait before asking for the next picture, and a log line that tells
+/// a slow WiFi or camera (long replies) from a slow app.
+struct LiveViewPace {
+    /// Never ask faster than this: Sony live view is at most about 30 pictures a second.
+    static let frame = 1.0 / 30
+    /// No new picture yet: ask again soon without flooding the camera.
+    static let retry = 0.012
+
+    static func pause(reply: Double, fresh: Bool) -> Double {
+        fresh ? max(0, frame - reply) : max(retry, frame / 2 - reply)
+    }
+
+    private var started: Date?
+    private var replies = 0.0
+    private var bytes = 0
+    private var asked = 0
+    private var fresh = 0
+    /// Seconds between log lines: often at first, then once a minute.
+    private var window = 5.0
+
+    /// Adds one answer; returns a log line when the window is full.
+    mutating func add(reply: Double, bytes n: Int, fresh isFresh: Bool, at now: Date) -> String? {
+        guard let from = started else {
+            started = now
+            return nil
+        }
+        asked += 1
+        replies += reply
+        bytes += n
+        if isFresh { fresh += 1 }
+        let elapsed = now.timeIntervalSince(from)
+        guard elapsed >= window else { return nil }
+        let line = String(format: "Live view: %.1f new pictures/s, %.1f requests/s, reply %.0f ms, %d KB each",
+                          Double(fresh) / elapsed, Double(asked) / elapsed, replies / Double(asked) * 1000, bytes / asked / 1024)
+        (started, replies, bytes, asked, fresh) = (now, 0, 0, 0, 0)
+        window = 60
+        return line
+    }
 }
 
 /// Pure helpers (unit-tested): property list parsing and value formatting.
@@ -414,6 +487,8 @@ enum SonyPTP {
         var o = 8
         for i in 0..<min(Int(count), 1000) {
             guard let code = d.le16(at: o), let type = d.le16(at: o + 2) else { break }
+            guard o + 6 <= d.count else { break }
+            let writable = d[d.startIndex + o + 4] == 1 && d[d.startIndex + o + 5] == 1
             o += 6 // code, type, get/set, enabled
             guard readValue(d, &o, type: type) != nil, let current = readValue(d, &o, type: type), o < d.count else { break }
             let form = d[d.startIndex + o]
@@ -433,7 +508,7 @@ enum SonyPTP {
                     if ok, plausible(d, at: o2) { o = o2 }
                 }
             }
-            out[code] = SonyProp(code: code, dataType: type, current: current, enumeration: values)
+            out[code] = SonyProp(code: code, dataType: type, current: current, enumeration: values, writable: writable)
         }
         return out
     }

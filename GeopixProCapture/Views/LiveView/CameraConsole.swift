@@ -98,6 +98,15 @@ struct CameraConsole: View {
                     Toggle(isOn: Binding(get: { camera.loupe }, set: { camera.loupe = $0 })) {
                         Label("Focus loupe", systemImage: "magnifyingglass.circle")
                     }
+                    if let smooth = camera.smoothLiveView {
+                        Picker(selection: Binding(get: { smooth }, set: { camera.setSmoothLiveView($0) })) {
+                            Text("Smoother (small picture)").tag(true)
+                            Text("Sharper (large picture)").tag(false)
+                        } label: {
+                            Label("Live view", systemImage: "speedometer")
+                        }
+                        .pickerStyle(.menu)
+                    }
                     Button("Focus assist settings…", systemImage: "slider.horizontal.3") { showAssist = true }
                     if slot.isOffline {
                         Button("Reconnect", systemImage: "arrow.clockwise") { rig.reconnect(slot) }
