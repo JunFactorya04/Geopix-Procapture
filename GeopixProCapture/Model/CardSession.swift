@@ -64,7 +64,7 @@ final class CardSession {
             }
         }
 
-        func files(_ format: Format) -> [CardFile] {
+        func wanted(_ format: Format) -> [CardFile] {
             files.filter { file in
                 switch format {
                 case .jpeg: return file.isJPEG
@@ -225,7 +225,7 @@ final class CardSession {
 
     func isImported(_ shot: Shot) -> Bool {
         guard !imported.isEmpty, shot.has(format) else { return false }
-        return shot.files(format).allSatisfy { imported.contains($0.identity) }
+        return shot.wanted(format).allSatisfy { imported.contains($0.identity) }
     }
 
     /// Asks for the lock state of files whose listing did not carry it (Canon CCAPI).

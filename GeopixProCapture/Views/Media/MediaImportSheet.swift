@@ -364,7 +364,7 @@ private struct CardGrid: View {
     }
 
     private func bottomBar(_ chosen: [Shot]) -> some View {
-        let files = chosen.flatMap { $0.files(session.format) }
+        let files = chosen.flatMap { $0.wanted(session.format) }
         // Shots of an earlier visit download only after the camera has listed them again.
         let checking = chosen.contains { !$0.confirmed }
         return VStack(spacing: 8) {

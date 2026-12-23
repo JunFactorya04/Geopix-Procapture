@@ -24,7 +24,7 @@ final class CardSessionTests: XCTestCase {
             source.listsAll = all
             source.pageFactory = { [self] in
                 visit += 1
-                let visit = visit, rows = stems, locked = locked
+                let turn = visit, rows = stems, locks = locked
                 var at = 0
                 return CardPages { [self] in
                     asked += 1
@@ -32,7 +32,7 @@ final class CardSessionTests: XCTestCase {
                     let part = rows[at..<min(at + page, rows.count)]
                     at += part.count
                     return CardPages.Batch(files: part.map {
-                        CardFile(path: "v\(visit)/DSC\($0).JPG", protected: locked.contains($0), storage: "Slot 1",
+                        CardFile(path: "v\(turn)/DSC\($0).JPG", protected: locks.contains($0), storage: "Slot 1",
                                  folder: "100", bytes: 10, stamp: "\($0)")
                     }, more: at < rows.count)
                 }
