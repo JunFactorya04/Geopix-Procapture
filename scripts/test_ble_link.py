@@ -73,7 +73,7 @@ test=r'''
  func seen(_ x:BLELink,_ m:CBCentralManager,_ p:CBPeripheral,_ r:Int){
  x.centralManager(m,didDiscover:p,advertisementData:[:],rssi:NSNumber(value:r))
  }
- func verify(_ x:BLELink,_ m:CBCentralManager,_ p:CBPeripheral,_ name:String, missing:Bool=false){
+ func verify(_ x:BLELink,_ m:CBCentralManager,_ p:CBPeripheral,_ name:String, missing:Bool=false, nm:String=""){
  p.state = .connected; x.centralManager(m,didConnect:p)
  let tx=CBCharacteristic(BLELink.txUUID),rx=CBCharacteristic(BLELink.rxUUID),info=CBCharacteristic(BLELink.infoUUID)
  let svc=CBService(BLELink.serviceUUID, missing ? [rx,tx] : [rx,tx,info])
@@ -81,7 +81,7 @@ test=r'''
  x.peripheral(p,didDiscoverCharacteristicsFor:svc,error:nil)
  if missing{return}
  x.peripheral(p,didUpdateNotificationStateFor:tx,error:nil)
- info.value=Data("{\"proto\":1,\"label\":\"\(name)\",\"fw\":\"2.4.1\"}".utf8)
+ info.value=Data("{\"proto\":1,\"label\":\"\(name)\",\"nm\":\"\(nm)\",\"fw\":\"2.4.1\"}".utf8)
  x.peripheral(p,didUpdateValueFor:info,error:nil)
  precondition(!x.isOpen)
  for msg in [#"{"t":"st"}"#,#"{"t":"snap","b":2,"st":{}}"#] {
@@ -256,12 +256,19 @@ test=r'''
  drop(nil);precondition(v.requests.count==early+2)
  w.resumeIfIdle();verify(w,v,a,"A");precondition(w.isOpen)
  print("PASS background keeps a pending connect after an early drop")
+ // The user's name for the box replaces its letter; a rename while linked is remembered.
+ drop(nil);verify(w,v,a,"A",nm:"TNA-01")
+ precondition(w.saved.first{$0.id==a.identifier}?.name=="GEOPIX-TNA-01" && w.preferredName=="GEOPIX-TNA-01")
+ w.renamed(to:"GEOPIX-TNA-02");precondition(w.preferredName=="GEOPIX-TNA-02")
+ drop(nil);verify(w,v,a,"A",nm:"bad");precondition(w.preferredName=="GEOPIX-A")
+ print("PASS box name from Info, renamed, fallback to the letter")
  }
 }
 '''
+name=(Path(__file__).resolve().parent.parent/"GeopixProCapture/Model/BoxName.swift").read_text()
 with tempfile.TemporaryDirectory() as d:
  f=Path(d)/'BLE.swift'
- f.write_text(s+fake+test)
+ f.write_text(s+fake+name+test)
  subprocess.run(['swiftc','-swift-version','5','-parse-as-library',str(f),'-o',d+'/run'],check=True)
  env=dict(os.environ,GEOPIX_TEST_SUITE="TestGeo-"+str(uuid.uuid4()),HOME=d,XDG_CONFIG_HOME=d)
  subprocess.run([d+'/run'],check=True,env=env)

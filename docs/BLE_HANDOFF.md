@@ -38,6 +38,7 @@ void broadcast(const char* text, size_t len);                              // al
 | `snap.dev.ip` | box → app | Box IP on the router, `""` when STA is not connected |
 | `snap.dev.sta` | box → app | STA state: `0` off, `1` connecting, `2` connected, `3` wrong password, `4` SSID not found |
 | `snap.dev.host` | box → app | mDNS host name without `.local`, e.g. `geopix-a` |
+| `{"t":"name","n":"TNA-01"}` | app → box | Set the box name (§10); `""` removes it. Reply ack or err with `k` = `name` |
 | `{"t":"net","s":"<ssid>","p":"<password>"}` | app → box, **BLE only** | Save router credentials (NVS) and connect STA. Reply `{"t":"ack","k":"net"}` at once, then broadcast `st` with the new `sta` state, and `{"t":"cfg","k":"sta","v":2}` when connected. Refuse on WebSocket with `{"t":"err","k":"net","msg":"Use Bluetooth"}` |
 | `{"t":"act","k":"net.forget"}` | app → box | Erase router credentials, STA off |
 | `{"t":"act","k":"ap","v":1}` / `v:0` | app → box | SoftAP on/off (for firmware upload when no router). Ack as usual. Not handled up to v2.5: the app asks the user to turn it on in CONNECT › Phone Link |
@@ -218,9 +219,18 @@ State: 0 empty, 1 scanning, 2 connecting, 3 ready, 4 paused, 5 reconnecting, 6 f
 | `mc.t1` | 1-14 | fire this group once, no wired output: bits 1, 2, 4 = CAM 1-3, 8 = phone; at most 3 bits, all ready, else `err` |
 
 - The box never drops a target to make room for another one.
+- Owner decision 2026-12-23 (firmware after v2.5.1): the box looks for a paired camera for 2 minutes (after power-on, `mc.c*`, or a lost link), then pauses it by itself: state 4, place given back, the app shows Connect. This pause is not saved, a restart looks again; a pause by the user is saved. Camera scans and connects stop the app's advertising, so an endless search kept a returning phone out.
 - When `st` has `mcRev`, the app adds `"r": <mcRev>` to every `mc.*` act. If `r` is present and differs from the current value, do nothing and answer `{"t":"err","k":"…","msg":"Cameras changed. Check the list."}`. Without `r`, act as above.
 - An `ack` to `mc.p*` only means the request was queued (wait for state 3); an `ack` to `mc.t1` only means the command was handled, not that a photo exists. Neither side repeats a group shot on its own.
 
 ### What opens the app link
 
 The app saves a box and opens the link only after: Info read with a non-empty `label` and integer `proto` ≥ 1, then a hub `snap` that contains `st`. Until then it repeats `hi` every 4 s for about 30 s. A box → app frame over 64 KiB, or with a header other than `0x00` / `0x01`, is dropped up to its last piece.
+
+## 10. Box name (owner decision 2026-12-23)
+
+The user names a box `GEOPIX-TNA-01`: `GEOPIX-` is fixed, then 1 to 3 letters A-Z, `-`, and a number from 01 to 99 (always two digits). Only `TNA-01` is stored and sent. It is shown over Bluetooth, on the box and in the app.
+
+- Set on the box, or by the app with `{"t":"name","n":"TNA-01"}` (`""` removes it). Reply `{"t":"ack","k":"name"}` or `{"t":"err","k":"name","msg":"…"}`. Renaming keeps the link and every pairing.
+- Info carries `"nm":"TNA-01"`, left out when there is no name. `dev` always carries `"nm"`, in the hub's `snap` and in every `st`, `""` when there is none; without the key the app does not offer to rename.
+- The one-letter name (`me`, `label`) stays: Multi Box, box WiFi and mDNS use it as before.
