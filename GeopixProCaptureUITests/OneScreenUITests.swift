@@ -45,6 +45,20 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 15), "the camera took the preset")
     }
 
+    /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
+    @MainActor
+    func testLiveVideoFits() {
+        let app = launch("", "AUTO SHOOT", "-demoCamera", "sony", "-demoVideo", "STBY", "-place.tab", "live")
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["LUT Euro"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
+        let quality = app.buttons["Quality 140M 4:2:2 10bit"]
+        assertAboveTabBar(quality, in: app, "Quality")
+        quality.tap()
+        app.buttons["Higher by 1"].tap()
+        XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testTrailFits() {
         let app = launch("tl", "TRAIL MODE")

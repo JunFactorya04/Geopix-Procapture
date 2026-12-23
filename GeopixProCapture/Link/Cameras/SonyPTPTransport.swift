@@ -38,6 +38,8 @@ final class SonyPTPTransport: CameraTransport {
     }
 
     private var pace = LiveViewPace()
+    /// Read the settings again at this time (a new file format brings its own list of qualities).
+    private var propsDue: Date?
     private var lastJPEG: Data?
 
     /// One fetch at a time: the app's own shutter and the props poll can both start one.
@@ -80,7 +82,8 @@ final class SonyPTPTransport: CameraTransport {
                 let asked = Date()
                 let fresh = try await liveFrame()
                 let reply = Date().timeIntervalSince(asked)
-                if Date().timeIntervalSince(lastProps) > 2 {
+                if Date().timeIntervalSince(lastProps) > 2 || propsDue.map({ Date() >= $0 }) == true {
+                    propsDue = nil
                     lastProps = Date()
                     await refreshProps()
                     // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
@@ -158,6 +161,11 @@ final class SonyPTPTransport: CameraTransport {
             // move: only report movie, never "turn the dial".
             model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
         }
+        let movie = SonyMovie.read(props)
+        model.applyMovie(values: movie.values, options: movie.options)
+        if let state = props[SonyPropCode.movieRecState]?.current {
+            model.applyRecording(state == 1 || state == 3, failed: state == 2)
+        }
         let quality = props[SonyPropCode.liveViewQuality]
         model.smoothLiveView = quality.flatMap { $0.writable && Set([1, 2]).isSubset(of: $0.enumeration) ? $0.current == 1 : nil }
         if let fm = props[SonyPropCode.focusMode]?.current {
@@ -171,6 +179,18 @@ final class SonyPTPTransport: CameraTransport {
         let payload = SonyPTP.encode(raw, type: type)
         let client = client
         Task { _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp") }
+    }
+
+    func setMovie(_ setting: CameraModel.MovieSetting, value: String) {
+        let code = SonyMovie.code(setting)
+        guard let prop = props[code], let raw = SonyMovie.raw(setting, value, in: prop) else { return }
+        let payload = SonyPTP.encode(raw, type: prop.dataType)
+        let client = client
+        Task { [weak self] in
+            let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "Movie \(setting.rawValue)")
+            if r?.ok != true { self?.model?.touchAFHint = "The camera refused \(value)." }
+            self?.propsDue = Date().addingTimeInterval(0.4)
+        }
     }
 
     func setSmoothLiveView(_ on: Bool) {

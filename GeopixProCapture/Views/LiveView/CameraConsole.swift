@@ -5,21 +5,32 @@ enum DialTarget: Hashable {
     case focus
     case setting(CameraModel.Setting)
     case peaking
-    /// Video format (read only).
-    case format
+    /// Video: strength of the look on the live picture.
+    case lutLevel
+    /// Video: what the camera records.
+    case movie(CameraModel.MovieSetting)
+
+    var isVideoOnly: Bool {
+        switch self {
+        case .lutLevel, .movie: return true
+        default: return false
+        }
+    }
 
     var title: String {
         switch self {
         case .focus: return "Focus"
         case .setting(let s): return s.rawValue
         case .peaking: return "Peaking"
-        case .format: return "Format"
+        case .lutLevel: return "LUT level"
+        case .movie(let s): return s.rawValue
         }
     }
 }
 
 /// One camera on one screen (no scrolling on a 6.1" iPhone): status line, live view, shutter row,
-/// eight setting cells, one ring that turns whatever is selected, and the boxes assigned to it.
+/// eight setting cells, one ring that turns whatever is selected, and the boxes assigned to it. Video
+/// has a LUT strip under the picture and the camera's recording format in place of the boxes.
 struct CameraConsole: View {
     @Environment(CameraRig.self) private var rig
     @Environment(BoxStore.self) private var store
@@ -43,17 +54,18 @@ struct CameraConsole: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ConsoleStatusLine(slot: slot)
-                    Viewfinder(badge: detectBadge(slot: slot, store: store),
+                    Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store),
                                onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil,
                                fill: true)
                         .frame(maxHeight: .infinity)
+                    if camera.captureMode == .video { LUTStrip() }
                     HStack(spacing: 5) {
                         SettingCells(dial: $dial).frame(maxWidth: .infinity)
                         ShootKey()
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     CentralDial(target: $dial) { touches += 1 }
-                    BoxRow(slot: slot)
+                    if camera.captureMode == .video { MovieRow(dial: $dial) } else { BoxRow(slot: slot) }
                 }
                 .padding(.horizontal)
                 .padding(.top, 4)
@@ -133,14 +145,15 @@ struct CameraConsole: View {
             LandscapeMonitor(slots: [slot])
         }
         .onAppear {
-            // `-demoVideo YES`: video mode, recording (screenshots).
-            if UserDefaults.standard.bool(forKey: "demoVideo"), camera.captureMode == .photo {
+            // `-demoVideo YES`: video mode, recording; STBY: not recording; FORMAT: the ring on Quality (screenshots).
+            if let demo = UserDefaults.standard.string(forKey: "demoVideo"), camera.captureMode == .photo {
                 camera.setCaptureMode(.video)
-                camera.toggleRecording()
+                if demo == "YES" { camera.toggleRecording() }
+                if demo == "FORMAT" { dial = .movie(.quality) }
             }
         }
         .onChange(of: camera.captureMode) { _, mode in
-            if mode == .video, dial == .setting(.drive) { dial = .focus }
+            if (mode == .video && dial == .setting(.drive)) || (mode == .photo && dial.isVideoOnly) { dial = .focus }
         }
         .onChange(of: camera.cameraName) { _, _ in rig.cameraNameChanged(slot) }
         // The ring goes back to focus after 5 s without touching a setting.
@@ -246,7 +259,7 @@ struct SettingCells: View {
 
     private var targets: [DialTarget] {
         [.setting(.iso), .setting(.aperture), .setting(.shutter), .setting(.ev),
-         .setting(.wb), .focus, .peaking, camera.captureMode == .video ? .format : .setting(.drive)]
+         .setting(.wb), .focus, .peaking, camera.captureMode == .video ? .lutLevel : .setting(.drive)]
     }
 
     var body: some View {
@@ -254,7 +267,7 @@ struct SettingCells: View {
             ForEach(targets, id: \.self) { t in
                 let selected = dial == t
                 Button {
-                    guard t != .format else { return }
+                    guard t != .lutLevel || camera.lut.look != nil else { return }
                     withAnimation(.snappy) { dial = (selected || t == .focus) ? .focus : t }
                 } label: {
                     VStack(spacing: 1) {
@@ -289,7 +302,8 @@ struct SettingCells: View {
         case .focus: return camera.focusMode == .mf ? "MF \(camera.focusDistanceText)" : camera.focusMode.rawValue
         case .setting(let s): return camera.value(s)
         case .peaking: return camera.peaking ? camera.peakingColor.rawValue : "Off"
-        case .format: return camera.movieFormat ?? "--"
+        case .lutLevel: return camera.lut.look == nil ? "--" : "\(camera.lut.level)%"
+        case .movie(let s): return camera.movieValues[s] ?? "--"
         }
     }
 }
@@ -319,7 +333,7 @@ struct CentralDial: View {
                 }
                 focusButtons
             } else {
-                ValueStrip(options: options, index: index)
+                ValueStrip(options: options, index: index, neighbours: target.isVideoOnly && target != .lutLevel ? 1 : 2)
                 FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34,
                           detents: true, onEnd: { accumulated = 0 }) { delta in
                     onTouch()
@@ -352,7 +366,7 @@ struct CentralDial: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            .frame(width: 110, alignment: .leading)
+            .frame(width: target.isVideoOnly ? 200 : 110, alignment: .leading)
             Spacer(minLength: 0)
             if target == .focus {
                 Picker("Focus mode", selection: Binding(get: { camera.focusMode }, set: { camera.setFocusMode($0) })) {
@@ -421,7 +435,9 @@ struct CentralDial: View {
 
     private var options: [String] {
         switch target {
-        case .focus, .format: return []
+        case .focus: return []
+        case .lutLevel: return LiveLUT.levels.map { "\($0)%" }
+        case .movie(let s): return camera.movieOptions[s] ?? []
         case .setting(let s): return camera.options(s)
         case .peaking: return ["Off"] + CameraModel.PeakingColor.allCases.map(\.rawValue)
         }
@@ -429,7 +445,9 @@ struct CentralDial: View {
 
     private var index: Int {
         switch target {
-        case .focus, .format: return 0
+        case .focus: return 0
+        case .lutLevel: return LiveLUT.levels.firstIndex { $0 >= camera.lut.level } ?? 0
+        case .movie(let s): return camera.movieValues[s].flatMap { options.firstIndex(of: $0) } ?? 0
         case .setting(let s): return camera.settings[s] ?? 0
         case .peaking:
             guard camera.peaking else { return 0 }
@@ -444,8 +462,12 @@ struct CentralDial: View {
         guard new != index else { return }
         if roll { settingKick += Double(new - index) * Self.stepTravel }
         switch target {
-        case .focus, .format:
+        case .focus:
             break
+        case .lutLevel:
+            camera.lut.setLevel(LiveLUT.levels[new])
+        case .movie(let s):
+            camera.setMovieSoon(s, value: options[new])
         case .setting(let s):
             camera.setSoon(s, index: new)
         case .peaking:
@@ -489,10 +511,12 @@ struct ZoomButtons: View {
 private struct ValueStrip: View {
     let options: [String]
     let index: Int
+    /// Values shown on each side (long names get one).
+    var neighbours = 2
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(-2...2, id: \.self) { offset in
+        HStack(spacing: neighbours == 1 ? 8 : 0) {
+            ForEach(Array(-neighbours...neighbours), id: \.self) { offset in
                 let i = index + offset
                 Text(options.indices.contains(i) ? options[i] : " ")
                     .font(offset == 0 ? .subheadline.weight(.heavy) : .caption)
