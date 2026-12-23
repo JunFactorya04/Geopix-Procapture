@@ -94,6 +94,8 @@ final class BLELink: NSObject {
     /// Bumped whenever an attempt ends, so late timers and callbacks of an older one do nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var autoRetries = 0
+    /// Refused reads in a row while reconnecting by itself; the edge of range can cause one.
+    @ObservationIgnored private var authFailures = 0
     /// The remembered box refused this phone: wait for the user instead of prompting for codes again and again.
     private(set) var needsAttention = false
     /// First request after Info. BoxStore adds the cached schema id so the box can skip the sections.
@@ -110,7 +112,10 @@ final class BLELink: NSObject {
         guard !sheetOpen, !isOpen, manualID == nil, pendingName == nil else { return }
         needsAttention = false
         autoRetries = 0
+        authFailures = 0
         pairError = nil
+        // A connect still pending in iOS, or a link that hangs half-way, would make the button do nothing.
+        if let p = peripheral, p.state != .disconnected { abandonAttempt() }
         reconnectRemembered()
     }
 
@@ -161,6 +166,13 @@ final class BLELink: NSObject {
         } else {
             reconnectRemembered()
         }
+    }
+
+    /// An encrypted request was refused. From the sheet the user has to act at once; a link coming back
+    /// by itself gets one more try, because a refusal at the edge of range is often temporary.
+    private func failAuth() {
+        authFailures += 1
+        failAttempt(Self.wrongCodeHelp, needsUser: manualID != nil || authFailures > 1)
     }
 
     /// Tries the remembered box again after 2, 4, 8 … 60 s.
@@ -238,6 +250,7 @@ final class BLELink: NSObject {
         }
         if isOpen && peripheral?.identifier == id { return }
         manualID = id
+        authFailures = 0
         generation += 1
         searchID = nil
         stopScanning()
@@ -284,6 +297,21 @@ final class BLELink: NSObject {
             self.failAttempt(Self.pairHelp, needsUser: true)
         }
     }
+
+    /// A link that came back by itself but never got as far as its first snapshot is dropped and tried
+    /// again; without this it would hang until the app restarts.
+    private func startLinkTimer() {
+        let epoch = generation
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.linkTimeout))
+            // Once Info was read, the wait for the snapshot has its own limit.
+            guard let self, self.generation == epoch, !self.isOpen, self.manualID == nil, self.pendingName == nil,
+                  self.peripheral?.state == .connected else { return }
+            self.failAttempt("The box did not answer. Trying again.")
+        }
+    }
+
+    static let linkTimeout: Double = 20
 
     /// Callbacks from a box other than the one in use (an old box leaving, or one iOS keeps
     /// connected as a phone remote) must not touch this link.
@@ -344,7 +372,10 @@ final class BLELink: NSObject {
               let central, radio == .on, let id = rememberedID else { return }
         if let p = peripheral, p.identifier == id {
             if p.state == .disconnected { central.connect(p, options: nil) }
-            if p.state == .connected { p.discoverServices([Self.serviceUUID]) }
+            if p.state == .connected {
+                startLinkTimer()
+                p.discoverServices([Self.serviceUUID])
+            }
             return
         }
         if let p = central.retrievePeripherals(withIdentifiers: [id]).first {
@@ -353,10 +384,12 @@ final class BLELink: NSObject {
             attach(p)
             connectingID = id
             if p.state == .connected {
-                startPairTimer(id, seconds: Self.codeTimeout)
+                startLinkTimer()
                 p.discoverServices([Self.serviceUUID])
             } else if p.state == .disconnected {
                 central.connect(p, options: nil)
+            } else if p.state == .disconnecting {
+                retryLater()
             }
         } else {
             searchID = id
@@ -381,6 +414,7 @@ final class BLELink: NSObject {
         manualID = nil
         needsAttention = false
         autoRetries = 0
+        authFailures = 0
         if let i = saved.firstIndex(where: { $0.id == p.identifier }) {
             if saved[i].name != name {
                 saved[i].name = name
@@ -472,7 +506,7 @@ final class BLELink: NSObject {
                 peripheral.readValue(for: info)
             }
         } else {
-            failAttempt(authFailed ? Self.wrongCodeHelp : (reason ?? "The box did not identify itself. Check its firmware."), needsUser: authFailed)
+            if authFailed { failAuth() } else { failAttempt(reason ?? "The box did not identify itself. Check its firmware.") }
         }
     }
 
@@ -580,8 +614,10 @@ extension BLELink: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         MainActor.assumeIsolated {
             guard isCurrent(peripheral) else { return }
-            if let id = connectingID, id == peripheral.identifier {
-                startPairTimer(id, seconds: Self.codeTimeout)
+            if manualID == peripheral.identifier {
+                startPairTimer(peripheral.identifier, seconds: Self.codeTimeout)
+            } else {
+                startLinkTimer()
             }
             peripheral.discoverServices([Self.serviceUUID])
         }
@@ -658,7 +694,7 @@ extension BLELink: CBPeripheralDelegate {
                 // Read the encrypted info characteristic: it succeeds only once the passkey was
                 // accepted (or a bonded phone restored encryption).
                 if let info { peripheral.readValue(for: info) }
-            } else if notifyRetries < (connectingID != nil ? Self.pairingRetries : 3), let tx {
+            } else if notifyRetries < (manualID != nil ? Self.pairingRetries : 3), let tx {
                 // Usually "insufficient authentication" while the pairing dialog is up: try again.
                 notifyRetries += 1
                 let attempt = generation
@@ -668,7 +704,7 @@ extension BLELink: CBPeripheralDelegate {
                     p.setNotifyValue(true, for: tx)
                 }
             } else {
-                failAttempt(authFailed ? Self.wrongCodeHelp : (error?.localizedDescription ?? Self.pairHelp), needsUser: authFailed)
+                if authFailed { failAuth() } else { failAttempt(error?.localizedDescription ?? Self.pairHelp) }
             }
         }
     }

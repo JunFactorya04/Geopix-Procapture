@@ -11,6 +11,8 @@ src=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parent.pa
 s=src.read_text().replace('import CoreBluetooth','import CoreFoundation')
 s=s.replace('UserDefaults.standard','testDefaults')
 s=s.replace("import Observation","").replace("@Observable","").replace("@ObservationIgnored","")
+assert 'linkTimeout: Double = 20' in s
+s=s.replace('linkTimeout: Double = 20','linkTimeout: Double = 1')
 fake=r'''
 let testDefaults = UserDefaults(suiteName: ProcessInfo.processInfo.environment["GEOPIX_TEST_SUITE"]!)!
 let CBCentralManagerOptionRestoreIdentifierKey="a",CBCentralManagerOptionShowPowerAlertKey="b", CBCentralManagerScanOptionAllowDuplicatesKey="c",CBCentralManagerRestoredStatePeripheralsKey="d", CBAdvertisementDataLocalNameKey="e"
@@ -220,6 +222,34 @@ test=r'''
  w.resumeIfIdle();precondition(v.requests.count==before+3)
  verify(w,v,a,"A");precondition(w.isOpen && w.pairError==nil)
  print("PASS early drop waits, foreground reconnects at once")
+ // Out of range: iOS holds a pending connect. The Reconnect button must start a new one.
+ drop(nil);let pendingAt=v.requests.count
+ precondition(a.state == .connecting)
+ w.resumeIfIdle();precondition(v.requests.count==pendingAt)
+ w.retrySaved();precondition(v.requests.count==pendingAt+1 && v.requests.last==a.identifier)
+ print("PASS Reconnect restarts a pending connect")
+ // The box connects but its service never answers: retried without the user.
+ a.state = .connected;w.centralManager(v,didConnect:a)
+ try? await Task.sleep(for:.seconds(3.6))
+ precondition(!w.isOpen && !w.needsAttention && v.requests.count==pendingAt+2)
+ verify(w,v,a,"A");precondition(w.isOpen)
+ print("PASS hung reconnect is dropped and retried by itself")
+ // One refusal while coming back is retried, the second one waits for the user.
+ func refuse() async {
+   a.state = .connected;w.centralManager(v,didConnect:a)
+   w.peripheral(a,didDiscoverServices:nil);w.peripheral(a,didDiscoverCharacteristicsFor:a.services![0],error:nil)
+   let tx=a.services![0].characteristics![1]
+   tx.isNotifying=false
+   for _ in 0...3 {w.peripheral(a,didUpdateNotificationStateFor:tx,error:CBATTError(code:.insufficientAuthentication))}
+   tx.isNotifying=true
+ }
+ drop(nil);let refusedAt=v.requests.count
+ await refuse();precondition(!w.isOpen && !w.needsAttention)
+ try? await Task.sleep(for:.seconds(2.6));precondition(v.requests.count==refusedAt+1)
+ await refuse();precondition(w.needsAttention)
+ try? await Task.sleep(for:.seconds(4.6));precondition(v.requests.count==refusedAt+1)
+ w.retrySaved();verify(w,v,a,"A");precondition(w.isOpen && !w.needsAttention)
+ print("PASS one refusal is retried, two wait for the user")
  }
 }
 '''
