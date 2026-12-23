@@ -203,16 +203,27 @@ final class BoxStore {
 
     func appEnteredBackground() {
         liveActivity.appDidEnterBackground()
+        if started, !isDemo, Self.bluetoothOnly { ble.enteredBackground() }
     }
 
     private func refreshLiveActivity() {
         liveActivity.update(from: hub, name: hub.name ?? "Geopix \(label(of: 0))", linkLive: isLive)
     }
 
+    @ObservationIgnored private var reconnectHint: Task<Void, Never>?
+
     func reconnectNow() {
         guard !isDemo else { return }
         if Self.bluetoothOnly {
-            if ble.isOpen { sendHi(box: 0) } else { ble.retrySaved() }
+            if ble.isOpen { sendHi(box: 0); return }
+            ble.retrySaved()
+            showToast("Looking for the box…")
+            reconnectHint?.cancel()
+            reconnectHint = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard !Task.isCancelled, let self, !self.isDemo, !self.ble.isOpen else { return }
+                self.showToast("Box not reached yet. Check that it is on and nearby.")
+            }
             return
         }
         backoff = 1
