@@ -175,7 +175,8 @@ struct CameraConsole: View {
         // The ring goes back to focus after 5 s without touching a setting.
         .task(id: "\(dial.title)-\(touches)") {
             guard dial != .focus else { return }
-            try? await Task.sleep(for: .seconds(5))
+            // UI tests on a slow simulator need longer than 5 s between two taps.
+            try? await Task.sleep(for: .seconds(DemoMode.launched ? 60 : 5))
             if !Task.isCancelled { withAnimation(.snappy) { dial = .focus } }
         }
     }

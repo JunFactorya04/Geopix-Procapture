@@ -24,7 +24,7 @@ final class OneScreenUITests: XCTestCase {
     @MainActor
     func testTriggerFits() {
         let app = launch("tr", "AUTO SHOOT", "-multiCam")
-        XCTAssertTrue(app.staticTexts["Focus Delay"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Focus Delay"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Test shutter"].exists)
         app.buttons["Test half press"].tap()
         let shoot = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shoot selected'")).firstMatch
@@ -55,7 +55,9 @@ final class OneScreenUITests: XCTestCase {
         let quality = app.buttons["Quality 140M 4:2:2 10bit"]
         assertAboveTabBar(quality, in: app, "Quality")
         quality.tap()
-        app.buttons["Higher by 1"].tap()
+        let higher = app.buttons["Higher by 1"]
+        XCTAssertTrue(higher.waitForExistence(timeout: 15), "the ring turns Quality")
+        higher.tap()
         XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 5))
     }
 

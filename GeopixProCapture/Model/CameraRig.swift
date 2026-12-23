@@ -307,7 +307,10 @@ final class CameraRig {
     @ObservationIgnored private var parkTask: Task<Void, Never>?
     @ObservationIgnored private var parked = false
 
-    private var realSlots: [CameraSlot] { slots.filter { $0.entry != nil && !$0.model.isSimulated } }
+    /// None in the demo: its cameras are pretended, and a reconnect would replace the message it shows.
+    private var realSlots: [CameraSlot] {
+        DemoMode.launched ? [] : slots.filter { $0.entry != nil && !$0.model.isSimulated }
+    }
 
     func appEnteredBackground() {
         guard !realSlots.isEmpty, parkTask == nil else { return }

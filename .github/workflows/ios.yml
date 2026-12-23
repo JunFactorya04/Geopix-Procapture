@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 75 # screenshots alone took 16 to 33 min on 2026-12-22, depending on the runner
+    timeout-minutes: 110 # screenshots alone took 16 to 42 min, the UI tests up to 21, depending on the runner
     steps:
       - uses: actions/checkout@v4
 

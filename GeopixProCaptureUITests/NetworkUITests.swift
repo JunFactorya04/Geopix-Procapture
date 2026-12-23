@@ -21,10 +21,11 @@ final class NetworkUITests: XCTestCase {
         XCTAssertTrue(app.switches.firstMatch.exists)
         // Everything fits one screen with two cameras.
         XCTAssertTrue(app.staticTexts["Saved networks"].isHittable)
-        let live = app.buttons["Live View"].firstMatch
+        // The sheet's own button, not the tab behind it.
+        let live = app.collectionViews.buttons["Live View"].firstMatch
         XCTAssertTrue(live.waitForExistence(timeout: 5))
         live.tap()
-        XCTAssertTrue(app.navigationBars["Network"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Network"].waitForNonExistence(timeout: 15))
         XCTAssertTrue(app.tabBars.buttons["Live View"].isSelected)
     }
 
