@@ -219,6 +219,7 @@ State: 0 empty, 1 scanning, 2 connecting, 3 ready, 4 paused, 5 reconnecting, 6 f
 | `mc.t1` | 1-14 | fire this group once, no wired output: bits 1, 2, 4 = CAM 1-3, 8 = phone; at most 3 bits, all ready, else `err` |
 
 - The box never drops a target to make room for another one.
+- Owner decision 2026-12-23 (firmware after v2.5.1): the box looks for a paired camera for 2 minutes (after power-on, `mc.c*`, or a lost link), then pauses it by itself: state 4, place given back, the app shows Connect. This pause is not saved, a restart looks again; a pause by the user is saved. Camera scans and connects stop the app's advertising, so an endless search kept a returning phone out.
 - When `st` has `mcRev`, the app adds `"r": <mcRev>` to every `mc.*` act. If `r` is present and differs from the current value, do nothing and answer `{"t":"err","k":"…","msg":"Cameras changed. Check the list."}`. Without `r`, act as above.
 - An `ack` to `mc.p*` only means the request was queued (wait for state 3); an `ack` to `mc.t1` only means the command was handled, not that a photo exists. Neither side repeats a group shot on its own.
 
