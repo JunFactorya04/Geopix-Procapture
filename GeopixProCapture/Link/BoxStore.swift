@@ -561,6 +561,8 @@ final class BoxStore {
             var s = boxes[index] ?? BoxState()
             s.applyStatus(msg)
             boxes[index] = s
+            // Renamed on the box itself.
+            if index == 0, !isDemo, !s.label.isEmpty { ble.renamed(to: s.shownName) }
             if index == 0 { dropReplacedMembers() }
             lastStatus[index] = Date()
             recordSample(index, s)

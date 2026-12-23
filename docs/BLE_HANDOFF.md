@@ -231,5 +231,5 @@ The app saves a box and opens the link only after: Info read with a non-empty `l
 The user names a box `GEOPIX-TNA-01`: `GEOPIX-` is fixed, then 1 to 3 letters A-Z, `-`, and a number from 01 to 99 (always two digits). Only `TNA-01` is stored and sent. It is shown over Bluetooth, on the box and in the app.
 
 - Set on the box, or by the app with `{"t":"name","n":"TNA-01"}` (`""` removes it). Reply `{"t":"ack","k":"name"}` or `{"t":"err","k":"name","msg":"…"}`. Renaming keeps the link and every pairing.
-- Info carries `"nm":"TNA-01"`, left out when there is no name. `dev` in the hub's `snap` always carries `"nm"`, `""` when there is none; without the key the app does not offer to rename.
+- Info carries `"nm":"TNA-01"`, left out when there is no name. `dev` always carries `"nm"`, in the hub's `snap` and in every `st`, `""` when there is none; without the key the app does not offer to rename.
 - The one-letter name (`me`, `label`) stays: Multi Box, box WiFi and mDNS use it as before.
