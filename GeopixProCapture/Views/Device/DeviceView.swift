@@ -26,6 +26,7 @@ struct DeviceView: View {
                         .card()
                 }
                 ConnectionCard()
+                NetworkCard()
                 AppearanceCard()
                 if store.isDemo {
                     Button(role: .destructive) {
@@ -40,6 +41,7 @@ struct DeviceView: View {
             }
             .padding()
         }
+        .defaultScrollAnchor(DemoMode.networkCard ? .center : nil)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Device")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { StatusCluster() } }

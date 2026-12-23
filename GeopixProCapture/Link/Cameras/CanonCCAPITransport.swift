@@ -66,7 +66,8 @@ final class CanonCCAPITransport: CameraTransport {
         CameraLog.add("CCAPI connect \(base.absoluteString)")
         do {
             let info = try await getJSON("deviceinformation")
-            model?.cameraName = info.str("productname") ?? "Canon"
+            let id = info.str("serialnumber") ?? info.str("guid") ?? info.str("macaddress")
+            guard !Task.isCancelled, model?.accepts(name: info.str("productname") ?? "Canon", id: id) == true else { return }
             try await send("POST", "shooting/liveview", ["liveviewsize": "medium", "cameradisplay": "on"])
             await refreshSettings()
             model?.connection = .connected

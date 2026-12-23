@@ -57,6 +57,10 @@ shot 10b_update_wifi     light control   ota    "AUTO SHOOT" -demoUpdate
 shot 11_boxes            light control   _add   "AUTO SHOOT"
 shot 12_live_connect     light live      ""     "AUTO SHOOT"
 shot 13_device           light device    ""     "AUTO SHOOT"
+# Network: the card in the Device tab, the sheet with two linked cameras, another camera at a known address.
+shot 13b_device_network      light device ""     "AUTO SHOOT" -demoNetwork home -demoCamera sony -demoNetworkCard YES
+shot 13c_network             light device ""     "AUTO SHOOT" -demoNetwork home -demoCamera two -demoNetworkOpen YES
+shot 13d_network_different   dark  device ""     "AUTO SHOOT" -demoNetwork home -demoCamera stranger -demoNetworkOpen YES
 shot 14_dashboard_dark   dark  dashboard ""     "TRAIL MODE"
 shot 15_live_connect_dark dark live      ""     "AUTO SHOOT"
 shot 16_trail_dark       dark  control   tl     "TRAIL MODE"

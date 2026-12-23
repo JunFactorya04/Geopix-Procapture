@@ -56,15 +56,18 @@ final class SonyPTPTransport: CameraTransport {
     private func run() async {
         do {
             let name: String
+            var id: String?
             switch client {
             case .ip(let ip):
                 try await ip.connect(host: host, name: "Geopix " + UIDevice.current.name.prefix(20))
                 name = await ip.cameraName
+                id = await ip.cameraID
             case .usb(let cable):
                 try await cable.open()
                 name = await cable.cameraName
             }
-            model?.cameraName = name.isEmpty ? "Sony" : (name.hasPrefix("Sony") ? name : "Sony \(name)")
+            let fullName = name.isEmpty ? "Sony" : (name.hasPrefix("Sony") ? name : "Sony \(name)")
+            guard !Task.isCancelled, model?.accepts(name: fullName, id: id) == true else { return }
             try await handshake()
             model?.connection = .connected
             await refreshProps()

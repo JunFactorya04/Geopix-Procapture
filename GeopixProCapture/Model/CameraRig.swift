@@ -6,6 +6,11 @@ struct CameraEntry: Codable, Hashable, Identifiable {
     var brand: String
     var host: String
     var name: String
+    /// Who answered here last time and on how many links in a row (see CameraIdentity), and the network
+    /// it was on. Missing in entries saved by older versions.
+    var identity: String?
+    var identityTimes: Int?
+    var network: String?
 
     var id: String { "\(brand)|\(host)" }
     /// `host` of a camera on the iPhone's USB-C port.
@@ -94,6 +99,8 @@ final class CameraRig {
             addSimulated(name: "Sony ILCE-7M4", loupe: false)
         case "refused":
             addRefused()
+        case "stranger":
+            addStranger()
         default:
             break
         }
@@ -120,9 +127,14 @@ final class CameraRig {
             return
         }
         guard !isFull else { return }
+        let entry = known(entry)
         let model = CameraModel()
         model.demoAllowed = false
         let slot = CameraSlot(entry: entry, model: model)
+        model.identify = { [weak self, weak slot] name, id in
+            guard let self, let slot else { return true }
+            return self.verify(slot, name: name, id: id)
+        }
         slot.boxes = assignments[slot.storageKey] ?? []
         slots.append(slot)
         selectedID = slot.id
@@ -151,7 +163,7 @@ final class CameraRig {
     /// From here on the slot is an ordinary camera with an IP: it is remembered and keeps its boxes.
     func located(_ slot: CameraSlot, at host: String) {
         guard let old = slot.entry else { return }
-        let entry = CameraEntry(brand: old.brand, host: host, name: old.name)
+        let entry = known(CameraEntry(brand: old.brand, host: host, name: old.name))
         if let other = slots.first(where: { $0 !== slot && $0.entry?.id == entry.id }) {
             remove(slot)
             selectedID = other.id
@@ -185,8 +197,42 @@ final class CameraRig {
         return a.name == b.name || a.host == CameraEntry.usbHost
     }
 
+    // MARK: Is it the same camera?
+
+    /// The remembered name and identity of a camera the scan only knows by address.
+    func known(_ entry: CameraEntry) -> CameraEntry {
+        guard let old = recents.first(where: { $0.id == entry.id }) else { return entry }
+        var e = entry
+        if CameraIdentity.isGeneric(e.name) { e.name = old.name }
+        e.identity = e.identity ?? old.identity
+        e.identityTimes = e.identityTimes ?? old.identityTimes
+        e.network = e.network ?? old.network
+        return e
+    }
+
+    /// An address can move to another camera (DHCP, another router with the same numbers), so every
+    /// WiFi link checks who answered before the app sends it anything.
+    func verify(_ slot: CameraSlot, name: String, id: String?) -> Bool {
+        guard var entry = slot.entry, !entry.isUSB else { return true }
+        let result = CameraIdentity.check(knownName: entry.name, knownID: entry.identity,
+                                          times: entry.identityTimes ?? 0, name: name, id: id)
+        CameraLog.add("Camera check: \(result.rawValue) (\(name), id \(id.map { "…" + $0.suffix(4) } ?? "none"))")
+        guard result != .different else { return false }
+        entry.name = name
+        if let id {
+            entry.identityTimes = result == .same && entry.identity == id ? min((entry.identityTimes ?? 0) + 1, 99) : 1
+            entry.identity = id
+        }
+        entry.network = CameraScanner.currentNetwork()?.subnet
+        slot.entry = entry
+        remember(entry)
+        return true
+    }
+
     /// A camera found by the scan that was used before connects by itself, once per app session.
     func autoConnect(_ found: [CameraEntry]) {
+        NetworkBook.shared.refresh()
+        guard NetworkBook.shared.autoConnect else { return }
         for entry in found where !isFull && !isConnected(entry) && !autoTried.contains(entry.id) {
             guard recents.contains(where: { $0.id == entry.id }) else { continue }
             autoTried.insert(entry.id)
@@ -213,7 +259,7 @@ final class CameraRig {
         let model = CameraModel()
         model.loupe = loupe
         model.zebra = loupe
-        let slot = CameraSlot(entry: CameraEntry(brand: name.hasPrefix("Sony") ? "Sony" : "Canon", host: "172.20.10.\(slots.count + 3)", name: name),
+        let slot = CameraSlot(entry: CameraEntry(brand: name.hasPrefix("Sony") ? "Sony" : "Canon", host: DemoMode.cameraHost(slots.count + 3), name: name),
                               model: model)
         slot.boxes = slots.isEmpty ? ["A"] : ["B"]
         slots.append(slot)
@@ -230,7 +276,24 @@ final class CameraRig {
         slots.append(CameraSlot(entry: entry, model: model))
     }
 
+    /// A camera with another identity at the same address (screenshots and UI tests).
+    private func addStranger() {
+        let model = CameraModel()
+        model.demoAllowed = false
+        let entry = CameraEntry(brand: "Sony", host: DemoMode.cameraHost(4), name: "Sony ILCE-7M4")
+        model.refuse(CameraIdentity(name: "Sony ILCE-6700", id: nil))
+        slots.append(CameraSlot(entry: entry, model: model))
+    }
+
+    /// Asked for by the user. After "another camera answered here" it also means: use that one.
     func reconnect(_ slot: CameraSlot) {
+        if let other = slot.model.stranger, var entry = slot.entry {
+            entry.name = other.name
+            entry.identity = other.id
+            entry.identityTimes = nil
+            slot.entry = entry
+            remember(entry)
+        }
         open(slot)
     }
 
@@ -273,7 +336,7 @@ final class CameraRig {
         let wasParked = parked
         parked = false
         for slot in realSlots {
-            guard let entry = slot.entry else { continue }
+            guard let entry = slot.entry, slot.model.stranger == nil else { continue }
             if entry.needsSearch {
                 if slot.isOffline || wasParked { open(slot) }
             } else if wasParked || slot.isOffline {

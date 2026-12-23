@@ -298,6 +298,7 @@ final class CameraModel {
         let t = SimulatedCameraTransport(model: self)
         transport = t
         cameraName = name
+        identified = true
         connection = .connected
         focusPosition = DemoScene.foreground.depth
         t.start()
@@ -345,6 +346,30 @@ final class CameraModel {
     }
 
     // MARK: Connection
+
+    /// Asked as soon as a WiFi camera says who it is, before any other command goes to it.
+    @ObservationIgnored var identify: ((_ name: String, _ id: String?) -> Bool)?
+    /// The camera on this link is the expected one (or was accepted as new).
+    private(set) var identified = false
+    /// Another camera answered at the remembered address. Nothing is sent to it until the user says so.
+    private(set) var stranger: CameraIdentity?
+
+    /// A transport reports who answered. false = stop here; the link is already closed.
+    func accepts(name: String, id: String?) -> Bool {
+        guard identify?(name, id) ?? true else {
+            refuse(CameraIdentity(name: name, id: id))
+            return false
+        }
+        cameraName = name
+        identified = true
+        return true
+    }
+
+    func refuse(_ other: CameraIdentity) {
+        disconnect()
+        stranger = other
+        lastError = "\(CameraCatalog.friendlyName(other.name)) answered here. It is not the camera you linked before. Tap Reconnect to use it."
+    }
 
     /// Before the camera's IP is known: "Connecting…" while the app looks for it.
     func beginSearch() {
@@ -422,6 +447,7 @@ final class CameraModel {
         CameraLog.add("Suspend link (app in background)")
         transport?.stop()
         transport = nil
+        identified = false
         connection = .connecting
         fps = 0
     }
@@ -464,6 +490,8 @@ final class CameraModel {
         }
         lastFrameAt = nil
         lastActivity = nil
+        identified = false
+        stranger = nil
         transport?.stop()
         transport = nil
         connection = .demo
@@ -598,6 +626,7 @@ final class CameraModel {
         watchdog = nil
         transport?.stop()
         transport = nil
+        identified = false
         connection = .connecting
         linkHealth = .reconnecting
         fps = 0

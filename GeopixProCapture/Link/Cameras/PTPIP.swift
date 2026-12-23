@@ -100,6 +100,14 @@ enum PTPIP {
         let name = payload.utf16Z(at: 20)
         return (connection, name)
     }
+
+    /// The 16-byte GUID the camera sends in its Init Command Ack, as hex; nil when it leaves it blank.
+    static func cameraID(_ payload: Data) -> String? {
+        guard payload.count >= 20 else { return nil }
+        let guid = payload.dropFirst(4).prefix(16)
+        guard !guid.allSatisfy({ $0 == 0 }), !guid.allSatisfy({ $0 == 0xFF }) else { return nil }
+        return guid.map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 // MARK: - TCP stream with exact reads
@@ -201,6 +209,7 @@ actor PTPIPClient {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var cameraName = ""
+    private(set) var cameraID: String?
 
     /// How long the user has to choose OK on the camera when it asks to pair.
     static let pairingSeconds = 40.0
@@ -228,6 +237,7 @@ actor PTPIPClient {
             throw PTPError.badPacket("init ack")
         }
         cameraName = info.name
+        cameraID = PTPIP.cameraID(ack.payload)
         CameraLog.add("PTP camera \"\(info.name)\", connection \(info.connection)")
 
         let evt = PTPStream(host: host, port: PTPIP.port)
