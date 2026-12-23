@@ -8,6 +8,8 @@ struct SensorChart: View {
     let detectCm: Double?
     /// Which box to plot (default: the one being viewed).
     var box: Int? = nil
+    /// Lower plot and tighter card, for a page that has to fit one screen.
+    var compact = false
 
     private struct Span: Identifiable {
         let id: Int
@@ -74,7 +76,7 @@ struct SensorChart: View {
                     }
                 }
             }
-            .frame(height: 160)
+            .frame(height: compact ? 84 : 160)
             .accessibilityLabel("Sensor distance over the last 30 seconds")
 
             HStack(spacing: 12) {
@@ -86,7 +88,7 @@ struct SensorChart: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
-        .padding()
+        .padding(compact ? 10 : 16)
         .card()
     }
 
@@ -117,9 +119,25 @@ struct SensorChart: View {
 /// "Last exposures": bar per exposure, coloured by what closed it.
 struct ExposureChart: View {
     let exposures: [Exposure]
+    /// Bars only, and the same height with or without exposures.
+    var compact = false
 
     var body: some View {
-        if exposures.isEmpty {
+        if compact {
+            Group {
+                if exposures.isEmpty {
+                    Text("No exposures yet").font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    bars.chartYAxis(.hidden)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 56)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .card()
+            .accessibilityLabel("Last exposures")
+        } else if exposures.isEmpty {
             Text("No exposures yet")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -127,14 +145,7 @@ struct ExposureChart: View {
                 .card()
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                Chart(exposures) { e in
-                    BarMark(x: .value("Shot", "\(e.id + 1)"), y: .value("Seconds", e.ms / 1000))
-                        .foregroundStyle(color(e.cause))
-                        .annotation(position: .top) {
-                            Text(String(format: "%.1f", e.ms / 1000)).font(.caption2).foregroundStyle(.secondary)
-                        }
-                }
-                .chartXAxis(.hidden)
+                bars
                 .chartYAxis {
                     AxisMarks(position: .leading) { value in
                         AxisGridLine()
@@ -153,6 +164,17 @@ struct ExposureChart: View {
             .padding()
             .card()
         }
+    }
+
+    private var bars: some View {
+        Chart(exposures) { e in
+            BarMark(x: .value("Shot", "\(e.id + 1)"), y: .value("Seconds", e.ms / 1000))
+                .foregroundStyle(color(e.cause))
+                .annotation(position: .top) {
+                    Text(String(format: "%.1f", e.ms / 1000)).font(.caption2).foregroundStyle(.secondary)
+                }
+        }
+        .chartXAxis(.hidden)
     }
 
     private func color(_ cause: String) -> Color {

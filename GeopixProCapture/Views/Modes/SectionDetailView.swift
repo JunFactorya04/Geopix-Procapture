@@ -28,10 +28,31 @@ struct SectionDetailView: View {
         .listSectionSpacing(.compact)
         .environment(\.defaultMinListRowHeight, 36)
         .contentMargins(.top, 4, for: .scrollContent)
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(section?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        // Also when the box comes back or another one is chosen, and when Bulb is switched.
+        .onChange(of: defaultsTrigger, initial: true) { applyDefaults() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { StatusCluster() }
         }
+    }
+
+    private var defaultsTrigger: String {
+        "\(store.current)|\(store.currentIsConfirmed)|\(store.box.cfg["tp.bulb"] ?? 0)"
+    }
+
+    /// Values this page hides because the mode always needs them (see `ModeDefaults`).
+    private func applyDefaults() {
+        guard store.currentIsConfirmed else { return }
+        let cfg = store.box.cfg
+        let wanted: [(String, Double)]
+        switch sectionID {
+        case "tl": wanted = ModeDefaults.trail
+        case "tp": wanted = ModeDefaults.timelapse(cfg)
+        default: return
+        }
+        for (key, value) in ModeDefaults.changes(wanted, from: cfg) { store.set(key, value) }
     }
 
     @ViewBuilder
@@ -46,22 +67,14 @@ struct SectionDetailView: View {
             }
             SettingsSections(section: section)
         case "tl":
-            if isOpen {
-                Section { TrailCard().plainListRow() }
-                if box.sensorOn {
-                    Section("Sensor · last 30 s") { SensorChart(detectCm: box.cfg["tl.det"]).plainListRow() }
-                }
-                Section("Last exposures") { ExposureChart(exposures: Exposure.list(box.trail?.arr("h"))).plainListRow() }
-            } else {
-                Section { HeadCard(section: section).plainListRow() }
-            }
-            SettingsSections(section: section)
+            TrailSections(section: section)
         case "mb":
             MultiBoxSections(section: section)
             SettingsSections(section: section)
         case "tp":
             TimelapseSections(section: section)
-            SettingsSections(section: section, hiddenKeys: ["tp.shots"], hiddenGroups: ["Bulb"])
+            SettingsSections(section: section, hiddenKeys: ["tp.shots", "tp.pulse", "tp.g1", "tp.g1d"],
+                             hiddenGroups: ["Bulb"], showsFirstTitle: false)
         case "tr":
             TriggerSections(section: section)
         case "ota":

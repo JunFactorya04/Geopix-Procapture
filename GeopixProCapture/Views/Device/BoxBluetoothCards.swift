@@ -214,15 +214,12 @@ struct ForgetRemoteButton: View {
 /// The note belongs to this installation and camera position, not a unique body serial.
 struct CameraPlacement: View {
     let label: String
-    /// The fleet cards already say which camera this is, so they show only the note.
-    var noteOnly = false
     @AppStorage private var note: String
     @State private var editing = false
     @State private var draft = ""
 
-    init(key: String, label: String, noteOnly: Bool = false) {
+    init(key: String, label: String) {
         self.label = label
-        self.noteOnly = noteOnly
         _note = AppStorage(wrappedValue: "", key)
     }
 
@@ -231,7 +228,7 @@ struct CameraPlacement: View {
             draft = note
             editing = true
         } label: {
-            Label((noteOnly ? "" : "Box \(label) · ") + (note.isEmpty ? "Name this position" : note),
+            Label("Box \(label) · " + (note.isEmpty ? "Name this position" : note),
                   systemImage: "mappin.and.ellipse")
                 .lineLimit(1)
         }

@@ -9,24 +9,13 @@ struct ShutterFleetView: View {
     /// Bitmask of the targets picked for "Shoot selected".
     @State private var selected = 0
     @State private var removing: ShutterFleet.Camera?
+    @State private var naming: ShutterFleet.Camera?
+    @State private var draft = ""
 
     private static let shootKey = "mc.t1"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Box " + label).font(.headline)
-                Spacer()
-                Text("\(3 - fleet.free)/3 shutter targets").font(.subheadline).monospacedDigit()
-            }
-            .padding(.horizontal, 16) // the list row clips its corners
-            Text(fleet.free == 0
-                 ? "All 3 places are taken. Pause one target to add another. App control stays connected."
-                 : "Put only one camera in remote pairing mode, then tap Pair auto. App control takes no place.")
-                .font(.footnote)
-                .foregroundStyle(fleet.free == 0 ? Color.orange : Color.secondary)
-                .lineLimit(2, reservesSpace: true)
-                .padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 10) {
                 ForEach(fleet.cameras) { cameraCard($0) }
                 phoneCard
@@ -41,10 +30,6 @@ struct ShutterFleetView: View {
             }
             .primaryActionStyle()
             .disabled(!fleet.permits(selected) || store.isBusy(Self.shootKey, box: 0))
-            Text("Only the ticked targets fire here. The G2 Test above also fires the wired output and every connected shutter.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
         }
         .disabled(!isCurrent)
         .onChange(of: fleet.ready) { _, ready in selected &= ready }
@@ -62,6 +47,18 @@ struct ShutterFleetView: View {
         } message: { cam in
             Text("CAM \(cam.id) · \(cam.bodyName) · \(cam.suffix). The box keeps its Bluetooth pairing.")
         }
+        .alert("Camera position", isPresented: Binding(
+            get: { naming != nil }, set: { if !$0 { naming = nil } }
+        ), presenting: naming) { cam in
+            TextField("Finish line · left", text: $draft)
+            Button("Save") {
+                UserDefaults.standard.set(String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)),
+                                          forKey: placementKey(cam))
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { cam in
+            Text("CAM \(cam.id) · \(cam.bodyName). Saved on this iPhone.")
+        }
     }
 
     /// This view still shows the hub that is linked now.
@@ -76,41 +73,30 @@ struct ShutterFleetView: View {
 
     // MARK: Cards
 
+    /// Three rows: who it is and the tick, the state, the button. The rest is in the menu.
     private func cameraCard(_ cam: ShutterFleet.Camera) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            tick("CAM \(cam.id)", bit: cam.bit, enabled: cam.online)
-            Group {
-                if cam.assigned {
-                    CameraPicture(name: cam.name, brand: cam.title, height: 36, dimmed: !cam.online)
-                } else {
-                    Image(systemName: "camera").font(.title).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            tick("CAM \(cam.id)", bit: cam.bit, enabled: cam.online) {
+                Group {
+                    if cam.assigned {
+                        CameraPicture(name: cam.name, brand: cam.title, height: 26, dimmed: !cam.online)
+                    } else {
+                        Image(systemName: "camera").font(.body).foregroundStyle(.secondary)
+                    }
                 }
+                .frame(width: 38, height: 28)
+            } detail: {
+                Text(cam.assigned ? cam.bodyName : "No camera")
             }
-            .frame(height: 36)
-            Text(cam.assigned ? cam.bodyName : "No camera")
-                .font(.caption.bold())
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-            CameraPlacement(key: placementKey(cam), label: "\(label) · CAM \(cam.id)", noteOnly: true)
-                .id(placementKey(cam))
-                .font(.caption)
-                .opacity(cam.assigned ? 1 : 0)
-                .disabled(!cam.assigned)
-                .accessibilityHidden(!cam.assigned)
             HStack(spacing: 4) {
                 status(cam.label, on: cam.online)
                 Spacer(minLength: 0)
-                Text(cam.suffix)
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityLabel("Address ends in \(cam.suffix)")
-                    .accessibilityHidden(!cam.assigned)
+                PositionNote(key: placementKey(cam)).id(placementKey(cam)).opacity(cam.assigned ? 1 : 0)
             }
-            mainButton(cam)
-            timing(cam)
+            HStack(spacing: 8) {
+                mainButton(cam)
+                if cam.assigned { options(cam) }
+            }
         }
         .fleetCard()
     }
@@ -125,13 +111,17 @@ struct ShutterFleetView: View {
             }
         } else {
             wideButton("Pair auto", enabled: fleet.free > 0 && !fleet.busy) {
-                send("mc.p\(cam.id)", toast: "Looking for a camera in pairing mode…")
+                send("mc.p\(cam.id)", toast: "Put one camera in Bluetooth pairing mode…")
             }
         }
     }
 
-    private func timing(_ cam: ShutterFleet.Camera) -> some View {
+    private func options(_ cam: ShutterFleet.Camera) -> some View {
         Menu {
+            Button("Name this position", systemImage: "mappin.and.ellipse") {
+                draft = UserDefaults.standard.string(forKey: placementKey(cam)) ?? ""
+                naming = cam
+            }
             if cam.hasHalfPress {
                 Menu("Half press · " + timingText(cam.focus, own: cam.ownFocus, cam)) {
                     if cam.overrides != nil {
@@ -152,12 +142,10 @@ struct ShutterFleetView: View {
             }
             Button("Remove camera", role: .destructive) { removing = cam }
         } label: {
-            Label("Settings", systemImage: "slider.horizontal.3").font(.caption).frame(minHeight: 28)
+            Image(systemName: "slider.horizontal.3").frame(width: 30, height: 30).contentShape(Rectangle())
         }
-        .disabled(!cam.assigned || fleet.busy)
-        .opacity(cam.assigned ? 1 : 0)
-        .accessibilityHidden(!cam.assigned)
-        .accessibilityLabel("CAM \(cam.id) settings")
+        .disabled(fleet.busy)
+        .accessibilityLabel("CAM \(cam.id) settings, address ends in \(cam.suffix)")
     }
 
     private func timingText(_ ms: Int, own: Bool, _ cam: ShutterFleet.Camera) -> String {
@@ -165,12 +153,18 @@ struct ShutterFleetView: View {
     }
 
     private var phoneCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            tick("Phone", bit: ShutterFleet.phoneBit, enabled: fleet.phone == 2)
-            Image(systemName: "iphone").font(.title).frame(height: 36)
-            Text("Phone remote").font(.caption.bold()).lineLimit(1)
-            Text("Presses the phone's shutter").font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
-            status(["Off", "Waiting…", "Connected"][fleet.phone], on: fleet.phone == 2)
+        VStack(alignment: .leading, spacing: 6) {
+            tick("Phone", bit: ShutterFleet.phoneBit, enabled: fleet.phone == 2) {
+                Image(systemName: "iphone").font(.title3).frame(width: 38, height: 28)
+            } detail: {
+                Text("Shutter remote")
+            }
+            HStack(spacing: 4) {
+                status(["Off", "Waiting…", "Connected"][fleet.phone], on: fleet.phone == 2)
+                Spacer(minLength: 0)
+                ForgetRemoteButton(index: 0, label: label, enabled: isCurrent && store.hub.bondMask & 2 != 0)
+                    .font(.caption)
+            }
             if fleet.phone == 0 {
                 wideButton("Enable HID", enabled: fleet.free > 0) {
                     send("bt.phone", toast: "Now join \"GEOPIX-\(label) REMOTE\" in the phone's Bluetooth settings")
@@ -178,24 +172,30 @@ struct ShutterFleetView: View {
             } else {
                 wideButton("Stop HID", enabled: true) { send("bt.po", toast: "Phone remote stopped") }
             }
-            ForgetRemoteButton(index: 0, label: label, enabled: isCurrent && store.hub.bondMask & 2 != 0)
-                .frame(minHeight: 28)
         }
         .fleetCard()
     }
 
     // MARK: Rows
 
-    private func tick(_ title: String, bit: Int, enabled: Bool) -> some View {
+    private func tick(_ title: String, bit: Int, enabled: Bool, @ViewBuilder picture: () -> some View,
+                      @ViewBuilder detail: () -> some View) -> some View {
         let on = selected & bit != 0
         // At most 3 fire together; the box never has more than 3 ready targets.
         return Button { selected ^= bit } label: {
-            HStack {
-                Text(title).font(.subheadline.bold())
-                Spacer()
+            HStack(spacing: 8) {
+                picture()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.subheadline.bold())
+                    // The hidden line keeps the row as high when a long name is scaled down.
+                    Text(" ").font(.caption).frame(maxWidth: .infinity)
+                        .overlay(alignment: .leading) {
+                            detail().font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                        }
+                }
+                Spacer(minLength: 0)
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").imageScale(.large)
             }
-            .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -212,7 +212,7 @@ struct ShutterFleetView: View {
     }
 
     private func wideButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 32) }
+        Button(action: action) { Text(title).font(.subheadline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 22) }
             .secondaryActionStyle()
             .disabled(!enabled)
     }
@@ -226,6 +226,17 @@ struct ShutterFleetView: View {
 
 private extension View {
     func fleetCard() -> some View {
-        padding(12).frame(maxWidth: .infinity, alignment: .leading).card()
+        padding(10).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+}
+
+/// The position note of one camera, read-only on the card and edited from its menu.
+private struct PositionNote: View {
+    @AppStorage private var note: String
+
+    init(key: String) { _note = AppStorage(wrappedValue: "", key) }
+
+    var body: some View {
+        Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
     }
 }

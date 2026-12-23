@@ -367,7 +367,7 @@ final class DemoBox {
 
     private func snapshot(_ i: Int) -> JSONObject {
         let s = sims[i] ?? Sim(label: "?")
-        return ["t": "snap", "v": 1, "ui": "demo0001", "dev": dev(i, full: true), "st": status(i),
+        return ["t": "snap", "v": 1, "ui": "demo0002", "dev": dev(i, full: true), "st": status(i),
                 "sections": i == 0 ? sections : sections.filter { (($0 as? JSONObject)?.str("id")) != "ota" },
                 "cfg": s.cfg]
     }

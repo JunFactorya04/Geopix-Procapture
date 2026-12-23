@@ -6,23 +6,76 @@ struct SettingsSections: View {
     let section: BoxSection
     var hiddenKeys: Set<String> = []
     var hiddenGroups: Set<String> = []
+    /// Off: no "Settings" title over the first card, on pages that have to fit one screen.
+    var showsFirstTitle = true
 
     var body: some View {
         let cards = section.cards(cfg: store.box.cfg, hiddenKeys: hiddenKeys, hiddenGroups: hiddenGroups)
-        ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
-            Section(card.title) {
-                ForEach(card.items) { item in
-                    SettingRow(item: item)
-                }
+        ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+            if index > 0 || showsFirstTitle {
+                Section(card.title) { rows(card.items) }
+            } else {
+                Section { rows(card.items) }
             }
         }
+    }
+
+    private func rows(_ items: [SettingItem]) -> some View {
+        ForEach(items) { SettingRow(item: $0) }
+    }
+}
+
+/// The value of a `number` setting; a tap opens the wheel.
+struct NumberSettingButton: View {
+    @Environment(BoxStore.self) private var store
+    let item: SettingItem
+    @State private var showWheel = false
+
+    var body: some View {
+        let key = item.key ?? ""
+        let value = store.box.cfg[key]
+        Button(item.format(value)) { showWheel = true }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .monospacedDigit()
+            .lineLimit(1)
+            .accessibilityLabel("\(item.label), \(item.format(value))")
+            .accessibilityHint("Opens a picker")
+            .sheet(isPresented: $showWheel) {
+                NumberWheelSheet(item: item, initial: value) { store.set(key, $0) }
+            }
+    }
+}
+
+/// Two related numbers on one row, such as Min Bulb and Max Bulb.
+struct SettingPairRow: View {
+    @Environment(BoxStore.self) private var store
+    let first: SettingItem
+    let second: SettingItem
+
+    var body: some View {
+        HStack(spacing: 16) {
+            cell(first)
+            cell(second)
+        }
+        .disabled(!store.isLive)
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    }
+
+    private func cell(_ item: SettingItem) -> some View {
+        HStack(spacing: 6) {
+            Text(item.label).lineLimit(1).minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+            NumberSettingButton(item: item)
+        }
+        .frame(maxWidth: .infinity)
+        .opacity(store.isPending(item.key ?? "") ? 0.5 : 1)
     }
 }
 
 struct SettingRow: View {
     @Environment(BoxStore.self) private var store
     let item: SettingItem
-    @State private var showWheel = false
     @State private var confirmAction = false
 
     var body: some View {
@@ -39,15 +92,7 @@ struct SettingRow: View {
                 HStack {
                     Text(item.label)
                     Spacer()
-                    Button(item.format(value)) { showWheel = true }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .monospacedDigit()
-                        .accessibilityLabel("\(item.label), \(item.format(value))")
-                        .accessibilityHint("Opens a picker")
-                }
-                .sheet(isPresented: $showWheel) {
-                    NumberWheelSheet(item: item, initial: value) { store.set(key, $0) }
+                    NumberSettingButton(item: item)
                 }
             case .select:
                 SelectRow(item: item, value: Int(value ?? 0)) { store.set(key, Double($0)) }
