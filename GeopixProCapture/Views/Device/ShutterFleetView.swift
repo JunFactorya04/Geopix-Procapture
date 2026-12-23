@@ -187,7 +187,11 @@ struct ShutterFleetView: View {
                 picture()
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title).font(.subheadline.bold())
-                    detail().font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                    // The hidden line keeps the row as high when a long name is scaled down.
+                    Text(" ").font(.caption).frame(maxWidth: .infinity)
+                        .overlay(alignment: .leading) {
+                            detail().font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                        }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").imageScale(.large)
