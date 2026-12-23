@@ -22,6 +22,7 @@ final class SonyPTPTransport: CameraTransport {
     private var props: [UInt16: SonyProp] = [:]
     private var nudgeRemainder = 0.0
     private var pendingSteps = 0
+    private var ring = FocusRingQueue()
     private var focusRunning = false
 
     init(host: String, model: CameraModel) {
@@ -222,20 +223,35 @@ final class SonyPTPTransport: CameraTransport {
         let whole = Int(nudgeRemainder.rounded(.towardZero))
         guard whole != 0 else { return }
         nudgeRemainder -= Double(whole)
-        queueFocus(whole)
+        ring.add(whole)
+        runFocus()
     }
+
+    func focusNudgeEnded() {
+        nudgeRemainder = 0
+        ring.release()
+    }
+
+    func focusMove(steps: Int) { queueFocus(steps) }
 
     /// Fine steps are sent as NearFar values of at most ±7 per command, one command at a time.
     private func queueFocus(_ steps: Int) {
         pendingSteps = max(-140, min(140, pendingSteps + steps))
+        runFocus()
+    }
+
+    private func runFocus() {
         guard !focusRunning else { return }
         focusRunning = true
         Task { [weak self] in
-            while let self, self.pendingSteps != 0 {
-                let chunk = max(-7, min(7, self.pendingSteps))
-                self.pendingSteps -= chunk
-                _ = try? await self.client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.nearFar)],
+            while let self, self.pendingSteps != 0 || self.ring.pending != 0 {
+                let fromRing = self.ring.pending != 0
+                let chunk = fromRing ? self.ring.take() : max(-7, min(7, self.pendingSteps))
+                if !fromRing { self.pendingSteps -= chunk }
+                let r = try? await self.client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.nearFar)],
                                                        dataOut: SonyPTP.encode(Int64(chunk), type: 0x0003), name: "NearFar")
+                // Buttons and marks count their own steps.
+                if fromRing, r?.ok == true { self.model?.focusSteps += chunk }
             }
             self?.focusRunning = false
         }

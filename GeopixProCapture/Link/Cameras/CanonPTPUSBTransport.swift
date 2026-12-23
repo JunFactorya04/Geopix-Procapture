@@ -174,6 +174,8 @@ final class CanonPTPUSBTransport: CameraTransport {
         drive(fine < 0 ? 1 : 0x8001, times: min(abs(fine), 10))
     }
 
+    func focusNudgeEnded() { nudgeRemainder = 0 }
+
     private func drive(_ code: UInt32, times: Int) {
         let client = client
         Task {

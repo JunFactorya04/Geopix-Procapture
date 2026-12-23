@@ -96,6 +96,31 @@ final class LiveVideoTests: XCTestCase {
         XCTAssertNil(model.touchAFHint)
     }
 
+    func testFocusRingIsFineWhenSlow() {
+        // One tooth (27 pt) turned slowly = one fine step; it used to be eleven.
+        XCTAssertEqual(FocusRingFeel.normal.steps(points: 27, speed: 100, tooth: 27), 1, accuracy: 0.0001)
+        XCTAssertEqual(FocusRingFeel.fine.steps(points: 27, speed: 100, tooth: 27), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(FocusRingFeel.normal.steps(points: -27, speed: -2000, tooth: 27), -6, accuracy: 0.0001)
+        var last = 0.0
+        for speed in stride(from: 0.0, through: 1500, by: 50) {
+            let gain = FocusRingFeel.gain(speed: speed)
+            XCTAssertGreaterThanOrEqual(gain, last, "faster never moves less")
+            last = gain
+        }
+    }
+
+    func testFocusRingNeverRunsOn() {
+        var queue = FocusRingQueue()
+        for _ in 0..<50 { queue.add(3) }
+        XCTAssertEqual(queue.pending, 7, "at most one command waits")
+        queue.add(-1)
+        XCTAssertEqual(queue.pending, -1, "turning back counts at once")
+        queue.add(-5)
+        queue.release()
+        XCTAssertEqual(queue.take(), -1)
+        XCTAssertEqual(queue.pending, 0)
+    }
+
     func testTapOnAWholeFramePicture() {
         // 16:9 picture inside a 160 × 120 view: 90 pt tall, 15 pt black above and below.
         let size = CGSize(width: 160, height: 120), image = CGSize(width: 1600, height: 900)

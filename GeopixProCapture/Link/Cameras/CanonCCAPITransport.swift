@@ -151,6 +151,16 @@ final class CanonCCAPITransport: CameraTransport {
         for _ in 0..<left { enqueueFocus("\(dir)1") }
     }
 
+    /// Finger off the ring: of the moves still waiting only the next one goes out.
+    func focusNudgeEnded() {
+        nudgeRemainder = 0
+        while focusQueue.count > 1 {
+            let move = focusQueue.removeLast()
+            let steps = move.hasSuffix("2") ? 5 : (move.hasSuffix("3") ? 20 : 1)
+            model?.focusSteps -= move.hasPrefix("near") ? -steps : steps
+        }
+    }
+
     func setFocusMode(_ mode: CameraModel.FocusMode) {
         // MF itself is the lens switch on most Canon lenses; drive focus works with the lens on AF.
         switch mode {

@@ -10,6 +10,10 @@ protocol CameraTransport: AnyObject {
     func focusStep(_ step: CameraModel.FocusStep)
     /// Continuous focus-ring movement (fraction of the full range); the transport turns it into steps.
     func focusNudge(_ delta: Double)
+    /// The finger left the ring: drop the movement that has not been sent.
+    func focusNudgeEnded()
+    /// Move by a known number of fine steps (back to a mark); nothing is dropped.
+    func focusMove(steps: Int)
     func setFocusMode(_ mode: CameraModel.FocusMode)
     func set(_ setting: CameraModel.Setting, value: String)
     func halfPress()
@@ -674,6 +678,11 @@ final class CameraModel {
         transport?.focusNudge(delta)
     }
 
+    func endFocusNudge() { transport?.focusNudgeEnded() }
+
+    /// How much the MF ring moves the lens (Fine / Normal / Fast), remembered on this phone.
+    var ringFeel = FocusRingFeel.saved { didSet { FocusRingFeel.saved = ringFeel } }
+
     func moveFocus(to value: Double) {
         focusPosition = min(max(value, 0), 1)
         scheduleDemoRender()
@@ -704,7 +713,7 @@ final class CameraModel {
             // Over the network a lens has no absolute position: replay the step difference.
             let diff = Int(v) - focusSteps
             guard diff != 0 else { return }
-            transport?.focusNudge(Double(diff) * CanonCCAPITransport.nudgePerFineStep)
+            transport?.focusMove(steps: diff)
             focusSteps = Int(v)
         }
     }

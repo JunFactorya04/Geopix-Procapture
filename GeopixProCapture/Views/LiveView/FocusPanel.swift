@@ -33,7 +33,8 @@ struct FocusPanel: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
-            FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick) { delta in camera.nudgeFocus(by: delta) }
+            FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, feel: camera.ringFeel,
+                      onEnd: { camera.endFocusNudge() }) { delta in camera.nudgeFocus(by: delta) }
 
             GlassGroup(spacing: 6) {
                 HStack(spacing: 6) {
@@ -151,6 +152,8 @@ struct FocusRing: View {
     var height: CGFloat = 56
     /// Settings dial: no coasting, snaps to a tooth when let go, no haptic of its own (the value change clicks).
     var detents = false
+    /// Drives a lens: speed decides how far, and the ring stops with the finger (see FocusRingFeel).
+    var feel: FocusRingFeel? = nil
     var onEnd: (() -> Void)? = nil
     let onDelta: (Double) -> Void
     @State private var offset: CGFloat = 0
@@ -215,12 +218,20 @@ struct FocusRing: View {
                     spin?.cancel()
                     let dx = value.location.x - (lastX ?? value.location.x)
                     lastX = value.location.x
-                    turn(by: dx, gain: abs(value.velocity.width) > 900 ? 1.8 : 1.0)
+                    if let feel {
+                        offset += dx
+                        onDelta(feel.steps(points: Double(dx), speed: Double(value.velocity.width), tooth: Double(Self.toothTravel))
+                                * CanonCCAPITransport.nudgePerFineStep)
+                    } else {
+                        turn(by: dx, gain: abs(value.velocity.width) > 900 ? 1.8 : 1.0)
+                    }
                 }
                 .onEnded { value in
                     lastX = nil
                     guard enabled else { return }
-                    if detents {
+                    if feel != nil {
+                        onEnd?()
+                    } else if detents {
                         onEnd?()
                         let snapped = (offset / Self.toothTravel).rounded() * Self.toothTravel
                         animate(by: snapped - offset)

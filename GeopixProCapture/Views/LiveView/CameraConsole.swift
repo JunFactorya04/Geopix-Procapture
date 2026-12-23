@@ -110,6 +110,12 @@ struct CameraConsole: View {
                     Toggle(isOn: Binding(get: { camera.loupe }, set: { camera.loupe = $0 })) {
                         Label("Focus loupe", systemImage: "magnifyingglass.circle")
                     }
+                    Picker(selection: Binding(get: { camera.ringFeel }, set: { camera.ringFeel = $0 })) {
+                        ForEach(FocusRingFeel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    } label: {
+                        Label("Focus ring", systemImage: "dial.medium")
+                    }
+                    .pickerStyle(.menu)
                     if let smooth = camera.smoothLiveView {
                         Picker(selection: Binding(get: { smooth }, set: { camera.setSmoothLiveView($0) })) {
                             Text("Smoother (small picture)").tag(true)
@@ -328,7 +334,8 @@ struct CentralDial: View {
         VStack(spacing: 6) {
             header
             if target == .focus {
-                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 40) { delta in
+                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 40, feel: camera.ringFeel,
+                          onEnd: { camera.endFocusNudge() }) { delta in
                     camera.nudgeFocus(by: delta)
                 }
                 focusButtons
