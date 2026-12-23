@@ -62,6 +62,7 @@ shot 15_live_connect_dark dark live      ""     "AUTO SHOOT"
 shot 16_trail_dark       dark  control   tl     "TRAIL MODE"
 # One camera console (simulated a7 IV feed through the real frame pipeline), then two cameras live.
 shot 17_live_console_sony    light live ""  "AUTO SHOOT" -demoCamera sony
+shot 17b_live_sony_refused  dark  live ""  "AUTO SHOOT" -demoCamera refused
 shot 18_live_grid_two        light live ""  "AUTO SHOOT" -demoCamera two
 shot 19_live_console_dark    dark  live ""  "AUTO SHOOT" -demoCamera sony
 shot 21_live_grid_two_dark   dark  live ""  "AUTO SHOOT" -demoCamera two

@@ -3,10 +3,10 @@ import UIKit
 /// Sony Alpha over WiFi (PTP/IP, port 15740), written from the public PTP standard and openly
 /// documented Sony vendor operations. Experimental: verified per camera model on real hardware.
 ///
-/// Camera setup (a7 IV and similar): Menu › Network › Transfer/Remote › PC Remote Function ›
-/// PC Remote On, connection Wi-Fi Direct (phone joins the camera's DIRECT-… WiFi, camera is
-/// 192.168.122.1) or Wi-Fi Access Point (camera and phone on the same router). If the camera has
-/// Access Authen., turn it off, or accept the pairing prompt on the camera screen.
+/// Camera setup (a7 IV and similar): Menu › Network › Cnct./Remote Sht. › Remote Shoot Function ›
+/// Remote Shooting On, Access Authen. off. Wi-Fi Direct: the phone joins the camera's DIRECT-… WiFi,
+/// the camera is 192.168.122.1, no pairing. Wi-Fi Access Point (camera and phone on one router): the
+/// phone must be paired once, from the camera's Pairing screen, or the camera answers Init Fail 1.
 @MainActor
 final class SonyPTPTransport: CameraTransport {
     static let defaultHost = "192.168.122.1"
@@ -86,8 +86,15 @@ final class SonyPTPTransport: CameraTransport {
         } catch {
             guard !Task.isCancelled else { return }
             CameraLog.add("Sony failed: \(error.localizedDescription)")
-            model?.connectionFailed(error.localizedDescription)
+            model?.connectionFailed(Self.message(for: error, host: host))
         }
+    }
+
+    /// What the user can do about it. A refusal on a router nearly always means the phone is not paired yet.
+    static func message(for error: Error, host: String) -> String {
+        guard case PTPError.initFailed(1) = error, host != defaultHost else { return error.localizedDescription }
+        return "Pair this phone once. Camera menu: Network › Remote Shoot Function › Pairing. "
+            + "Keep that screen open, tap Reconnect here, then choose OK on the camera. Access Authen. must be off."
     }
 
     /// Sony's "SDIO" connect sequence: phase 1, phase 2, ask for the extended device info, phase 3.

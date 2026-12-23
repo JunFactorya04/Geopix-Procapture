@@ -304,10 +304,16 @@ final class CameraModel {
     }
 
     var isDemo: Bool { connection == .demo }
+    /// A real camera whose link is down (it never shows the demo lens or its values).
+    var isOffline: Bool { isDemo && !demoAllowed }
+    /// "24.8 fps", "offline" or "demo".
+    var statusText: String { isOffline ? "offline" : (isDemo ? "demo" : String(format: "%.1f fps", fps)) }
 
     func options(_ s: Setting) -> [String] { remoteOptions[s] ?? s.options }
 
     func value(_ s: Setting) -> String {
+        // A real camera that has reported nothing yet: the built-in lists are not its values.
+        if !demoAllowed, connection != .connected, remoteOptions.isEmpty { return "--" }
         let opts = options(s)
         let i = settings[s] ?? 0
         return opts.indices.contains(i) ? opts[i] : "--"
@@ -339,6 +345,13 @@ final class CameraModel {
     }
 
     // MARK: Connection
+
+    /// Before the camera's IP is known: "Connecting…" while the app looks for it.
+    func beginSearch() {
+        disconnect()
+        lastError = nil
+        connection = .connecting
+    }
 
     func connect(brand: CameraBrand, host: String) { connect(brand: brand, host: host, fresh: true) }
 
@@ -497,6 +510,10 @@ final class CameraModel {
     @ObservationIgnored private var openedAt: Date?
     /// A session that has not opened after this long is stuck (cable session that never answers).
     static let openSeconds = 20.0
+    /// Sony over WiFi may be waiting for the user to choose OK on its pairing question.
+    static func openLimit(brand: CameraBrand?, host: String) -> Double {
+        brand == .sony && !CameraEntry.cable(host) ? PTPIPClient.pairingSeconds + 10 : openSeconds
+    }
     @ObservationIgnored private var lastActivity: Date?
     @ObservationIgnored private var transfers = 0
     @ObservationIgnored private var weakSince: Date?
@@ -545,7 +562,7 @@ final class CameraModel {
     private func checkLink() {
         guard transport != nil, !isSimulated else { return }
         let now = Date()
-        if connection == .connecting, let openedAt, now.timeIntervalSince(openedAt) > Self.openSeconds {
+        if connection == .connecting, let openedAt, now.timeIntervalSince(openedAt) > Self.openLimit(brand: linkBrand, host: linkHost) {
             connectionFailed("the camera did not open a session")
             return
         }
@@ -596,7 +613,7 @@ final class CameraModel {
     // MARK: Focus
 
     func step(_ step: FocusStep) {
-        guard focusMode == .mf else { return }
+        guard focusMode == .mf, !isOffline else { return }
         ringKick += step.delta
         if isDemo {
             moveFocus(to: focusPosition + step.delta)
@@ -608,7 +625,7 @@ final class CameraModel {
 
     /// Continuous drag from the focus ring.
     func nudgeFocus(by delta: Double) {
-        guard focusMode == .mf else { return }
+        guard focusMode == .mf, !isOffline else { return }
         if isDemo { moveFocus(to: focusPosition + delta) }
         transport?.focusNudge(delta)
     }
@@ -625,6 +642,7 @@ final class CameraModel {
 
     /// AF once (half press): in the demo the lens snaps to the subject under the focus point.
     func autofocusOnce() {
+        guard !isOffline else { return }
         transport?.halfPress()
         guard isDemo else { return }
         let target = DemoScene.depth(at: focusPoint)
@@ -657,6 +675,7 @@ final class CameraModel {
 
     /// Video: REC button. Demo / no transport just runs the timer.
     func toggleRecording() {
+        guard recording || !isOffline else { return }
         recording.toggle()
         recordStart = recording ? Date() : nil
         flash.toggle()
@@ -671,6 +690,7 @@ final class CameraModel {
     }
 
     func shoot() {
+        guard !isOffline else { return }
         shots += 1
         flash.toggle()
         transport?.shoot(autofocus: focusMode != .mf)
@@ -716,7 +736,7 @@ final class CameraModel {
 
     /// Demo: distance 0.3 m … 30 m, then ∞. Real camera: fine steps moved since connecting.
     var focusDistanceText: String {
-        isDemo ? Self.distanceText(focusPosition) : (focusSteps == 0 ? "0" : String(format: "%+d", focusSteps))
+        isOffline ? "--" : isDemo ? Self.distanceText(focusPosition) : (focusSteps == 0 ? "0" : String(format: "%+d", focusSteps))
     }
 
     static func markText(_ value: Double, demo: Bool) -> String {

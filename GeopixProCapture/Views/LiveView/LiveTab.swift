@@ -148,7 +148,7 @@ struct CameraDiscoveryView: View {
             Section {
                 CopyLogButton()
             } footer: {
-                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › PC Remote On, Access Authen. off, and join the same WiFi. By cable (USB-C, or Lightning with Apple's USB 3 Camera Adapter): Sony needs USB Connection Mode › Remote Shooting; Canon just needs a data cable with the camera's Wi-Fi off. Both connect by themselves. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
+                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › Remote Shoot Function › Remote Shooting On, Access Authen. off, and join the same WiFi. The first time on a router, open Pairing in that menu, tap Connect here and choose OK on the camera. By cable (USB-C, or Lightning with Apple's USB 3 Camera Adapter): Sony needs USB Connection Mode › Remote Shooting; Canon just needs a data cable with the camera's Wi-Fi off. Both connect by themselves. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
             }
         }
         .listStyle(.insetGrouped)
@@ -287,13 +287,13 @@ struct ManualCameraSheet: View {
                         Text("Sony").tag(CameraBrand.sony.rawValue)
                     }
                     .pickerStyle(.segmented)
-                    TextField(brand == .sony ? "Camera IP (empty = \(SonyPTPTransport.defaultHost))" : "Camera IP, e.g. 172.20.10.3", text: $host)
+                    TextField(brand == .sony ? "Camera IP (empty = find it)" : "Camera IP, e.g. 172.20.10.3", text: $host)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } footer: {
                     Text(brand == .sony
-                         ? "Sony Alpha: Network › Transfer/Remote › PC Remote Function › PC Remote On. Wi-Fi Direct: join the camera's DIRECT-… WiFi and leave the IP empty. Access Point: camera and phone on the same hotspot or router, type the camera's IP. Turn Access Authen. off, or accept the request on the camera."
+                         ? "Sony Alpha: Network › Remote Shoot Function (PC Remote Function on older menus) › On, Access Authen. off. Leave the IP empty and the app finds the camera. Wi-Fi Direct: join the camera's DIRECT-… WiFi, no pairing. Same hotspot or router: the first time, open Pairing in that menu, tap Connect here and choose OK on the camera."
                          : "Canon EOS with CCAPI activated: Network › Connect to the same hotspot or router as this phone, turn on CCAPI, then type the IP the camera shows.")
                 }
             }

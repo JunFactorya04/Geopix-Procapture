@@ -146,7 +146,7 @@ private struct MonitorTopBar: View {
             }
             HStack(spacing: 4) {
                 Circle().fill(camera.statusColor(offline: slot.isOffline)).frame(width: 7, height: 7)
-                Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps)).monospacedDigit()
+                Text(camera.statusText).monospacedDigit()
             }
             .frame(width: 70, alignment: .leading)
             divider

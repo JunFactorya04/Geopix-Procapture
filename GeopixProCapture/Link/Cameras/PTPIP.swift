@@ -16,7 +16,7 @@ enum PTPError: LocalizedError {
         case .timeout(let what): return "The camera did not answer (\(what))"
         case .closed: return "The camera closed the connection"
         case .initFailed(let reason):
-            return reason == 1 ? "The camera refused the connection. Accept it on the camera, or turn Access Authen. off"
+            return reason == 1 ? "The camera refused this phone. Turn Access Authen. off and pair the phone on the camera"
                                : "The camera refused the connection (\(reason))"
         case .badPacket(let what): return "Unexpected data from the camera (\(what))"
         case .response(let code, let op): return String(format: "Camera answered 0x%04X to %@", code, op)
@@ -202,6 +202,9 @@ actor PTPIPClient {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var cameraName = ""
 
+    /// How long the user has to choose OK on the camera when it asks to pair.
+    static let pairingSeconds = 40.0
+
     /// A fixed per-install GUID, so the camera can remember this phone after the first pairing.
     static var guid: [UInt8] {
         let key = "ptpip.guid"
@@ -218,7 +221,7 @@ actor PTPIPClient {
         try await withTimeout(timeout, "connect") { try await cmd.open() }
         try await cmd.send(PTPIP.initCommandRequest(guid: Self.guid, name: name))
         // The camera may wait for the user to accept the connection on its screen.
-        let ack = try await withTimeout(40, "pairing") { try await cmd.readPacket() }
+        let ack = try await withTimeout(Self.pairingSeconds, "pairing") { try await cmd.readPacket() }
         CameraLog.add("PTP init ack type \(ack.type), \(ack.payload.count) bytes")
         if ack.type == PTPIP.PacketType.initFail.rawValue { throw PTPError.initFailed(ack.payload.le32(at: 0) ?? 0) }
         guard ack.type == PTPIP.PacketType.initCommandAck.rawValue, let info = PTPIP.parseInitAck(ack.payload) else {

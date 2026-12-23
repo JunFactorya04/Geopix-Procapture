@@ -15,12 +15,14 @@ struct CameraEntry: Codable, Hashable, Identifiable {
     var deviceID: String? { host.hasPrefix("usb:") ? String(host.dropFirst(4)) : nil }
     var cameraBrand: CameraBrand { CameraBrand(rawValue: brand) ?? .canon }
 
+    /// A Sony added without an IP: looked for on the phone's network when connecting.
+    var needsSearch: Bool { host.isEmpty && cameraBrand == .sony }
+
     /// "Canon · CCAPI · 172.20.10.3"
     var detail: String {
         if isUSB { return "\(brand) · USB-C cable" }
         let proto = cameraBrand == .sony ? "PTP-IP" : "CCAPI"
-        let shownHost = host.isEmpty && cameraBrand == .sony ? SonyPTPTransport.defaultHost : host
-        return "\(brand) · \(proto) · \(shownHost)"
+        return "\(brand) · \(proto) · \(needsSearch ? "finds the IP itself" : host)"
     }
 }
 
@@ -41,6 +43,9 @@ final class CameraSlot: Identifiable {
         self.model = model
     }
 
+    /// Looking for a camera that was added without an IP.
+    @ObservationIgnored var search: Task<Void, Never>?
+
     var isDemo: Bool { entry == nil }
     var storageKey: String { entry?.id ?? "demo" }
 
@@ -50,7 +55,7 @@ final class CameraSlot: Identifiable {
         return isDemo ? "Demo camera" : "Camera"
     }
 
-    var isOffline: Bool { model.isDemo && !model.demoAllowed }
+    var isOffline: Bool { model.isOffline }
 
     /// Name as the camera reports it ("ILCE-7M4"), for the body picture.
     var reportedName: String { model.cameraName.isEmpty ? (entry?.name ?? "") : model.cameraName }
@@ -87,6 +92,8 @@ final class CameraRig {
         case "two":
             addSimulated(name: "Canon EOS R6 Mark III", loupe: false)
             addSimulated(name: "Sony ILCE-7M4", loupe: false)
+        case "refused":
+            addRefused()
         default:
             break
         }
@@ -119,8 +126,47 @@ final class CameraRig {
         slot.boxes = assignments[slot.storageKey] ?? []
         slots.append(slot)
         selectedID = slot.id
-        model.connect(brand: entry.cameraBrand, host: entry.host)
+        open(slot)
+        if !entry.needsSearch { remember(entry) }
+    }
+
+    private func open(_ slot: CameraSlot) {
+        guard let entry = slot.entry else { return }
+        slot.search?.cancel()
+        guard entry.needsSearch else {
+            slot.model.connect(brand: entry.cameraBrand, host: entry.host)
+            return
+        }
+        slot.model.beginSearch()
+        slot.search = Task { [weak self, weak slot] in
+            let result = await CameraScanner.findSony()
+            guard !Task.isCancelled, let self, let slot, self.slots.contains(where: { $0 === slot }) else { return }
+            switch result {
+            case .host(let host): self.located(slot, at: host)
+            case .failed(let message): slot.model.connectionFailed(message)
+            }
+        }
+    }
+
+    /// From here on the slot is an ordinary camera with an IP: it is remembered and keeps its boxes.
+    func located(_ slot: CameraSlot, at host: String) {
+        guard let old = slot.entry else { return }
+        let entry = CameraEntry(brand: old.brand, host: host, name: old.name)
+        if let other = slots.first(where: { $0 !== slot && $0.entry?.id == entry.id }) {
+            remove(slot)
+            selectedID = other.id
+            if other.isOffline { reconnect(other) }
+            return
+        }
+        slot.entry = entry
+        if slot.boxes.isEmpty {
+            slot.boxes = assignments[slot.storageKey] ?? []
+        } else {
+            assignments[slot.storageKey] = slot.boxes
+        }
+        forget(old)
         remember(entry)
+        slot.model.connect(brand: entry.cameraBrand, host: host)
     }
 
     /// iOS may give a camera a new USB id each time it is plugged in: the dropped slot of the same
@@ -175,9 +221,17 @@ final class CameraRig {
         Task { @MainActor in model.startSimulatedCamera(name: name) }
     }
 
+    /// A Sony on a router that has not been paired yet (screenshots and UI tests).
+    private func addRefused() {
+        let model = CameraModel()
+        model.demoAllowed = false
+        let entry = CameraEntry(brand: "Sony", host: "192.168.1.20", name: "Sony camera")
+        model.lastError = SonyPTPTransport.message(for: PTPError.initFailed(1), host: entry.host)
+        slots.append(CameraSlot(entry: entry, model: model))
+    }
+
     func reconnect(_ slot: CameraSlot) {
-        guard let entry = slot.entry else { return }
-        slot.model.connect(brand: entry.cameraBrand, host: entry.host)
+        open(slot)
     }
 
     // MARK: Leaving and coming back to the app
@@ -220,7 +274,9 @@ final class CameraRig {
         parked = false
         for slot in realSlots {
             guard let entry = slot.entry else { continue }
-            if wasParked || slot.isOffline {
+            if entry.needsSearch {
+                if slot.isOffline || wasParked { open(slot) }
+            } else if wasParked || slot.isOffline {
                 slot.model.resume(brand: entry.cameraBrand, host: entry.host)
             } else {
                 // Still "connected" but the socket may have died: give frames a moment, then reopen.
@@ -240,6 +296,7 @@ final class CameraRig {
     }
 
     func remove(_ slot: CameraSlot) {
+        slot.search?.cancel()
         slot.model.disconnect()
         slots.removeAll { $0.id == slot.id }
         if selectedID == slot.id { selectedID = slots.first?.id }

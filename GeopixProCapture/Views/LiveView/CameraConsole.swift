@@ -52,7 +52,11 @@ struct CameraConsole: View {
                         ShootKey()
                     }
                     .fixedSize(horizontal: false, vertical: true)
+                    .disabled(camera.isOffline)
+                    .opacity(camera.isOffline ? 0.5 : 1)
                     CentralDial(target: $dial) { touches += 1 }
+                        .disabled(camera.isOffline)
+                        .opacity(camera.isOffline ? 0.5 : 1)
                     BoxRow(slot: slot)
                 }
                 .padding(.horizontal)
@@ -161,7 +165,7 @@ private struct ConsoleStatusLine: View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Circle().fill(fpsColor).frame(width: 7, height: 7)
-                Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps))
+                Text(camera.statusText)
                     .monospacedDigit()
             }
             .frame(width: 74, alignment: .leading)
@@ -428,7 +432,10 @@ struct CentralDial: View {
         }
     }
 
-    private var current: String { options.indices.contains(index) ? options[index] : "--" }
+    private var current: String {
+        if case .setting(let s) = target { return camera.value(s) }
+        return options.indices.contains(index) ? options[index] : "--"
+    }
 
     private func move(_ n: Int, roll: Bool) {
         let new = min(max(index + n, 0), max(options.count - 1, 0))

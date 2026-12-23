@@ -81,7 +81,7 @@ private struct CameraTile: View {
             Viewfinder(badge: badge, onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
                 .frame(maxHeight: 176)
             HStack(spacing: 8) {
-                Text(camera.isDemo ? "demo" : String(format: "%.1f fps", camera.fps))
+                Text(camera.statusText)
                     .font(.caption.weight(.bold).monospacedDigit())
                     .frame(width: 64, alignment: .leading)
                 Button {

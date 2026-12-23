@@ -151,6 +151,45 @@ final class CameraScanner {
         }
     }
 
+    // MARK: Sony without an IP
+
+    enum SonySearch: Equatable {
+        case host(String)
+        case failed(String)
+    }
+
+    /// Where a Sony added without an IP is: its own address on its DIRECT-… WiFi, else the one camera
+    /// that answers on this network.
+    nonisolated static func findSony() async -> SonySearch {
+        guard let net = pick(interfaces()) else {
+            return .failed("This phone is not on WiFi. Join the camera's network, then tap Reconnect.")
+        }
+        if onWiFiDirect(net.addr) { return .host(SonyPTPTransport.defaultHost) }
+        let all = hosts(addr: net.addr, mask: net.mask)
+        CameraLog.add("Look for a Sony on \(net.name) \(text(net.addr))")
+        var found: [String] = []
+        for start in stride(from: 0, to: all.count, by: 48) where !Task.isCancelled {
+            await withTaskGroup(of: String?.self) { group in
+                for host in all[start..<min(start + 48, all.count)] {
+                    group.addTask { await tcpOpen(host, port: PTPIP.port, timeout: 1.0) ? host : nil }
+                }
+                for await host in group { if let host { found.append(host) } }
+            }
+        }
+        CameraLog.add("Sony found at: \(found.isEmpty ? "none" : found.joined(separator: ", "))")
+        return choose(found)
+    }
+
+    nonisolated static func onWiFiDirect(_ addr: UInt32) -> Bool { addr & 0xFFFF_FF00 == 0xC0A8_7A00 }
+
+    nonisolated static func choose(_ found: [String]) -> SonySearch {
+        switch found.count {
+        case 1: return .host(found[0])
+        case 0: return .failed("No Sony camera answered on this WiFi. Turn on Remote Shooting on the camera and check it is on the same network.")
+        default: return .failed("\(found.count) cameras answered on this WiFi. Pick yours in the camera list.")
+        }
+    }
+
     // MARK: Interfaces
 
     struct Interface { let name: String; let addr: UInt32; let mask: UInt32 }
