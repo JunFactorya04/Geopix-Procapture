@@ -63,11 +63,20 @@ final class PTPCardReader {
     private(set) var busy = 0
     /// The card grid is on screen: live view, which nobody sees then, leaves it the link.
     private(set) var browsing = 0
+    private var lastPicture = Date.distantPast
     private var partialSupported: Bool?
     init(_ client: PTPChannel, model: CameraModel?, sony: Bool) {
         self.client = client
         self.model = model
         self.sony = sony
+    }
+
+    /// Asked before each live picture: no while the card is being read, and once a second while the
+    /// grid is open, which keeps the session alive.
+    func holdsLiveView() -> Bool {
+        if busy > 0 || (browsing > 0 && Date().timeIntervalSince(lastPicture) < 1) { return true }
+        lastPicture = Date()
+        return false
     }
 
     /// Call the returned closure when the grid leaves the screen.

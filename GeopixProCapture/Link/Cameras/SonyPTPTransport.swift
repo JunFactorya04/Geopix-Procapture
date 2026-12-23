@@ -69,14 +69,11 @@ final class SonyPTPTransport: CameraTransport {
             model?.connection = .connected
             await refreshProps()
             var lastProps = Date()
-            var lastFrame = Date.distantPast
             while !Task.isCancelled {
-                // While the card grid is open one frame a second keeps the session alive.
-                if cardReader.busy > 0 || (cardReader.browsing > 0 && Date().timeIntervalSince(lastFrame) < 1) {
+                if cardReader.holdsLiveView() {
                     try await Task.sleep(for: .milliseconds(60))
                     continue
                 }
-                lastFrame = Date()
                 try await liveFrame()
                 if Date().timeIntervalSince(lastProps) > 2 {
                     lastProps = Date()
