@@ -519,6 +519,7 @@ enum SonyPTP {
     static func parse(_ s: CameraModel.Setting, _ text: String) -> Int64? {
         switch s {
         case .shutter:
+            if text == "Bulb" { return 0 }
             if text.hasPrefix("1/"), let den = Int64(text.dropFirst(2)) { return 1 << 16 | den }
             let t = text.replacingOccurrences(of: "\"", with: "")
             guard let sec = Double(t) else { return nil }

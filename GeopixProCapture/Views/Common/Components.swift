@@ -272,6 +272,8 @@ struct ProgressLine: View {
 struct HeadCard: View {
     @Environment(BoxStore.self) private var store
     let section: BoxSection
+    /// The firmware's long note; off on pages that have to fit one screen.
+    var showsNote = true
     @State private var confirmSwitch = false
 
     var body: some View {
@@ -290,7 +292,7 @@ struct HeadCard: View {
                 Spacer()
                 if isOpen { Chip(text: box.running ? "Running" : "Ready", tone: box.running ? .green : .blue) }
             }
-            if let note = section.note, !note.isEmpty {
+            if showsNote, let note = section.note, !note.isEmpty {
                 Text(note).font(.footnote).foregroundStyle(.secondary)
             }
             if section.launch >= 0 && !isOpen {

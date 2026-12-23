@@ -3,7 +3,9 @@ import SwiftUI
 /// Timelapse: the planner (shoot time / video length / shots + presets) and the live sequence card.
 struct TimelapseSections: View {
     @Environment(BoxStore.self) private var store
+    @Environment(CameraRig.self) private var rig
     let section: BoxSection
+    @State private var cameraSetup = CameraRecipeRunner()
 
     private enum Prompt: Identifiable {
         case shootTime, video, shots
@@ -13,26 +15,12 @@ struct TimelapseSections: View {
     @State private var prompt: Prompt?
     @State private var promptText = ""
 
-    private struct Preset: Identifiable {
-        let name: String
-        let values: [(String, Double)]
-        var id: String { name }
-    }
-
-    private let presets: [Preset] = [
-        Preset(name: "City 2 s", values: [("tp.bulb", 0), ("tp.int", 2)]),
-        Preset(name: "Clouds 3 s", values: [("tp.bulb", 0), ("tp.int", 3)]),
-        Preset(name: "Sunset 5 s", values: [("tp.bulb", 0), ("tp.int", 5)]),
-        Preset(name: "Night sky 25 s", values: [("tp.bulb", 1), ("tp.exp", 25), ("tp.int", 2)]),
-        Preset(name: "Building 60 s", values: [("tp.bulb", 0), ("tp.int", 60)]),
-    ]
-
     var body: some View {
         let box = store.box
         let plan = Plan(box: box, section: section)
 
-        Section("Planner") {
-            VStack(spacing: 12) {
+        Section {
+            VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     tile(title: "Shoot time", value: Fmt.duration(plan.shootSeconds)) { ask(.shootTime) }
                     tile(title: "Video @\(plan.fps)fps", value: plan.shots > 0 ? String(format: "%.0f s", plan.videoSeconds) : "∞") { ask(.video) }
@@ -40,9 +28,10 @@ struct TimelapseSections: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(presets) { preset in
+                        ForEach(TimelapsePreset.all) { preset in
                             Button(preset.name) {
-                                for (k, v) in preset.values { store.set(k, v) }
+                                for (k, v) in ModeDefaults.changes(preset.values, from: box.cfg) { store.set(k, v) }
+                                cameraSetup.apply(preset.recipe, to: cameras)
                                 store.showToast("Preset: \(preset.name)")
                             }
                             .secondaryActionStyle()
@@ -51,8 +40,9 @@ struct TimelapseSections: View {
                     }
                 }
                 .scrollClipDisabled()
+                cameraLine
             }
-            .padding()
+            .padding(12)
             .card()
             .disabled(!store.isLive)
             .alert(promptTitle, isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
@@ -66,8 +56,33 @@ struct TimelapseSections: View {
         if box.mode == "TIMELAPSE" {
             Section { SequenceCard(plan: plan).plainListRow() }
         } else {
-            Section { HeadCard(section: section).plainListRow() }
+            Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
+    }
+
+    private var cameras: [(name: String, model: CameraModel)] {
+        rig.slots.filter { $0.model.connection == .connected }.map { ($0.title, $0.model) }
+    }
+
+    /// What the presets do to the camera; always two lines high so the page does not move.
+    private var cameraLine: some View {
+        let (text, color): (String, Color) = {
+            switch cameraSetup.state {
+            case .working(let text): return (text, .secondary)
+            case .done(let text, let complete): return (text, complete ? .green : .orange)
+            case .idle:
+                let names = cameras.map(\.name)
+                return (names.isEmpty ? "Connect a camera in Live View and a preset also sets its ISO, aperture and shutter."
+                        : "Presets also set " + names.joined(separator: ", ") + ".", .secondary)
+            }
+        }()
+        return Text(text)
+            .font(.caption)
+            .foregroundStyle(color)
+            .lineLimit(2, reservesSpace: true)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("cameraSetup")
     }
 
     private var promptTitle: String {
@@ -124,7 +139,7 @@ struct TimelapseSections: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Text(title).font(.caption).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: 54)
             .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -166,7 +181,7 @@ struct SequenceCard: View {
         let finished = !running && plan.shots > 0 && n >= plan.shots
         let phase = phase(tp: tp, running: running, paused: paused, finished: finished)
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 Text(phase.title).font(.subheadline.weight(.bold)).foregroundStyle(phase.color)
                 Spacer()
@@ -181,11 +196,12 @@ struct SequenceCard: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(n)").font(.system(size: 34, weight: .bold)).monospacedDigit().rollingNumber(n)
+                Text("\(n)").font(.system(size: 30, weight: .bold)).monospacedDigit().rollingNumber(n)
                 Text(plan.shots > 0 ? "/ \(plan.shots)" : "shots").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
             }
             Text(running || paused ? progressLine(tp: tp, n: n) : phase.sub)
                 .font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
             if plan.shots > 0 {
                 ProgressLine(fraction: Double(n) / Double(plan.shots), tint: .green)
             }
@@ -206,7 +222,7 @@ struct SequenceCard: View {
                 }
             }
         }
-        .padding()
+        .padding(12)
         .card()
     }
 

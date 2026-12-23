@@ -22,39 +22,35 @@ struct TrailCard: View {
         let maxB = (box.cfg["tl.maxb"] ?? 0) * 1000
         let phase = Self.phase(tl: tl, running: box.running, single: single, minBulbMs: minB, maxBulbMs: maxB,
                                restMs: box.cfg["tl.rest"] ?? 0)
-        let history = Exposure.list(tl.arr("h"))
 
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    Text(phase.title).font(.subheadline.weight(.bold)).textCase(.uppercase).foregroundStyle(phase.color)
-                    Spacer()
-                    if ss == 1 {
-                        Chip(text: "Bulb", tone: .orange)
-                    } else if box.running {
-                        Chip(text: single ? "Single" : "Auto", tone: single ? .blue : .green)
-                    } else {
-                        Chip(text: "Idle")
-                    }
-                }
-                Text(phase.big).font(.system(size: 34, weight: .bold)).monospacedDigit().rollingNumber(phase.big)
-                Text(phase.sub).font(.subheadline).foregroundStyle(.secondary)
-                ProgressLine(fraction: ss == 1 && maxB > 0 ? el / maxB : 0,
-                             marker: maxB > 0 ? minB / maxB : nil)
-                if box.running {
-                    TwoTapStopButton(title: ss == 1 ? "Stop · close shutter" : "Stop", disabled: !store.isLive) { store.act("stop") }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                Text(phase.title).font(.subheadline.weight(.bold)).textCase(.uppercase).foregroundStyle(phase.color)
+                Spacer()
+                if ss == 1 {
+                    Chip(text: "Bulb", tone: .orange)
+                } else if box.running {
+                    Chip(text: single ? "Single" : "Auto", tone: single ? .blue : .green)
                 } else {
-                    StartButton(title: single ? "Shoot" : "Start Auto", disabled: !store.isLive) { store.act("start") }
+                    Chip(text: "Idle")
                 }
             }
-            .padding()
-            Divider()
-            StatGrid(items: [
-                .init(value: "\(box.shots)", label: "Shots"),
-                .init(value: history.last.map { String(format: "%.1f s", $0.ms / 1000) } ?? "--", label: "Last bulb"),
-                .init(value: Fmt.meters(box.distance), label: "Distance m"),
-            ])
+            HStack(alignment: .firstTextBaseline) {
+                Text(phase.big).font(.system(size: 30, weight: .bold)).monospacedDigit().rollingNumber(phase.big)
+                Spacer()
+                Text("\(box.shots) shots · \(Fmt.meters(box.distance)) m")
+                    .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Text(phase.sub).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            ProgressLine(fraction: ss == 1 && maxB > 0 ? el / maxB : 0,
+                         marker: maxB > 0 ? minB / maxB : nil)
+            if box.running {
+                TwoTapStopButton(title: ss == 1 ? "Stop · close shutter" : "Stop", disabled: !store.isLive) { store.act("stop") }
+            } else {
+                StartButton(title: single ? "Shoot" : "Start Auto", disabled: !store.isLive) { store.act("start") }
+            }
         }
+        .padding(12)
         .card()
     }
 
@@ -83,4 +79,40 @@ struct TrailCard: View {
         return BulbPhase(title: "Ready", color: .green, big: "--",
                          sub: single ? "Start opens the shutter for one frame" : "Start opens the shutter, then repeats until Stop")
     }
+}
+
+/// The Trail page: live card, sensor, exposures and settings on one screen without scrolling.
+/// The sensor values are fixed (`ModeDefaults.trail`) and the outputs belong to Trigger.
+struct TrailSections: View {
+    @Environment(BoxStore.self) private var store
+    let section: BoxSection
+
+    private static let pairs = [("tl.minb", "tl.maxb"), ("tl.rest", "tl.edly")]
+    private static let hidden: Set<String> = ["tl.det", "tl.amp", "tl.filt", "tl.rmin", "tl.rmax", "tl.g1", "tl.g1d",
+                                              "tl.single", "tl.int", "tl.minb", "tl.maxb", "tl.rest", "tl.edly"]
+
+    var body: some View {
+        let box = store.box
+        if section.mode == box.mode {
+            Section { TrailCard().plainListRow() }
+            if box.sensorOn {
+                Section { SensorChart(detectCm: box.cfg["tl.det"], compact: true).plainListRow() }
+            }
+            Section { ExposureChart(exposures: Exposure.list(box.trail?.arr("h")), compact: true).plainListRow() }
+        } else {
+            Section { HeadCard(section: section, showsNote: false).plainListRow() }
+        }
+        Section {
+            ForEach(["tl.single", "tl.int"], id: \.self) { key in
+                if let item = item(key) { SettingRow(item: item) }
+            }
+            ForEach(Self.pairs, id: \.0) { a, b in
+                if let a = item(a), let b = item(b) { SettingPairRow(first: a, second: b) }
+            }
+        }
+        // Anything the firmware adds later still shows up.
+        SettingsSections(section: section, hiddenKeys: Self.hidden)
+    }
+
+    private func item(_ key: String) -> SettingItem? { section.items.first { $0.key == key } }
 }
