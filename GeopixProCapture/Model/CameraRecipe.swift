@@ -138,6 +138,7 @@ final class CameraRecipeRunner {
     }
 
     private(set) var state: State = .idle
+    var isWorking: Bool { if case .working = state { true } else { false } }
     @ObservationIgnored private var task: Task<Void, Never>?
     /// A camera reports its settings about every 2 s.
     @ObservationIgnored var settle: Duration = .seconds(4)

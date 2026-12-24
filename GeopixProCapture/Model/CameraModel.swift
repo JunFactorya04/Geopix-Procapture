@@ -148,6 +148,8 @@ final class CameraModel {
     var ringKick: Double = 0
     /// Photos pulled from the camera after each shot (newest last), for review.
     var photos: [CameraPhoto] = []
+    /// Auto Ramp measures every new photo.
+    @ObservationIgnored var onPhoto: ((Data) -> Void)?
     var peaking = true { didSet { refreshAssist() } }
     var peakingColor: PeakingColor = .red { didSet { refreshAssist() } }
     var peakingLevel: PeakingLevel = .mid { didSet { refreshAssist() } }

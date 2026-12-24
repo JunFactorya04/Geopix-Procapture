@@ -31,6 +31,7 @@ struct TimelapseSections: View {
                         ForEach(TimelapsePreset.all) { preset in
                             Button(preset.name) {
                                 for (k, v) in ModeDefaults.changes(preset.values, from: box.cfg) { store.set(k, v) }
+                                rig.ramp.stop()
                                 cameraSetup.apply(preset.recipe, to: cameras)
                                 store.showToast("Preset: \(preset.name)")
                             }
@@ -40,7 +41,7 @@ struct TimelapseSections: View {
                     }
                 }
                 .scrollClipDisabled()
-                cameraLine
+                if !rig.ramp.isOn { cameraLine }
             }
             .padding(12)
             .card()
@@ -58,6 +59,8 @@ struct TimelapseSections: View {
         } else {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
+
+        Section { AutoRampCard(presetRunning: cameraSetup.isWorking).plainListRow() }
     }
 
     private var cameras: [(name: String, model: CameraModel)] {

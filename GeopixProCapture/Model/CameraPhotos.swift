@@ -68,9 +68,11 @@ extension CameraModel {
 
     /// Called by a transport when a just-taken photo arrived. It stays in memory for review; it goes
     /// into the Media library only when the person picks it there (Media › Import › New shots).
-    func received(photo data: Data, name: String) {
+    /// `fresh` = just taken, not fetched from the card.
+    func received(photo data: Data, name: String, fresh: Bool = true) {
         guard let photo = CameraPhoto(data: data, name: name) else { return }
         photos.append(photo)
+        if fresh { onPhoto?(data) }
         shotHint = nil
         if photos.count > Self.keptPhotos { photos.removeFirst(photos.count - Self.keptPhotos) }
     }

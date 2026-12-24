@@ -75,6 +75,8 @@ final class CameraRig {
 
     private(set) var slots: [CameraSlot] = []
     var selectedID: UUID?
+    /// Auto exposure of a running timelapse (Control › Timelapse); goes on while other tabs are open.
+    let ramp = AutoRamp()
     private(set) var recents: [CameraEntry] = []
     /// Cameras auto-connected once this session (so a manual disconnect is not undone by the scan).
     @ObservationIgnored private var autoTried: Set<String> = []
@@ -363,6 +365,7 @@ final class CameraRig {
 
     func remove(_ slot: CameraSlot) {
         slot.search?.cancel()
+        if ramp.camera === slot.model { ramp.stop() }
         slot.model.disconnect()
         slots.removeAll { $0.id == slot.id }
         if selectedID == slot.id { selectedID = slots.first?.id }

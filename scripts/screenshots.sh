@@ -46,6 +46,8 @@ shot 04_trail            light control   tl     "TRAIL MODE"
 shot 05_multi_box        light control   mb     "MULTI BOX"
 shot 06_timelapse        light control   tp     "TIMELAPSE"
 shot 06b_timelapse_camera light control  tp     "TIMELAPSE" -demoCamera sony
+shot 06c_timelapse_ramp   light control  tp     "TIMELAPSE" -demoCamera sony -demoRamp YES
+shot 06d_timelapse_ramp_dark dark control tp    "TIMELAPSE" -demoCamera sony -demoRamp YES
 shot 07_trigger          light control   tr     "AUTO SHOOT"
 # One box with three cameras (mcV 1), and one camera on each of three boxes.
 shot 07b_trigger_multicam      light control tr "AUTO SHOOT" -multiCam

@@ -46,6 +46,27 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 15), "the camera took the preset")
     }
 
+    /// Off it is one row; on it opens the exposure card, still without scrolling, and turns Bulb off.
+    @MainActor
+    func testAutoRampOpensAndFits() {
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
+        let toggle = app.switches["Auto Ramp"]
+        // A switch's own control sits at the trailing edge.
+        let end = CGVector(dx: 0.9, dy: 0.5)
+        let bulb = app.switches["Bulb Mode"]
+        XCTAssertTrue(bulb.waitForExistence(timeout: 8))
+        bulb.coordinate(withNormalizedOffset: end).tap()
+        assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
+        XCTAssertFalse(app.buttons["Brighter"].exists)
+        toggle.coordinate(withNormalizedOffset: end).tap()
+        XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 8), "Bulb goes off")
+        let brighter = app.buttons["Brighter"]
+        assertAboveTabBar(brighter, in: app, "Brighter")
+        assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
+        let counted = app.staticTexts.matching(NSPredicate(format: "identifier == 'rampStatus' AND label CONTAINS 'photos'")).firstMatch
+        XCTAssertTrue(counted.waitForExistence(timeout: 20), "photos are measured")
+    }
+
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
     @MainActor
     func testLiveVideoFits() {
