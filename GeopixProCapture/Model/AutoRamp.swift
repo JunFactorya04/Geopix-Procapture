@@ -31,6 +31,10 @@ final class AutoRamp {
         didSet { UserDefaults.standard.set(maxISO, forKey: "ramp.maxISO") }
     }
 
+    /// Max ISO, or the one the person started with when that is higher (Milky Way starts at 6400).
+    private(set) var startISO = 0.0
+    var isoCeiling: Double { max(maxISO, startISO) }
+
     /// How long the camera gets to report a change of mode.
     @ObservationIgnored var modePatience: Duration = .seconds(6)
     @ObservationIgnored private var interval: () -> Double = { 5 }
@@ -54,6 +58,7 @@ final class AutoRamp {
         self.interval = interval
         ramp = ExposureRamp()
         photos = 0
+        startISO = 0
         phase = .waiting
         model.onPhoto = { [weak self] data in self?.arrived(data) }
         CameraLog.add("Auto Ramp on")
@@ -101,6 +106,7 @@ final class AutoRamp {
             let offset = ramp.offset
             ramp.start(with: reading, at: now)
             ramp.offset = offset
+            startISO = now.iso
             CameraLog.add("Auto Ramp: first photo, level \(Self.text(reading.level))")
             takeOver(at: now)
             return
@@ -161,7 +167,7 @@ final class AutoRamp {
     private func range(of camera: CameraModel) -> ExposureRamp.Range {
         .init(shutters: camera.options(.shutter).compactMap(CameraRecipe.seconds),
               isos: camera.options(.iso).compactMap { Double($0) },
-              maxShutter: ExposureRamp.maxShutter(interval: interval()), maxISO: maxISO)
+              maxShutter: ExposureRamp.maxShutter(interval: interval()), maxISO: isoCeiling)
     }
 
     /// Sends only what differs.

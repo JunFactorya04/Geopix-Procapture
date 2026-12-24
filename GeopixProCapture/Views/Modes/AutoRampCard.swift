@@ -110,7 +110,7 @@ struct AutoRampCard: View {
             Picker("Max ISO", selection: Binding(get: { rig.ramp.maxISO }, set: { rig.ramp.maxISO = $0 })) {
                 ForEach(AutoRamp.isoChoices, id: \.self) { Text("Max ISO \(Int($0))").tag($0) }
             }
-        } label: { tile("ISO", camera.value(.iso), "max \(Int(rig.ramp.maxISO))") }
+        } label: { tile("ISO", camera.value(.iso), "max \(Int(rig.ramp.isoCeiling))") }
             .accessibilityLabel("ISO \(camera.value(.iso))")
     }
 

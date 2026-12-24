@@ -49,6 +49,7 @@ final class TimelapseRecipeTests: XCTestCase {
             guard case .seconds(let s) = preset.recipe.shutter else { continue }
             XCTAssertLessThanOrEqual(s, 30, "\(preset.name): the camera's own longest time")
             XCTAssertGreaterThanOrEqual((values["tp.int"] ?? 0) - s, s < 10 ? 1 : 3, preset.name)
+            XCTAssertLessThanOrEqual(s, ExposureRamp.maxShutter(interval: values["tp.int"] ?? 0), "\(preset.name): Auto Ramp keeps the preset's time")
         }
         XCTAssertFalse(TimelapsePreset.all.contains { $0.recipe.shutter == .bulb }, "no preset is long enough for Bulb")
     }

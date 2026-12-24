@@ -79,7 +79,7 @@ struct ExposureRamp {
 
     /// Longest shutter time that still leaves the camera time to store the photo.
     static func maxShutter(interval: Double) -> Double {
-        max(interval - min(max(interval * 0.25, 1), 4), interval * 0.4)
+        max(interval - min(max(interval * 0.25, 1), 3), interval * 0.4)
     }
 
     /// Photos to average: about 12 s of them, so a cloud or a car does not turn the exposure.
