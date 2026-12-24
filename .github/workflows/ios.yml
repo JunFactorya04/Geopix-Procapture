@@ -44,6 +44,9 @@ jobs:
             build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD" || true
           test -d build/Debug-iphonesimulator/GeopixProCapture.app
 
+      - name: Team invitations, keys and station template against a simulated router
+        run: bash TeamLab/check.sh
+
       - name: Box Bluetooth link against simulated CoreBluetooth
         run: python3 scripts/test_ble_link.py
 

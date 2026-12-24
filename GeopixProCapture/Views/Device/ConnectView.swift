@@ -217,6 +217,7 @@ struct JoinWiFiSheet: View {
 
 /// VisionKit live QR scanner.
 struct QRScannerView: View {
+    var prompt = "Point at the QR code on the box"
     let onFound: (String) -> Void
     let onCancel: () -> Void
 
@@ -225,7 +226,7 @@ struct QRScannerView: View {
             QRScannerRepresentable(onFound: onFound)
                 .ignoresSafeArea()
             HStack {
-                Text("Point at the QR code on the box")
+                Text(prompt)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .floatingGlass(in: Capsule())

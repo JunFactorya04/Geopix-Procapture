@@ -8,7 +8,7 @@ struct NetworkCard: View {
     @Environment(Navigator.self) private var nav
     /// Live View was tapped in the sheet: the tab changes once the sheet has closed.
     @State private var goLive = false
-    @State private var open = UserDefaults.standard.bool(forKey: "demoNetworkOpen")
+    @State private var open = UserDefaults.standard.bool(forKey: "demoNetworkOpen") || DemoMode.team != nil
     private let book = NetworkBook.shared
 
     var body: some View {
@@ -43,6 +43,7 @@ struct NetworkCard: View {
         .padding()
         .card()
         .onAppear { book.watch() }
+        .onChange(of: nav.teamLink, initial: true) { _, link in if link != nil { open = true } }
         .sheet(isPresented: $open, onDismiss: {
             guard goLive else { return }
             goLive = false
@@ -92,6 +93,10 @@ private struct NetworkRow: View {
 // MARK: - Sheet
 
 struct NetworkSheet: View {
+    @Environment(Navigator.self) private var nav
+    /// My cameras or Team.
+    @State private var team = DemoMode.team != nil
+    @State private var station = TeamStation()
     @Environment(CameraRig.self) private var rig
     @Environment(\.dismiss) private var dismiss
     /// Called just before the sheet closes to show Live View.
@@ -113,16 +118,22 @@ struct NetworkSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                networkSection
-                camerasSection
-                Section {
-                    NavigationLink { JoinNetworkView() } label: {
-                        row("Join another WiFi", "iOS asks before it switches")
-                    }
-                    if !book.saved.isEmpty {
-                        NavigationLink { SavedNetworksView() } label: {
-                            row("Saved networks", book.saved.map(\.title).joined(separator: ", "))
+            Group {
+                if team {
+                    TeamPanel(station: station, team: $team)
+                } else {
+                    List {
+                        networkSection
+                        camerasSection
+                        Section {
+                            NavigationLink { JoinNetworkView() } label: {
+                                row("Join another WiFi", "iOS asks before it switches")
+                            }
+                            if !book.saved.isEmpty {
+                                NavigationLink { SavedNetworksView() } label: {
+                                    row("Saved networks", book.saved.map(\.title).joined(separator: ", "))
+                                }
+                            }
                         }
                     }
                 }
@@ -132,6 +143,14 @@ struct NetworkSheet: View {
             .navigationTitle("Network")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("Network mode", selection: $team) {
+                        Text("My cameras").tag(false)
+                        Text("Team").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .alert("Name this network", isPresented: $renaming) {
@@ -144,11 +163,17 @@ struct NetworkSheet: View {
         }
         .onAppear {
             book.watch()
-            scanner.scan()
+            if nav.teamLink != nil { team = true }
+            else if !team { scanner.scan() }
+        }
+        .onChange(of: nav.teamLink) { _, link in if link != nil { team = true } }
+        .onChange(of: team) { _, active in
+            if active { scanner.stop() }
+            else { book.refresh(); scanner.scan() }
         }
         .onDisappear { scanner.stop() }
-        .onChange(of: book.current?.address) { _, _ in scanner.scan() }
-        .onChange(of: scanner.found) { _, found in rig.autoConnect(found) }
+        .onChange(of: book.current?.address) { _, _ in if !team { scanner.scan() } }
+        .onChange(of: scanner.found) { _, found in if !team { rig.autoConnect(found) } }
     }
 
     @ViewBuilder
@@ -349,7 +374,7 @@ private struct CheckStrip: View {
 // MARK: - Join and saved networks
 
 /// Joins a WiFi the user types. iOS shows its own question; the password is handed to iOS and dropped.
-private struct JoinNetworkView: View {
+struct JoinNetworkView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var ssid = ""
     @State private var password = ""
