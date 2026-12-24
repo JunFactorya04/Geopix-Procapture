@@ -89,6 +89,11 @@ final class DemoBox {
             a.tpCount = 87
             a.tpStart = Date().addingTimeInterval(-87 * 5)
             a.tpNext = Date().addingTimeInterval(3.2)
+            // `-demoIdle`: that mode is open but not started.
+            if ProcessInfo.processInfo.arguments.contains("-demoIdle") {
+                a.run = false
+                a.tpCount = 0
+            }
         }
         if ProcessInfo.processInfo.arguments.contains("-triggerFleet") {
             b.run = false

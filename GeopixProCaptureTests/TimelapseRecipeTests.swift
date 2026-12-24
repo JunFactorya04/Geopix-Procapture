@@ -46,9 +46,12 @@ final class TimelapseRecipeTests: XCTestCase {
         for preset in TimelapsePreset.all {
             let values = Dictionary(uniqueKeysWithValues: preset.values)
             XCTAssertEqual(values["tp.bulb"] == 1, preset.recipe.shutter == .bulb, preset.name)
-            if case .seconds(let s) = preset.recipe.shutter { XCTAssertLessThan(s, values["tp.int"] ?? 0, preset.name) }
+            guard case .seconds(let s) = preset.recipe.shutter else { continue }
+            XCTAssertLessThanOrEqual(s, 30, "\(preset.name): the camera's own longest time")
+            XCTAssertGreaterThanOrEqual((values["tp.int"] ?? 0) - s, s < 10 ? 1 : 3, preset.name)
+            XCTAssertLessThanOrEqual(s, ExposureRamp.maxShutter(interval: values["tp.int"] ?? 0), "\(preset.name): Auto Ramp keeps the preset's time")
         }
-        XCTAssertEqual(TimelapsePreset.all.first { $0.name.hasPrefix("Milky Way") }?.values.first { $0.0 == "tp.exp" }?.1, 12)
+        XCTAssertFalse(TimelapsePreset.all.contains { $0.recipe.shutter == .bulb }, "no preset is long enough for Bulb")
     }
 
     func testHiddenValuesAreSentOnlyWhenTheyDiffer() {
@@ -75,6 +78,6 @@ final class TimelapseRecipeTests: XCTestCase {
         }
         XCTAssertEqual(model.value(.iso), "6400")
         XCTAssertEqual(model.value(.aperture), "f/2.8")
-        XCTAssertEqual(runner.state, .done("Sony α7 IV: f/2.8 · ISO 6400. Set by hand: Bulb", complete: false))
+        XCTAssertEqual(runner.state, .done("Sony α7 IV: M · f/2.8 · ISO 6400. Set by hand: Bulb", complete: false))
     }
 }

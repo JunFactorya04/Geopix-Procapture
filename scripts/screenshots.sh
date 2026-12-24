@@ -46,6 +46,8 @@ shot 04_trail            light control   tl     "TRAIL MODE"
 shot 05_multi_box        light control   mb     "MULTI BOX"
 shot 06_timelapse        light control   tp     "TIMELAPSE"
 shot 06b_timelapse_camera light control  tp     "TIMELAPSE" -demoCamera sony
+shot 06c_timelapse_ramp   light control  tp     "TIMELAPSE" -demoCamera sony -demoRamp YES
+shot 06d_timelapse_ramp_dark dark control tp    "TIMELAPSE" -demoCamera sony -demoRamp YES
 shot 07_trigger          light control   tr     "AUTO SHOOT"
 # One box with three cameras (mcV 1), and one camera on each of three boxes.
 shot 07b_trigger_multicam      light control tr "AUTO SHOOT" -multiCam
@@ -86,6 +88,7 @@ shot 22_live_video           light live ""  "AUTO SHOOT" -demoCamera sony -demoV
 shot 22b_live_video_lut      light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -live.lut.look Euro_Film -live.lut.level 70
 shot 22c_live_video_format   dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo FORMAT
 shot 22d_live_video_full     dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -demoFullScreen YES -live.lut.look Euro_Film -live.lut.level 70
+shot 06e_star_focus       light control  tp     "TIMELAPSE" -demoCamera sony -demoIdle -demoStars YES
 shot 23_live_fullscreen      dark  live ""  "AUTO SHOOT" -demoCamera sony -demoFullScreen YES
 shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFullScreen YES
 shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A

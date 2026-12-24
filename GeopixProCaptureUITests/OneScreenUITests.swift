@@ -21,6 +21,18 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertLessThanOrEqual(over, 0, "\(name) is \(over) pt under the tab bar")
     }
 
+    /// The page slides in and rows move up as they load: a tap aimed at a moving row lands beside it.
+    @MainActor
+    private func settle(_ element: XCUIElement) {
+        var last = CGRect.null, still = 0
+        for _ in 0..<40 where still < 3 {
+            let now = element.frame
+            still = now == last ? still + 1 : 0
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
     @MainActor
     func testTriggerFits() {
         let app = launch("tr", "AUTO SHOOT", "-multiCam")
@@ -36,13 +48,65 @@ final class OneScreenUITests: XCTestCase {
         let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
         XCTAssertTrue(app.staticTexts["Video FPS"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Half Press G1"].exists)
-        let milky = app.buttons["Milky Way 12 s"]
+        let milky = app.buttons["Milky Way 13 s"]
         XCTAssertTrue(milky.waitForExistence(timeout: 5))
         for _ in 0..<3 where !milky.isHittable { app.buttons["Clouds 3 s"].swipeLeft() }
         milky.tap()
-        assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
+        assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode")
+        XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 5), "the camera times 13 s itself, no Bulb")
         let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ISO 6400'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 15), "the camera took the preset")
+    }
+
+    /// Off it is one row; on it opens the exposure card, still without scrolling, and turns Bulb off.
+    @MainActor
+    func testAutoRampOpensAndFits() {
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
+        let toggle = app.buttons["Auto Ramp"]
+        // A switch's own control sits at the trailing edge.
+        let end = CGVector(dx: 0.9, dy: 0.5)
+        let bulb = app.switches["Bulb Mode"]
+        // The settings are disabled until the box answers; a tap before that is lost.
+        let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: bulb)
+        wait(for: [ready], timeout: 15)
+        settle(bulb)
+        bulb.coordinate(withNormalizedOffset: end).tap()
+        assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
+        XCTAssertFalse(app.buttons["Brighter"].exists)
+        toggle.tap()
+        XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 8), "Bulb goes off")
+        let brighter = app.buttons["Brighter"]
+        assertAboveTabBar(brighter, in: app, "Brighter")
+        assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
+        let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
+        wait(for: [counted], timeout: 20)
+        XCTAssertFalse(app.buttons["Star Focus"].isEnabled, "no test photos while the light is followed")
+    }
+
+    /// Star Focus finds the star, focuses on it and checks a test photo, on one screen.
+    @MainActor
+    func testStarFocus() {
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony", "-demoIdle")
+        let open = app.buttons["Star Focus"]
+        let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: open)
+        wait(for: [ready], timeout: 15)
+        open.tap()
+        let auto = app.buttons["Auto focus"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Check photo"].isHittable)
+        auto.tap()
+        XCTAssertTrue(app.staticTexts["In focus"].waitForExistence(timeout: 90))
+        app.buttons["Check photo"].tap()
+        XCTAssertTrue(app.staticTexts["Sharp, round stars"].waitForExistence(timeout: 60))
+    }
+
+    /// The live picture is shown whole, in the camera's 3:2, not cropped to the room on the page.
+    @MainActor
+    func testPhotoLivePictureIsNotCropped() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony")
+        let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live view. Focus'")).firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 15))
+        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: 0.05)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.

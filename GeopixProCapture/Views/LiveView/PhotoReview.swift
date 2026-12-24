@@ -617,7 +617,7 @@ private struct CardBrowser: View {
         Task {
             defer { opening = nil }
             guard let data = try? await camera.cardImage(file, thumbnail: false) else { return }
-            camera.received(photo: data, name: file.name)
+            camera.received(photo: data, name: file.name, fresh: false)
             if let photo = camera.photos.last { onOpen(photo) }
         }
     }

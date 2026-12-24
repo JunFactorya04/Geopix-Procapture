@@ -256,14 +256,20 @@ final class SonyPTPTransport: CameraTransport {
         guard let model else { return }
         for setting in CameraModel.Setting.allCases {
             guard let code = SonyPTP.code(for: setting), news.contains(code), let p = props[code] else { continue }
-            let ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
+            var ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
+            // While the dial decides, the camera may list only its own mode: the app can take over.
+            if setting == .mode, props[SonyPropCode.priority] != nil { ability = SonyPTP.programs.map(\.1) }
+            if setting == .drive || setting == .mode, news.count > 100 {
+                CameraLog.add("Sony \(setting.rawValue): \(String(p.current, radix: 16)) of [" + p.enumeration.map { String($0, radix: 16) }.joined(separator: " ")
+                              + "], \(p.writable ? "can" : "can't") be set")
+            }
             model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
         }
         if news.contains(SonyPropCode.exposureProgram), let program = props[SonyPropCode.exposureProgram]?.current {
             // Movie exposure modes are 0x8050…0x8059 (dial on the movie position). In Photo the
             // MOVIE button (REC below) still records on the supported bodies, so the dial need not
             // move: only report movie, never "turn the dial".
-            model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
+            model.cameraInMovieMode = (0x8050...0x805F).contains(program & 0xFFFF) ? true : nil
         }
         if CameraModel.MovieSetting.allCases.contains(where: { news.contains(SonyMovie.code($0)) }) {
             let movie = SonyMovie.read(props)
@@ -282,12 +288,26 @@ final class SonyPTPTransport: CameraTransport {
     }
 
     func set(_ setting: CameraModel.Setting, value: String) {
-        guard let code = SonyPTP.code(for: setting), let raw = SonyPTP.parse(setting, value) else { return }
+        guard let code = SonyPTP.code(for: setting), let raw = SonyPTP.raw(setting, value, in: props[code]) else { return }
         let type = props[code]?.dataType ?? SonyPTP.defaultType(for: setting)
         let payload = SonyPTP.encode(raw, type: type)
         let client = client
-        Task { _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp") }
-        propsDue = Date().addingTimeInterval(0.6) // shows the camera's value again if it refused
+        // The mode dial wins until the camera gives the app priority. It lasts until the link ends.
+        let priority = setting == .mode ? props[SonyPropCode.priority].flatMap { $0.current == 0 ? $0 : nil } : nil
+        propsDue = Date().addingTimeInterval(priority == nil ? 0.6 : 1.5) // shows the camera's value again if it refused
+        Task { [weak self] in
+            if let priority {
+                let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.priority)],
+                                                      dataOut: SonyPTP.encode(1, type: priority.dataType), name: "Priority")
+                CameraLog.add("Sony: app instead of the mode dial, \(r?.ok == true ? "accepted" : "refused")")
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp")
+            if setting == .mode {
+                CameraLog.add("Sony mode \(value) (\(String(raw, radix: 16))): \(r?.ok == true ? "accepted" : "refused")")
+                self?.propsDue = Date().addingTimeInterval(0.6)
+            }
+        }
     }
 
     func setMovie(_ setting: CameraModel.MovieSetting, value: String) {
@@ -364,6 +384,26 @@ final class SonyPTPTransport: CameraTransport {
             }
             self?.focusRunning = false
         }
+    }
+
+    // MARK: Star Focus
+
+    func focusDrive(strength: Int, count: Int) async {
+        let value = SonyPTP.encode(Int64(count < 0 ? -strength : strength), type: 0x0003)
+        for _ in 0..<abs(count) {
+            guard !Task.isCancelled else { return }
+            _ = try? await client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.nearFar)], dataOut: value, name: "NearFar")
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+    }
+
+    func magnify(at point: CGPoint?) async -> Bool {
+        guard let prop = props[SonyPropCode.focusMagnifier],
+              let value = SonyMagnifier.value(at: point, offered: prop.enumeration) else { return false }
+        let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.focusMagnifier)],
+                                              dataOut: SonyPTP.encode(value, type: prop.dataType), name: "FocusMagnifier")
+        CameraLog.add("Sony magnifier \(SonyMagnifier.ratio(value)) of \(prop.enumeration.map(SonyMagnifier.ratio)): \(r?.ok == true ? "OK" : "refused")")
+        return r?.ok == true
     }
 
     // MARK: Touch AF
@@ -528,12 +568,14 @@ enum SonyPropCode {
     static let iso: UInt16 = 0xD21E
     static let halfPress: UInt16 = 0xD2C1   // S1: 2 = down, 1 = up
     static let shutter: UInt16 = 0xD2C2     // S2: 2 = down, 1 = up
+    static let priority: UInt16 = 0xD25A       // who decides the mode: 0 = the camera's dial, 1 = the app
     static let nearFar: UInt16 = 0xD2D1     // MF drive, signed steps (negative = near)
     static let objectInMemory: UInt16 = 0xD215 // > 0x8000 while shots wait for the remote
     static let driveMode: UInt16 = 0x5013      // still capture mode (single, continuous, timer)
     static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
     static let focusArea: UInt16 = 0xD22C      // Wide, Zone, Center, Flexible Spot S/M/L, …
     static let focusFound: UInt16 = 0xD213     // focus state, see SonyPTPTransport.focusSettled
+    static let focusMagnifier: UInt16 = 0xD254 // u64: ratio × 10 << 32 | x << 16 | y, on the 640 × 480 grid
     static let liveViewURL: UInt16 = 0xD278    // text: address of the live-view stream
     static let liveViewQuality: UInt16 = 0xD26A // 1 = low (smaller pictures), 2 = high
     static let afAreaPosition: UInt16 = 0xD2DC // touch AF: x << 16 | y on a 640 × 480 grid
@@ -550,6 +592,19 @@ struct SonyProp: Equatable {
     var writable = false
     /// Value of a text property.
     var text: String?
+}
+
+/// The focus magnifier's value: how much, and where.
+enum SonyMagnifier {
+    static func ratio(_ value: Int64) -> Double { Double(value >> 32) / 10 }
+
+    /// The strongest magnification on offer at a unit point, or the "off" value for nil.
+    static func value(at point: CGPoint?, offered: [Int64]) -> Int64? {
+        let ratios = offered.map { $0 >> 32 }
+        guard let point else { return ratios.contains(0) ? 0 : ratios.min().map { $0 << 32 } }
+        guard let most = ratios.max(), most > 10 else { return nil }
+        return most << 32 | Int64(TouchAF.sonyValue(point))
+    }
 }
 
 /// Live-view timing: how long to wait before asking for the next picture, and a log line that tells
@@ -781,10 +836,20 @@ enum SonyPTP {
         case .wb:
             return whiteBalance.first { $0.0 == v }?.1
         case .mode:
-            return programs.first { $0.0 == v }?.1
+            return programs.first { $0.0 == v & 0xFFFF }?.1
         case .drive:
-            return drives.first { $0.0 == v }?.1
+            return drives.first { $0.0 == v & 0xFFFF }?.1
         }
+    }
+
+    /// The value to send for a label: the camera's own one from its list when it has it. Newer bodies
+    /// (A7 IV) put a group number in the high half of the mode and drive values, e.g. 0x18012 for Cont. Lo.
+    static func raw(_ s: CameraModel.Setting, _ text: String, in prop: SonyProp?) -> Int64? {
+        if let own = prop?.enumeration.first(where: { format(s, $0) == text }) { return own }
+        guard let plain = parse(s, text) else { return nil }
+        // Not in its list: the same grouping, M 1, P 0x10002, A 0x20003, S 0x30004.
+        if s == .mode, let type = prop?.dataType, size(of: type) == 4 { return (plain - 1) << 16 | plain }
+        return plain
     }
 
     /// Label → camera value (inverse of `format`).

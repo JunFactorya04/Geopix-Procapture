@@ -58,6 +58,8 @@ struct CameraConsole: View {
                                onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil,
                                fill: true)
                         .frame(maxHeight: .infinity)
+                        // As wide as the phone: the whole picture shows, so its width sets its size.
+                        .padding(.horizontal, -13)
                     if camera.captureMode == .video { LUTStrip() }
                     HStack(spacing: 5) {
                         SettingCells(dial: $dial).frame(maxWidth: .infinity)

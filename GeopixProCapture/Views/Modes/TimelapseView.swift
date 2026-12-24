@@ -31,6 +31,7 @@ struct TimelapseSections: View {
                         ForEach(TimelapsePreset.all) { preset in
                             Button(preset.name) {
                                 for (k, v) in ModeDefaults.changes(preset.values, from: box.cfg) { store.set(k, v) }
+                                rig.ramp.stop()
                                 cameraSetup.apply(preset.recipe, to: cameras)
                                 store.showToast("Preset: \(preset.name)")
                             }
@@ -40,7 +41,7 @@ struct TimelapseSections: View {
                     }
                 }
                 .scrollClipDisabled()
-                cameraLine
+                if !rig.ramp.isOn { cameraLine }
             }
             .padding(12)
             .card()
@@ -58,13 +59,15 @@ struct TimelapseSections: View {
         } else {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
+
+        Section { AutoRampCard(presetRunning: cameraSetup.isWorking).plainListRow() }
     }
 
     private var cameras: [(name: String, model: CameraModel)] {
         rig.slots.filter { $0.model.connection == .connected }.map { ($0.title, $0.model) }
     }
 
-    /// What the presets do to the camera; always two lines high so the page does not move.
+    /// What the presets do to the camera; one line, two only with more cameras.
     private var cameraLine: some View {
         let (text, color): (String, Color) = {
             switch cameraSetup.state {
@@ -72,14 +75,14 @@ struct TimelapseSections: View {
             case .done(let text, let complete): return (text, complete ? .green : .orange)
             case .idle:
                 let names = cameras.map(\.name)
-                return (names.isEmpty ? "Connect a camera in Live View and a preset also sets its ISO, aperture and shutter."
+                return (names.isEmpty ? "Connect a camera and presets set it too."
                         : "Presets also set " + names.joined(separator: ", ") + ".", .secondary)
             }
         }()
         return Text(text)
             .font(.caption)
             .foregroundStyle(color)
-            .lineLimit(2, reservesSpace: true)
+            .lineLimit(1...2)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("cameraSetup")

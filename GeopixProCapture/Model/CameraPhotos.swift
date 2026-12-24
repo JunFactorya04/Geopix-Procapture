@@ -21,6 +21,12 @@ struct CameraPhoto: Identifiable, Equatable {
 
 /// Card browsing and image download; transports without it keep the defaults.
 extension CameraTransport {
+    func focusDrive(strength: Int, count: Int) async {
+        focusMove(steps: strength * count)
+        // One command carries up to 7 fine steps and takes about 0.1 s.
+        try? await Task.sleep(for: .milliseconds(150 + abs(strength * count) / 7 * 120))
+    }
+    func magnify(at point: CGPoint?) async -> Bool { false }
     func setMovieMode(_ on: Bool) {}
     func setSmoothLiveView(_ on: Bool) {}
     func record(_ start: Bool) {}
@@ -36,6 +42,9 @@ extension CameraTransport {
 
 extension CameraModel {
     static let keptPhotos = 60
+
+    func focusDrive(strength: Int, count: Int) async { await transport?.focusDrive(strength: strength, count: count) }
+    func magnify(at point: CGPoint?) async -> Bool { await transport?.magnify(at: point) ?? false }
 
     /// Reads `connection` so views refresh when a camera connects or drops.
     var canBrowseCard: Bool { connection == .connected && (transport?.canBrowseCard ?? false) }
@@ -68,9 +77,11 @@ extension CameraModel {
 
     /// Called by a transport when a just-taken photo arrived. It stays in memory for review; it goes
     /// into the Media library only when the person picks it there (Media › Import › New shots).
-    func received(photo data: Data, name: String) {
+    /// `fresh` = just taken, not fetched from the card.
+    func received(photo data: Data, name: String, fresh: Bool = true) {
         guard let photo = CameraPhoto(data: data, name: name) else { return }
         photos.append(photo)
+        if fresh { onPhoto?(data) }
         shotHint = nil
         if photos.count > Self.keptPhotos { photos.removeFirst(photos.count - Self.keptPhotos) }
     }
