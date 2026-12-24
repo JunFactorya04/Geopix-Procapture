@@ -110,6 +110,10 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
         reveal(group, alongside: app.buttons["Geopix looks"])
         group.tap()
+        // An earlier run on this simulator may have left the look on the photo.
+        let original = app.buttons["Original"]
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        original.tap()
         let look = app.buttons["Classic Chrome · X-E5"]
         reveal(look, alongside: app.buttons["Original"])
         XCTAssertTrue(look.waitForExistence(timeout: 5))
