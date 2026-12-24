@@ -40,9 +40,11 @@ final class PhotoEditTests: XCTestCase {
 
     func testCameraLooksAreAllBundled() throws {
         XCTAssertEqual(CameraLooks.all.count, 166)
-        XCTAssertEqual(CameraLooks.groups.count, 11)
+        XCTAssertEqual(CameraLooks.groups, ["Portrait", "Landscape", "Everyday", "Street", "Cinema", "Vintage", "Soft", "B&W", "Creative"])
         XCTAssertEqual(Set(CameraLooks.all.map(\.name)).count, 166, "every look has its own name")
         for look in CameraLooks.all {
+            XCTAssertEqual(Set(CameraLooks.variants(look).map(\.group)).count, 1, "\(look.name) sits with its variants")
+            XCTAssertEqual(Set(CameraLooks.variants(look).map(\.variant)).count, CameraLooks.variants(look).count)
             XCTAssertTrue(look.mean > 0 && look.mean < look.p95, "\(look.name) has its ΔE00")
             let cube = try XCTUnwrap(CameraLooks.cube(look), look.name)
             XCTAssertEqual(cube.size, 25)

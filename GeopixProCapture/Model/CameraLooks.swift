@@ -4,15 +4,20 @@ import Foundation
 struct CameraLook: Codable, Identifiable, Hashable, Sendable {
     /// "cam:" and the source file's name; this is what a recipe stores.
     let id: String
-    /// Short name under the picture, inside its group.
+    /// The film or style, one picture in the app, and which of its variants this is ("" = the only one).
     let title: String
+    let variant: String
+    let brand: String
     let name: String
+    /// What the look is for: Portrait, Landscape, Street...
     let group: String
     /// ΔE00 of the source file against the look it copies, as its author measured it (mean, 95th percentile).
     let mean: Double
     let p95: Double
     let offset: Int
     let length: Int
+
+    var family: String { brand + "/" + title }
 }
 
 enum CameraLooks {
@@ -26,9 +31,13 @@ enum CameraLooks {
     /// Group names in the order of the index.
     static let groups: [String] = all.reduce(into: []) { if $0.last != $1.group { $0.append($1.group) } }
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    private static let families = Dictionary(grouping: all, by: \.family)
     private static let blob: Data = file("CameraLooks", "bin").flatMap { try? Data(contentsOf: $0, options: .alwaysMapped) } ?? Data()
 
     static func look(_ id: String?) -> CameraLook? { id.flatMap { byID[$0] } }
+
+    /// The look and its variants (Portra 400: B, NB, Linear...), in order.
+    static func variants(_ look: CameraLook) -> [CameraLook] { families[look.family] ?? [look] }
 
     static func cube(_ look: CameraLook) -> LUTCube? {
         guard look.offset >= 0, look.length > 0, look.offset + look.length <= blob.count else { return nil }

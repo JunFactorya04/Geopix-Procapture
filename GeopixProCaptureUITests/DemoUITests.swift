@@ -78,7 +78,7 @@ final class DemoUITests: XCTestCase {
         let edit = app.navigationBars.buttons["Edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has an Edit page")
         edit.tap()
-        let group = app.buttons["X-E5 looks"]
+        let group = app.buttons["Street looks"]
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
         group.tap()
         let look = app.buttons["Classic Chrome · X-E5"]

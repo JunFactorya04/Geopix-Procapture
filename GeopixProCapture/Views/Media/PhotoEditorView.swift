@@ -38,6 +38,7 @@ struct PhotoEditorView: View {
     /// Looks whose picture shows the photo as it is loaded now; the others are drawn again when needed.
     @State private var currentThumbs: Set<String> = []
     @State private var explainFit = false
+    @State private var showGrid = false
     /// What the library holds for this photo (embedded editor); nil until the photo's recipe is read.
     @State private var kept: PhotoRecipe?
     @State private var hadEdit = false
@@ -92,7 +93,8 @@ struct PhotoEditorView: View {
     private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .frame, .export] }
     private static let panelHeight: CGFloat = 236
 
-    var body: some View {
+    /// The screen itself; `body` adds what reacts to changes. In one expression the compiler gives up.
+    private var screen: some View {
         VStack(spacing: 0) {
             if !embedded { topBar }
             stage
@@ -125,13 +127,19 @@ struct PhotoEditorView: View {
         }
         .background(Color(.systemGroupedBackground))
         .toolbar { if embedded { embeddedTools } }
-        .task { await start() }
         .onChange(of: lookGroup) { _, _ in Task { await renderThumbs() } }
+        // A variant that was not shown yet needs its picture too.
+        .onChange(of: recipe.look) { _, new in if new != nil { Task { await renderThumbs() } } }
         .alert("ΔE00", isPresented: $explainFit) {
             Button("OK") {}
         } message: {
             Text(fitText)
         }
+    }
+
+    var body: some View {
+        screen
+        .task { await start() }
         .onChange(of: options.frame) { _, new in
             new.save()
             renderFrame()
@@ -592,9 +600,12 @@ struct PhotoEditorView: View {
     private static let ownLooks = "Geopix"
     private static let favoriteLooks = "Favorites"
 
+    /// One look per film or style, so that a group stays short; the variant in use stands for its family.
     private var cameraLooks: [CameraLook] {
-        lookGroup == Self.favoriteLooks ? looks.favorites.compactMap { CameraLooks.look($0) }
-            : CameraLooks.all.filter { $0.group == lookGroup }
+        if lookGroup == Self.favoriteLooks { return looks.favorites.compactMap { CameraLooks.look($0) } }
+        let used = CameraLooks.look(recipe.look)
+        return CameraLooks.all.filter { $0.group == lookGroup && $0.id == CameraLooks.variants($0).first?.id }
+            .map { $0.family == used?.family ? used ?? $0 : $0 }
     }
 
     private var fitText: String {
@@ -606,24 +617,22 @@ struct PhotoEditorView: View {
 
     private var looksPanel: some View {
         VStack(spacing: 8) {
-            groupStrip
+            HStack(spacing: 0) {
+                Button { showGrid = true } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 40, height: 28)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show looks as a grid")
+                .padding(.leading, 12)
+                groupStrip
+            }
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 8) {
-                        lookButton(id: "original", name: "Original", selected: recipe.look == nil) {
-                            commit { $0.look = nil }
-                        }
-                        .id("original")
-                        if lookGroup == Self.ownLooks { ownLookButtons } else {
-                            ForEach(cameraLooks) { cameraLookButton($0) }
-                            if cameraLooks.isEmpty {
-                                Text("Touch and hold a look, then Add to Favorites.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
+                    LazyHStack(spacing: 8) { lookTiles }
+                        .padding(.horizontal, 12)
                 }
                 .onChange(of: lookGroup, initial: true) { _, _ in
                     let here = lookGroup == Self.ownLooks ? LookStore.builtIns.map(\.id) : cameraLooks.map(\.id)
@@ -634,58 +643,119 @@ struct PhotoEditorView: View {
                     }
                 }
             }
-            .frame(height: 92)
+            .frame(height: 106)
 
-            HStack(spacing: 12) {
-                Text("Strength")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Slider(value: Binding(get: { recipe.strength }, set: { v in
-                    if !dragging { push(); dragging = true }
-                    recipe.strength = (v * 20).rounded() / 20
-                }), in: 0...1) { editing in
-                    if !editing { dragging = false }
-                }
-                .disabled(recipe.look == nil)
-                .accessibilityLabel("Look strength")
-                Text(EditControl.strength.text(recipe.strength))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .frame(width: 34, alignment: .trailing)
-                // Always there, so the slider keeps its width.
-                Button { explainFit = true } label: { Image(systemName: "info.circle") }
-                    .opacity(CameraLooks.look(recipe.look) == nil ? 0 : 1)
-                    .disabled(CameraLooks.look(recipe.look) == nil)
-                    .accessibilityLabel("About ΔE00")
-            }
-            .frame(height: 32)
-            .padding(.horizontal, 16)
-            .opacity(recipe.look == nil ? 0.4 : 1)
-
-            HStack(spacing: 10) {
-                Button {
-                    presetName = looks.name(of: recipe.look)
-                    naming = true
-                } label: {
-                    Label("Save as Preset", systemImage: "plus.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(recipe.isNeutral)
-                Button {
-                    commit { r in
-                        let raw = r.useRaw
-                        r = PhotoRecipe()
-                        r.useRaw = raw
-                    }
-                } label: {
-                    Label("Reset All", systemImage: "arrow.counterclockwise")
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(recipe.isNeutral)
-            }
-            .buttonStyle(.bordered)
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12)
+            strengthRow
+            presetRow
         }
+        .sheet(isPresented: $showGrid) { lookGrid }
+    }
+
+    @ViewBuilder
+    private var lookTiles: some View {
+        lookButton(id: "original", name: "Original", selected: recipe.look == nil) {
+            commit { $0.look = nil }
+        }
+        .id("original")
+        if lookGroup == Self.ownLooks {
+            ownLookButtons
+        } else {
+            ForEach(cameraLooks) { cameraLookButton($0) }
+            if cameraLooks.isEmpty {
+                Text("Touch and hold a look, then Add to Favorites.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// A whole group at a glance; the photo above stays visible and follows each tap.
+    private var lookGrid: some View {
+        VStack(spacing: 12) {
+            groupStrip
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 10) { lookTiles }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 20)
+            }
+        }
+        .padding(.top, 24)
+        .presentationDetents([.fraction(0.55), .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.55)))
+    }
+
+    /// Which variant of the film (B, NB, Linear, camera body). Same width as the word it replaces.
+    @ViewBuilder
+    private var variantMenu: some View {
+        if let look = CameraLooks.look(recipe.look), CameraLooks.variants(look).count > 1 {
+            Menu {
+                Picker("Variant", selection: Binding(get: { look.id }, set: { id in commit { $0.look = id } })) {
+                    ForEach(CameraLooks.variants(look)) { Text($0.variant).tag($0.id) }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(look.variant).lineLimit(1).minimumScaleFactor(0.6)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .accessibilityLabel("Variant \(look.variant)")
+        } else {
+            Text("Strength").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var strengthRow: some View {
+        HStack(spacing: 12) {
+            variantMenu.frame(width: 84, alignment: .leading)
+            Slider(value: Binding(get: { recipe.strength }, set: { v in
+                if !dragging { push(); dragging = true }
+                recipe.strength = (v * 20).rounded() / 20
+            }), in: 0...1) { editing in
+                if !editing { dragging = false }
+            }
+            .disabled(recipe.look == nil)
+            .accessibilityLabel("Look strength")
+            Text(EditControl.strength.text(recipe.strength))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .frame(width: 34, alignment: .trailing)
+            // Always there, so the slider keeps its width.
+            Button { explainFit = true } label: { Image(systemName: "info.circle") }
+                .opacity(CameraLooks.look(recipe.look) == nil ? 0 : 1)
+                .disabled(CameraLooks.look(recipe.look) == nil)
+                .accessibilityLabel("About ΔE00")
+        }
+        .frame(height: 32)
+        .padding(.horizontal, 16)
+        .opacity(recipe.look == nil ? 0.4 : 1)
+    }
+
+    private var presetRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                presetName = looks.name(of: recipe.look)
+                naming = true
+            } label: {
+                Label("Save as Preset", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(recipe.isNeutral)
+            Button {
+                commit { r in
+                    let raw = r.useRaw
+                    r = PhotoRecipe()
+                    r.useRaw = raw
+                }
+            } label: {
+                Label("Reset All", systemImage: "arrow.counterclockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(recipe.isNeutral)
+        }
+        .buttonStyle(.bordered)
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 12)
     }
 
     private var groupStrip: some View {
@@ -766,7 +836,8 @@ struct PhotoEditorView: View {
 
     private func cameraLookButton(_ look: CameraLook) -> some View {
         let marked = looks.favorites.contains(look.id)
-        return lookButton(id: look.id, name: look.title, label: look.name, badge: "ΔE \(String(format: "%.1f", look.mean))", selected: recipe.look == look.id) {
+        return lookButton(id: look.id, name: lookGroup == Self.favoriteLooks && !look.variant.isEmpty ? "\(look.title) \(look.variant)" : look.title,
+                          label: look.name, detail: look.brand, badge: "ΔE \(String(format: "%.1f", look.mean))", selected: recipe.look == look.id) {
             commit { $0.look = look.id; $0.strength = 1 }
         }
         .overlay(alignment: .topTrailing) {
@@ -788,7 +859,7 @@ struct PhotoEditorView: View {
         }
     }
 
-    private func lookButton(id: String, name: String, label: String? = nil, badge: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func lookButton(id: String, name: String, label: String? = nil, detail: String? = nil, badge: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Group {
@@ -818,6 +889,11 @@ struct PhotoEditorView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .frame(width: 76)
+                Text(detail ?? " ")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.top, -4)
             }
         }
         .buttonStyle(.plain)

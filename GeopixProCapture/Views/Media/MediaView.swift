@@ -53,7 +53,8 @@ struct MediaView: View {
         return out
     }
 
-    var body: some View {
+    /// Both pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
+    private var pages: some View {
         Group {
             switch page {
             case .library: grid
@@ -76,6 +77,10 @@ struct MediaView: View {
             }
             if page == .library { libraryTools }
         }
+    }
+
+    var body: some View {
+        pages
         .sheet(isPresented: $showImport) { MediaImportSheet() }
         .sheet(isPresented: $showInbox) {
             NavigationStack {
