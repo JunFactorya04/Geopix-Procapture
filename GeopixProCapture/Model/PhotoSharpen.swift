@@ -262,9 +262,11 @@ final class DeconvolutionKernel: CIImageProcessorKernel {
                                        masking: arguments?["masking"] as? Double ?? 0)
         // Core Image can ask for a border around the tile and stretches it over everything beyond; it has to
         // be clear, or it covers the tile beside it.
-        let tile = (arguments?["tile"] as? CIVector)?.cgRectValue ?? output.region
-        let columns = max(0, Int(tile.minX - output.region.minX))..<max(0, min(wide, Int(tile.maxX - output.region.minX)))
-        let rows = max(0, Int(output.region.maxY - tile.maxY))..<max(0, min(tall, Int(output.region.maxY - tile.minY)))
+        let region = output.region
+        let tile = ((arguments?["tile"] as? CIVector)?.cgRectValue ?? region).integral.intersection(region)
+        guard !tile.isEmpty else { return }
+        let columns = Int(tile.minX - region.minX)..<Int(tile.maxX - region.minX)
+        let rows = Int(region.maxY - tile.maxY)..<Int(region.maxY - tile.minY)
         for y in 0..<tall {
             let from = (input.baseAddress + (y + dy) * input.bytesPerRow).assumingMemoryBound(to: Float.self) + dx * 4
             let to = (output.baseAddress + y * output.bytesPerRow).assumingMemoryBound(to: Float.self)
