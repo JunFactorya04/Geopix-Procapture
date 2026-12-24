@@ -50,6 +50,13 @@ struct ExposureRamp {
     /// Errors under this are left alone. More than half a 1/3 stop step on a contrasty picture style,
     /// or the exposure would swing back and forth.
     static let tolerance = 0.3
+    /// Sunset and sunrise go one way: go on early in the direction of the last change (the correction then
+    /// lands as far on the other side), turn back only for a clear reason. Halves the back and forth that
+    /// clouds and headlights cause; tuned on simulated twilight at 2 to 29 s intervals.
+    static let toleranceOnward = 0.22
+    static let toleranceBack = 0.5
+    /// A photo this far off the last ones counts only when the next one agrees.
+    static let oddPhoto = 0.6
     static let step = 1.0 / 3
     /// Biggest move after one reading. Catching up after a lost link takes several photos on purpose.
     static let maxStep = 2.0 / 3
@@ -70,6 +77,9 @@ struct ExposureRamp {
     private var recent: [Double] = []
     private var skips = 0
     private var justChanged = false
+    /// Direction of the last change: +1 = more exposure, −1 = less, 0 = none yet.
+    private var trend = 0.0
+    private var odd: Double?
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         self = ExposureRamp()
@@ -107,18 +117,27 @@ struct ExposureRamp {
         justChanged = false
 
         let drop = min(max((camera.stops - referenceStops) * Self.nightDrop, -Self.maxNightDrop), Self.maxNightDrop)
-        recent.append(reading.level - (reference.level - drop + offset))
+        let off = reading.level - (reference.level - drop + offset)
+        // Headlights, a flash, someone in front of the lens: over by the next photo.
+        if abs(off - error) > Self.oddPhoto, odd.map({ abs($0 - off) > Self.oddPhoto }) ?? true {
+            odd = off
+            return .hold
+        }
+        odd = nil
+        recent.append(off)
         let wanted = Self.window(interval: interval)
         if recent.count > wanted { recent.removeFirst(recent.count - wanted) }
         error = recent.reduce(0, +) / Double(recent.count)
-        guard recent.count == wanted, abs(error) > Self.tolerance else { return .hold }
-
         let brighter = error < 0
+        let limit = trend == 0 ? Self.tolerance : (brighter == (trend > 0) ? Self.toleranceOnward : Self.toleranceBack)
+        guard recent.count == wanted, abs(error) > limit else { return .hold }
+
         if brighter, reading.clipped > reference.clipped + Self.clipRoom, offset <= 0 { return .hold }
-        let move = min(max(abs(error) * 0.7, Self.step), Self.maxStep)
+        let move = min(max(abs(error) * 0.8, Self.step), Self.maxStep)
         guard let next = Self.turn(camera, by: brighter ? move : -move, in: range) else { return .limit }
         // A camera set to 1/2 or whole stops: wait until the step helps more than it overshoots.
         guard abs(next.stops - camera.stops) < abs(error) * 1.8 else { return .hold }
+        trend = brighter ? 1 : -1
         return changed(to: next)
     }
 

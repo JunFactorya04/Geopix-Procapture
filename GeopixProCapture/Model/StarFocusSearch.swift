@@ -28,6 +28,9 @@ struct StarFocusSearch {
     private enum Stage { case start, sweep, verify }
 
     static let maxPoints = 40
+    /// Places without a star before the search goes to the lens's far end and starts from there.
+    static let maxMissed = 12
+    static let farOut = 60
 
     private(set) var points: [Point] = []
     /// Fitted best position and star size, for the curve on screen.
@@ -38,6 +41,7 @@ struct StarFocusSearch {
     private var back = 6
     private var restarts = 0
     private var missed = 0
+    private var triedFar = false
     /// Points since the step size last changed.
     private var flat = 0
     /// Where the current sweep began.
@@ -78,7 +82,21 @@ struct StarFocusSearch {
             missed += 1
             // Far out of focus a star fades into the sky: keep going, but not for ever.
             if !points.isEmpty, missed >= 2 { return bestIsBehind ? restart() : finish() }
-            return missed > 12 + 2 * back / stride ? .failed(.noStar) : go(stride)
+            if missed <= Self.maxMissed {
+                // Nothing here: look around in bigger and bigger steps.
+                if missed % 4 == 0, stride < 8 { stride *= 2 }
+                return go(stride)
+            }
+            guard !triedFar else { return .failed(.noStar) }
+            triedFar = true
+            stride = 2
+            return begin(at: home - Self.farOut)
+        }
+        // Found with big steps: go over this place again in small ones.
+        if points.isEmpty, stride > 1, missed > 0 {
+            let wide = stride
+            stride = 1
+            return begin(at: x - wide - 2)
         }
         missed = 0
         points.append(Point(x: x, hfd: hfd))
@@ -141,10 +159,13 @@ struct StarFocusSearch {
 
     private mutating func verify(_ hfd: Double?) -> Action {
         guard let best = points.map(\.hfd).min() else { return .failed(.noStar) }
-        if let hfd, hfd <= best * 1.25 { return .done(hfd: hfd) }
+        // The smallest of many noisy measurements is a lucky one: compare with the curve, and leave a
+        // third of a pixel for stars hardly bigger than one.
+        if let hfd, hfd <= max(best, fit?.hfd ?? 0) * 1.2 + 0.3 { return .done(hfd: hfd) }
         // Not where the curve said: something moved. Look once more around here.
         guard retries < 2 else { return .failed(.noMinimum) }
         retries += 1
+        stage = .sweep
         restarts = 0
         lastFirst = nil
         stride = max(stride / 2, 1)

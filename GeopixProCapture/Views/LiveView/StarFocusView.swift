@@ -127,7 +127,8 @@ struct StarFocusView: View {
             switch report.verdict {
             case .sharp: return ("Sharp, round stars", .green)
             case .soft: return ("Out of focus", .orange)
-            case .trailing: return ("Star trails: use a shorter time", .orange)
+            case .trailing:
+                return (focus.longest.map { "Star trails: \(max(1, Int($0))) s or less" } ?? "Star trails: use a shorter time", .orange)
             case .corners: return ("Sharp centre, soft corner", .yellow)
             case .noStars: return ("No stars in the photo", .orange)
             }

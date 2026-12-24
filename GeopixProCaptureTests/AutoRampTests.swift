@@ -66,11 +66,31 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(gap.end.stops, whole.end.stops, accuracy: 0.7)
     }
 
+    /// Headlights in one photo, then clouds that come and go: neither turns the exposure back and forth.
+    func testPassingLightsAndCloudsAreLeftAlone() {
+        let start = Exposure(shutter: 1.0 / 200, iso: 100)
+        XCTAssertEqual(run(from: start, minutes: 30, interval: 16) { (($0 * 60 / 16).rounded()).truncatingRemainder(dividingBy: 20) == 7 ? 6.5 : 5 }.end, start)
+        var ramp = ExposureRamp(), camera = start, last = 0.0, turns = 0
+        for n in 0..<1440 {
+            let minute = Double(n) * 5 / 60, light = sunset(minute) + 0.25 * sin(minute * 1.7)
+            let photo = ExposureRamp.Reading(level: light + camera.stops, clipped: 0, exposure: camera)
+            guard ramp.reference != nil else { ramp.start(with: photo, at: camera); continue }
+            if case .change(let next) = ramp.add(photo, camera: camera, range: range(), interval: 5) {
+                let move = next.stops - camera.stops
+                if move * last < 0 { turns += 1 }
+                last = move
+                camera = next
+            }
+        }
+        XCTAssertLessThanOrEqual(turns, 8, "one tolerance for both directions turned back 24 times here")
+    }
+
     func testStopsAtTheLimitAndAtBlownOutLight() {
         var ramp = ExposureRamp()
         let last = Exposure(shutter: 3.2, iso: 3200)
         ramp.start(with: .init(level: -3, clipped: 0.01), at: last)
         let dark = ExposureRamp.Reading(level: -5, clipped: 0.01, exposure: last)
+        XCTAssertEqual(ramp.add(dark, camera: last, range: range(), interval: 15), .hold, "one photo may be an accident")
         XCTAssertEqual(ramp.add(dark, camera: last, range: range(), interval: 15), .limit)
         let lamps = ExposureRamp.Reading(level: -5, clipped: 0.2, exposure: last)
         XCTAssertEqual(ramp.add(lamps, camera: last, range: range(maxISO: 6400), interval: 15), .hold)

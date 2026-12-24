@@ -111,6 +111,38 @@ final class StarFocusTests: XCTestCase {
         XCTAssertNil(search(Lens(position: 500), blurPerCommand: 1))
     }
 
+    /// Started so far out that no star shows, on either side.
+    func testFindsTheStarFromFarOut() throws {
+        for start in [-40.0, 45] {
+            let off = try XCTUnwrap(search(Lens(position: start), blurPerCommand: 0.8), "from \(start)")
+            XCTAssertLessThanOrEqual(off * 0.8, 1.7, "from \(start)")
+        }
+    }
+
+    /// The lens did not come back to the right place: the search looks again instead of giving up.
+    func testLooksAgainWhenTheReturnMissed() {
+        var search = StarFocusSearch(), place = 0, best = 0, bumped = false, done = false
+        var action = search.next(3)
+        for _ in 0..<120 {
+            guard case .move(let count) = action else { break }
+            place -= count
+            if let more = search.takeSecond() {
+                place -= more
+                if !bumped { best = place + 5; bumped = true }
+            }
+            action = search.next((2.5 * 2.5 + pow(Double(place - best), 2)).squareRoot())
+        }
+        if case .done(let hfd) = action { done = hfd < 3.4 }
+        XCTAssertTrue(bumped && done, "\(action)")
+    }
+
+    func testLongestTimeForRoundStars() throws {
+        // a7 IV, 24 mm f/2.8: 36 mm over 7008 pixels.
+        let seconds = try XCTUnwrap(StarTime.longest(aperture: 2.8, focal: 24, focal35: 24, pixelsAcross: 7008))
+        XCTAssertEqual(seconds, 10.5, accuracy: 0.1)
+        XCTAssertNil(StarTime.longest(aperture: 2.8, focal: 0, focal35: 0, pixelsAcross: 7008))
+    }
+
     func testSonyMagnifierValue() {
         let offered: [Int64] = [0, 10 << 32, 55 << 32, 110 << 32]
         XCTAssertEqual(SonyMagnifier.value(at: CGPoint(x: 0.5, y: 0.5), offered: offered), 110 << 32 | 320 << 16 | 240)

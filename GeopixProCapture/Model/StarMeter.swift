@@ -174,10 +174,33 @@ enum StarMeter {
                     angle: 0.5 * atan2(2 * xy, xx - yy), saturated: top > 0)
     }
 
+    /// Middle size of the brightest clean stars: steadier than one star, which may be blown out or a
+    /// close pair.
+    static func fieldSize(_ stars: [Star]) -> Double? {
+        let clean = stars.filter { !$0.saturated && $0.signal > 8 }
+        return median((clean.count >= 3 ? clean : stars).prefix(12).map(\.hfd))
+    }
+
     static func median(_ values: [Double]) -> Double? {
         guard !values.isEmpty else { return nil }
         let s = values.sorted()
         return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+}
+
+/// How long a star stays a dot on a camera that does not follow the sky.
+enum StarTime {
+    /// The NPF rule (F. Michaud): seconds from f-number, pixel size in µm and focal length in mm.
+    static func longest(aperture: Double, focal: Double, pixel: Double) -> Double? {
+        guard aperture > 0, focal > 0, pixel > 0 else { return nil }
+        return (35 * aperture + 30 * pixel) / focal
+    }
+
+    /// From what a photo says about itself; `focal35` is the focal length on a full-frame camera.
+    static func longest(aperture: Double, focal: Double, focal35: Double, pixelsAcross: Int) -> Double? {
+        guard focal > 0, pixelsAcross > 0 else { return nil }
+        let crop = focal35 > 0 ? focal35 / focal : 1
+        return longest(aperture: aperture, focal: focal, pixel: 36 / crop / Double(pixelsAcross) * 1000)
     }
 }
 

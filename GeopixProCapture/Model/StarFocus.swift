@@ -32,6 +32,8 @@ final class StarFocus {
     private(set) var usesPhotos = false
     private(set) var search: StarFocusSearch?
     private(set) var report: StarReport?
+    /// Longest exposure that keeps stars round with the lens of the checked photo, in seconds.
+    private(set) var longest: Double?
     /// Cut-outs of the report's sample stars.
     private(set) var samples: [StarReport.Place: CGImage] = [:]
 
@@ -225,7 +227,10 @@ final class StarFocus {
         let found = await find(in: grey)
         picture = grey
         star = found
-        return found?.hfd
+        guard target == nil else { return found?.hfd }
+        return await Task.detached(priority: .userInitiated) {
+            StarMeter.fieldSize(StarMeter.stars(in: grey, limit: 30, maxRadius: 40))
+        }.value ?? found?.hfd
     }
 
     private func setTestExposure() {
@@ -256,6 +261,7 @@ final class StarFocus {
         note = .none
         report = nil
         samples = [:]
+        longest = nil
         work = Task { [weak self] in
             await self?.runCheck()
             self?.phase = .ready
@@ -274,6 +280,7 @@ final class StarFocus {
             phase = .checking
             if let full = await fullPhoto(), let read = await Self.grey(full) {
                 grey = read
+                longest = Self.longest(full)
             } else {
                 note = .smallPhoto
                 grey = await Self.grey(small)
@@ -325,6 +332,16 @@ final class StarFocus {
         guard let file = shot.first(where: \.isJPEG) ?? shot.first(where: { !$0.isRaw }) ?? shot.first,
               let (url, _) = try? await camera.cardOriginal(file) else { return nil }
         return try? Data(contentsOf: url, options: .mappedIfSafe)
+    }
+
+    nonisolated private static func longest(_ data: Data) -> Double? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = all[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return nil }
+        func number(_ from: [CFString: Any], _ key: CFString) -> Double { (from[key] as? NSNumber)?.doubleValue ?? 0 }
+        let across = max(number(all, kCGImagePropertyPixelWidth), number(all, kCGImagePropertyPixelHeight))
+        return StarTime.longest(aperture: number(exif, kCGImagePropertyExifFNumber), focal: number(exif, kCGImagePropertyExifFocalLength),
+                                focal35: number(exif, kCGImagePropertyExifFocalLenIn35mmFilm), pixelsAcross: Int(across))
     }
 
     nonisolated private static func grey(_ data: Data) async -> GreyImage? {
