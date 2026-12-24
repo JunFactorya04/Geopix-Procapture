@@ -8,13 +8,18 @@ struct Viewfinder: View {
     @Environment(CameraModel.self) private var camera
     var badge: String? = nil
     var onReconnect: (() -> Void)? = nil
-    /// Take all the room the parent gives (picture cropped to fill) instead of a fixed 3:2 frame.
+    /// As large as the parent allows, in the picture's own shape, instead of a fixed 3:2 frame.
     var fill = false
     /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
     var minimal = false
 
-    /// Video framing: the console shows the whole picture instead of cropping it to the space.
-    private var wholeFrame: Bool { camera.captureMode == .video && !minimal && !camera.isDemo }
+    /// Width over height of the picture, so that all of it shows, as on the camera's screen. nil = all
+    /// the room (offline message).
+    private var shape: CGFloat? {
+        if camera.isOffline { return nil }
+        if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
+        return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -25,7 +30,7 @@ struct Viewfinder: View {
                         OfflineFeed(message: camera.lastError, onReconnect: onReconnect)
                     } else if !camera.isDemo {
                         if let frame = camera.frame {
-                            Image(uiImage: frame).resizable().aspectRatio(contentMode: wholeFrame ? .fit : .fill)
+                            Image(uiImage: frame).resizable().aspectRatio(contentMode: fill ? .fill : .fit)
                         } else {
                             ZStack {
                                 Color.black
@@ -48,12 +53,12 @@ struct Viewfinder: View {
                             Image(decorative: overlay, scale: 1)
                                 .resizable()
                                 .interpolation(.medium)
-                                .aspectRatio(contentMode: wholeFrame ? .fit : .fill)
+                                .aspectRatio(contentMode: fill ? .fill : .fit)
                                 .shadow(color: camera.peakingColor.color.opacity(0.6), radius: 1)
                         }
                     }
                     .frame(width: size.width, height: size.height)
-                    .background(wholeFrame ? Color.black : Color.clear)
+                    .background(Color.black)
                     .clipped()
                     .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
                     .animation(.smooth, value: camera.magnification)
@@ -107,13 +112,13 @@ struct Viewfinder: View {
                 SpatialTapGesture().onEnded { value in
                     camera.focusPoint = CGPoint(x: min(max(value.location.x / size.width, 0.05), 0.95),
                                                 y: min(max(value.location.y / size.height, 0.05), 0.95))
-                    // The camera's AF frame follows, on the picture itself (it may be cropped to fill).
+                    // The camera's AF frame follows, on the picture itself (a grid tile may show bars).
                     let imageSize = camera.isDemo ? CGSize(width: 3, height: 2) : (camera.frame?.size ?? CGSize(width: 3, height: 2))
-                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: true, fit: wholeFrame))
+                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: fill, fit: !fill))
                 }
             )
         }
-        .modifier(FrameShape(fill: fill))
+        .modifier(FrameShape(ratio: fill ? shape : 3 / 2))
         .clipShape(RoundedRectangle(cornerRadius: minimal ? 0 : 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -125,6 +130,7 @@ struct Viewfinder: View {
         // Offline the message and Reconnect must be reachable.
         .accessibilityElement(children: camera.isOffline ? .contain : .ignore)
         .accessibilityLabel(camera.isOffline ? "Camera offline" : "Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
+        .frame(maxWidth: fill ? .infinity : nil, maxHeight: fill ? .infinity : nil)
     }
 
     /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.
@@ -436,15 +442,15 @@ struct CopyLogButton: View {
     }
 }
 
-/// 3:2 frame, or (fill) whatever size the parent offers.
+/// A frame of the given shape, or (nil) whatever size the parent offers.
 private struct FrameShape: ViewModifier {
-    let fill: Bool
+    let ratio: CGFloat?
 
     func body(content: Content) -> some View {
-        if fill {
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        if let ratio {
+            content.aspectRatio(ratio, contentMode: .fit)
         } else {
-            content.aspectRatio(3 / 2, contentMode: .fit)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

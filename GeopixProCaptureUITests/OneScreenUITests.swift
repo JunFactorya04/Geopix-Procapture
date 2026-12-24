@@ -87,6 +87,15 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sharp, round stars"].waitForExistence(timeout: 60))
     }
 
+    /// The live picture is shown whole, in the camera's 3:2, not cropped to the room on the page.
+    @MainActor
+    func testPhotoLivePictureIsNotCropped() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony")
+        let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live view. Focus'")).firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 15))
+        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: 0.05)
+    }
+
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
     @MainActor
     func testLiveVideoFits() {
