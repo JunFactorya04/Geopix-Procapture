@@ -110,4 +110,7 @@ shot 46_media_edit            light media ""   "AUTO SHOOT" -demoMediaEdit YES -
 shot 46b_media_edit_kodak     dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoLook cam:PORTRA400-B
 shot 46c_media_edit_adjust    light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Adjust -demoLook cam:VN
 shot 46d_media_edit_mono      light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoLook cam:NGRAPH
+shot 47_media_edit_curve      dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Curve -demoLook cam:PORTRA400-B
+shot 47b_media_edit_grade     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Grade -demoLook cam:PORTRA400-B
+shot 47c_media_edit_mask      light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Mask -demoLook cam:PORTRA400-B
 shot 42_media_inbox_steps    dark  media ""   "AUTO SHOOT" -demoInbox YES -demoMediaImport YES -demoInboxSteps YES

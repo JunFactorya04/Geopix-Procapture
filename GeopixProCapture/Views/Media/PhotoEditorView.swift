@@ -5,13 +5,32 @@ import AVKit
 import CoreImage
 import UniformTypeIdentifiers
 
-/// The editor: the photo fills the top (before/after line to drag), one fixed-height panel below it
-/// (Looks, Adjust or Export), so it fits one screen without scrolling. Adjust works like the Live View
+/// The editor: the photo fills the top (before/after line to drag, pinch to zoom), one row with every
+/// tool and one panel below it, so it fits one screen without scrolling. A second tap on the open tool
+/// folds the panel away and gives its room to the photo. Adjust works like the Live View
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
 /// Done keeps the recipe, Export writes a new copy into the library. Inside Media › Edit there is no
 /// Cancel or Done: every change is kept as it is made, and Undo sits in the navigation bar.
 struct PhotoEditorView: View {
-    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", color = "Color", frame = "Frame", trim = "Trim", export = "Export" }
+    enum Tab: String, CaseIterable {
+        case looks = "Looks", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
+        case frame = "Frame", trim = "Trim", export = "Export"
+
+        var symbol: String {
+            switch self {
+            case .looks: return "camera.filters"
+            case .adjust: return "slider.horizontal.3"
+            case .color: return "paintpalette"
+            case .curve: return "point.topleft.down.to.point.bottomright.curvepath"
+            case .grade: return "circle.hexagongrid"
+            case .raw: return "camera.aperture"
+            case .mask: return "person.and.background.dotted"
+            case .frame: return "photo.artframe"
+            case .trim: return "scissors"
+            case .export: return "square.and.arrow.up"
+            }
+        }
+    }
 
     let shotID: MediaShot.ID
     private let embedded: Bool
@@ -90,40 +109,26 @@ struct PhotoEditorView: View {
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
-    private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .frame, .export] }
-    private static let panelHeight: CGFloat = 236
+    private var tabs: [Tab] {
+        if isVideo { return [.looks, .adjust, .color, .trim, .export] }
+        return [.looks, .adjust, .color, .curve, .grade] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
+    }
+    /// Tools that work on the picture itself: shown without its frame.
+    private var finePicture: Bool { [.curve, .grade, .raw, .mask].contains(tab) }
+    private var panelHeight: CGFloat { panelOpen ? (tab == .looks ? 186 : 236) : 0 }
 
     /// The screen itself; `body` adds what reacts to changes. In one expression the compiler gives up.
     private var screen: some View {
         VStack(spacing: 0) {
             if !embedded { topBar }
             stage
-            if pro && !isVideo {
-                Picker("Pro",selection:$tool) {
-                    ForEach(ProTool.allCases,id: \.self) { t in Text(t.rawValue).tag(t) }
-                }.pickerStyle(.segmented).padding(.horizontal,12).padding(.vertical,9)
-            } else {
-            Picker("Tool", selection: $tab) {
-                ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-            }
-            Group {
-                if pro && !isVideo { proPanel } else {
-                switch tab {
-                case .looks: looksPanel
-                case .adjust: adjustPanel
-                case .color: colorPanel
-                case .trim: trimPanel
-                case .frame: framePanel
-                case .export: if isVideo { videoExportPanel } else { exportPanel }
-                }
-            }
-            }
-            .frame(height: Self.panelHeight, alignment: .top)
+            toolRow
+            panel
+                .frame(height: panelHeight, alignment: .top)
+                .clipped()
+                .opacity(panelOpen ? 1 : 0)
+                .allowsHitTesting(panelOpen)
+                .accessibilityHidden(!panelOpen)
         }
         .background(Color(.systemGroupedBackground))
         .toolbar { if embedded { embeddedTools } }
@@ -135,6 +140,57 @@ struct PhotoEditorView: View {
         } message: {
             Text(fitText)
         }
+    }
+
+    private var toolRow: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.self) { t in
+                let on = tab == t
+                Button {
+                    withAnimation(.snappy) {
+                        if on { panelOpen.toggle() } else { tab = t; panelOpen = true }
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: t.symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
+                        Text(t.rawValue).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.rawValue)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityHint(on ? (panelOpen ? "Hides the panel" : "Shows the panel") : "")
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private var panel: some View {
+        switch tab {
+        case .looks: looksPanel
+        case .adjust: adjustPanel
+        case .color: colorPanel
+        case .curve: card { curvePanel }
+        case .grade: card { wheels }
+        case .raw: card { rawPanel }
+        case .mask: card { maskPanel }
+        case .trim: trimPanel
+        case .frame: framePanel
+        case .export: if isVideo { videoExportPanel } else { exportPanel }
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 6, content: content)
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 12)
     }
 
     var body: some View {
@@ -290,9 +346,8 @@ struct PhotoEditorView: View {
         .accessibilityLabel(recipe.useRaw ? "Developing from RAW" : "Developing from JPEG")
     }
 
-    private var stage: some View {
+    private var picture: some View {
         ZStack {
-            Color.black
             if isVideo, let player {
                 VideoPlayer(player: player)
                     .overlay(alignment: .topLeading) {
@@ -305,7 +360,7 @@ struct PhotoEditorView: View {
                                 .padding(8)
                         }
                     }
-            } else if !pro, options.frame.isActive, let framed {
+            } else if !finePicture, options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
                     .scaledToFit()
@@ -331,37 +386,86 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .overlay(alignment: .topTrailing) {
-            if !isVideo {
-                VStack(alignment:.trailing,spacing:6) {
-                    HStack {
-                        Button(pro ? "Close Pro" : "Pro") { pro.toggle(); if pro { compare = false } }
-                        Button { showGraph.toggle() } label: { Image(systemName:"chart.bar.xaxis") }
-                            .accessibilityLabel("RGB histogram")
-                        Menu {
-                            Button("Copy edits") { PhotoClipboard.shared.recipe = recipe; note = "Copied global edits" }
-                            Button("Paste edits") {
-                                if let copied = PhotoClipboard.shared.recipe {
-                                    commit { r in
-                                        let local = r.regions
-                                        r = copied.forPaste(raw:r.useRaw)
-                                        r.regions = local
-                                    }
-                                }
-                            }.disabled(PhotoClipboard.shared.recipe == nil)
-                        } label: { Image(systemName:"doc.on.doc") }
-                    }.buttonStyle(.bordered).tint(.white)
-                        .background(.black.opacity(0.6),in:Capsule())
-                    if showGraph && visibleMask == nil { histogram }
-                }.padding(6)
+    }
+
+    private var stage: some View {
+        ZStack {
+            Color.black
+            if isVideo {
+                picture
+            } else {
+                picture
+                    .scaleEffect(zoom * pinch, anchor: zoomAnchor)
+                    .simultaneousGesture(MagnifyGesture()
+                        .onChanged { g in
+                            if pinch == 1, zoom == 1 { zoomAnchor = g.startAnchor }
+                            pinch = min(5 / zoom, max(1 / zoom, g.magnification))
+                        }
+                        .onEnded { _ in zoom *= pinch; pinch = 1 })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        withAnimation(.snappy) {
+                            if zoom == 1 { zoomAnchor = .center }
+                            zoom = zoom > 1 ? 1 : 2
+                        }
+                    })
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .overlay(alignment: .topTrailing) {
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack {
+                    if !isVideo {
+                        Button { showGraph.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
+                            .accessibilityLabel("RGB histogram")
+                    }
+                    moreMenu
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .background(.black.opacity(0.6), in: Capsule())
+                if showGraph && !isVideo && visibleMask == nil { histogram }
+            }
+            .padding(6)
         }
     }
 
-    private enum ProTool: String, CaseIterable { case curve = "Curve", wheels = "Grade", raw = "RAW", mask = "Mask" }
-    @State private var pro = false
-    @State private var tool = ProTool.curve
+    private var moreMenu: some View {
+        Menu {
+            if !isVideo {
+                Button("Copy edits", systemImage: "doc.on.doc") {
+                    PhotoClipboard.shared.recipe = recipe
+                    note = "Copied global edits"
+                }
+                Button("Paste edits", systemImage: "doc.on.clipboard") {
+                    guard let copied = PhotoClipboard.shared.recipe else { return }
+                    commit { r in
+                        let local = r.regions
+                        r = copied.forPaste(raw: r.useRaw)
+                        r.regions = local
+                    }
+                }
+                .disabled(PhotoClipboard.shared.recipe == nil)
+                Divider()
+            }
+            Button("Save as Preset", systemImage: "plus.circle") {
+                presetName = looks.name(of: recipe.look)
+                naming = true
+            }
+            .disabled(recipe.isNeutral)
+            Button("Reset All", systemImage: "arrow.counterclockwise", role: .destructive) { resetAll() }
+                .disabled(recipe.isNeutral)
+        } label: {
+            Image(systemName: "ellipsis").frame(height: 20)
+        }
+        .accessibilityLabel("More")
+    }
+
+    @State private var panelOpen = true
+    @State private var zoom: CGFloat = 1
+    @State private var pinch: CGFloat = 1
+    @State private var zoomAnchor = UnitPoint.center
     @State private var channel = 0
     @State private var anchor: Int?
     @State private var wheel = "Midtone"
@@ -377,7 +481,7 @@ struct PhotoEditorView: View {
     @State private var nativeTint = 0.0
     @State private var nativeBoost = 0.0
     @State private var originalRAW: UIImage?
-    private var visibleMask: PhotoRegion? { pro && tool == .mask && showRegion ? region : nil }
+    private var visibleMask: PhotoRegion? { tab == .mask && showRegion ? region : nil }
 
     private func continuous(_ change: (inout PhotoRecipe) -> Void) {
         if !editingPro { push(); editingPro = true }
@@ -392,20 +496,6 @@ struct PhotoEditorView: View {
             Text(String(format: step < 1 ? "%.2f" : "%.0f", value))
                 .monospacedDigit().frame(width: 50,alignment: .trailing)
         }.font(.caption.bold())
-    }
-
-    private var proPanel: some View {
-        VStack(spacing: 6) {
-            switch tool {
-            case .curve: curvePanel
-            case .wheels: wheels
-            case .raw: rawPanel
-            case .mask: maskPanel
-            }
-        }
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal,12)
     }
 
     private var curveKey: String { ImportedColor.curveKeys[channel] }
@@ -646,7 +736,6 @@ struct PhotoEditorView: View {
             .frame(height: 106)
 
             strengthRow
-            presetRow
         }
         .sheet(isPresented: $showGrid) { lookGrid }
     }
@@ -731,31 +820,12 @@ struct PhotoEditorView: View {
         .opacity(recipe.look == nil ? 0.4 : 1)
     }
 
-    private var presetRow: some View {
-        HStack(spacing: 10) {
-            Button {
-                presetName = looks.name(of: recipe.look)
-                naming = true
-            } label: {
-                Label("Save as Preset", systemImage: "plus.circle")
-                    .frame(maxWidth: .infinity)
-            }
-            .disabled(recipe.isNeutral)
-            Button {
-                commit { r in
-                    let raw = r.useRaw
-                    r = PhotoRecipe()
-                    r.useRaw = raw
-                }
-            } label: {
-                Label("Reset All", systemImage: "arrow.counterclockwise")
-                    .frame(maxWidth: .infinity)
-            }
-            .disabled(recipe.isNeutral)
+    private func resetAll() {
+        commit { r in
+            let raw = r.useRaw
+            r = PhotoRecipe()
+            r.useRaw = raw
         }
-        .buttonStyle(.bordered)
-        .font(.subheadline.weight(.medium))
-        .padding(.horizontal, 12)
     }
 
     private var groupStrip: some View {

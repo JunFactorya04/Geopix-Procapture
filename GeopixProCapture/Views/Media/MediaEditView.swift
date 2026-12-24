@@ -53,8 +53,8 @@ struct MediaEditView: View {
             .onAppear { reader.scrollTo(selected, anchor: .center) }
             .onChange(of: selected) { _, new in withAnimation { reader.scrollTo(new, anchor: .center) } }
         }
-        .frame(height: 48)
-        .padding(.vertical, 5)
+        .frame(height: 42)
+        .padding(.vertical, 4)
     }
 }
 
@@ -69,7 +69,7 @@ private struct StripTile: View {
             .overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
             }
-            .frame(width: 48, height: 48)
+            .frame(width: 42, height: 42)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5))

@@ -86,6 +86,12 @@ final class DemoUITests: XCTestCase {
         look.tap()
         XCTAssertTrue(look.isSelected)
         XCTAssertTrue(app.buttons["Undo"].isEnabled)
+        app.buttons["Curve"].tap()
+        XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
+        app.buttons["Mask"].tap()
+        XCTAssertTrue(app.switches["Show mask"].waitForExistence(timeout: 5))
+        app.buttons["Looks"].tap()
+        XCTAssertTrue(look.waitForExistence(timeout: 5))
         let photos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit DSC'"))
         XCTAssertGreaterThan(photos.count, 1, "the strip lists the photos")
         let first = photos.matching(NSPredicate(format: "selected == YES")).firstMatch.label
