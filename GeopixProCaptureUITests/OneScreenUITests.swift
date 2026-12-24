@@ -70,7 +70,9 @@ final class OneScreenUITests: XCTestCase {
         let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: bulb)
         wait(for: [ready], timeout: 15)
         settle(bulb)
-        bulb.coordinate(withNormalizedOffset: end).tap()
+        // As long as a finger's tap. The 50 ms of tap() is lost now and then on this busy page in the
+        // simulator (26 of 288 measured; presses of 0.12 s: 0 of 48).
+        bulb.coordinate(withNormalizedOffset: end).press(forDuration: 0.12)
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         XCTAssertFalse(app.buttons["Brighter"].exists)
         toggle.tap()
