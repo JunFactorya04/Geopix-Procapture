@@ -55,7 +55,7 @@ struct MediaView: View {
 
     /// Both pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
     private var pages: some View {
-        Group {
+        SwiftUI.Group {
             switch page {
             case .library: grid
             case .edit: MediaEditView(current: $editing, tab: demoTab) { showImport = true }
