@@ -13,7 +13,7 @@ struct AutoRampCard: View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "sun.horizon.fill")
-                    .symbolRenderingMode(.multicolor)
+                    .foregroundStyle(.orange)
                     .frame(width: 26)
                 Text("Auto Ramp").fixedSize()
                 Spacer(minLength: 4)

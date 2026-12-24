@@ -54,7 +54,9 @@ final class OneScreenUITests: XCTestCase {
         // A switch's own control sits at the trailing edge.
         let end = CGVector(dx: 0.9, dy: 0.5)
         let bulb = app.switches["Bulb Mode"]
-        XCTAssertTrue(bulb.waitForExistence(timeout: 8))
+        // The settings are disabled until the box answers; a tap before that is lost.
+        let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: bulb)
+        wait(for: [ready], timeout: 15)
         bulb.coordinate(withNormalizedOffset: end).tap()
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         XCTAssertFalse(app.buttons["Brighter"].exists)
