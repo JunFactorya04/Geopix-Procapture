@@ -33,7 +33,8 @@ final class TimelapseSession: Identifiable {
     private var listURL: URL { folder.appendingPathComponent("photos.jsonl") }
 
     init(in root: URL, camera: String) throws {
-        info = Info(camera: camera)
+        let info = Info(camera: camera)
+        self.info = info
         folder = root.appendingPathComponent(info.id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         save()
