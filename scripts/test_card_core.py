@@ -39,8 +39,14 @@ func entry(_ h: UInt32) -> Data {
 @MainActor final class PTPChannel {
  var remoteCalls:[UInt16]=[]
  var remoteMode="normal"
+ var seek:UInt64 = .max
  let packets=(try! String(contentsOfFile:CommandLine.arguments[1],encoding:.utf8)).split(separator:"\n").map{Data(base64Encoded:String($0))!}
  var chunkSizes:[UInt32]=[]
+ // A big file, and a camera that knows only one way to read a part of it.
+ var bigSize:UInt32=0
+ var partOp:UInt16=0x9211
+ var partCode:UInt16=0x2009
+ var parts:[[UInt32]]=[]
  func remote(_ op: UInt16, _ p: [UInt32]) -> PTPIPClient.Response {
  remoteCalls.append(op)
  var data=Data()
@@ -59,7 +65,7 @@ func entry(_ h: UInt32) -> Data {
  if remoteMode != "empty" {data.appendLE(UInt64(123))}
  case 0x923C:
  precondition(p.count==5 && Array(p.suffix(3))==[100,2,0])
- if p[0]==0 && p[1]==0 {data=packets[0]}
+ if (p[0]==0 && p[1]==0) || UInt64(p[0]) | (UInt64(p[1])<<32) == seek {data=packets[0]}
  else {
  let at=UInt64(p[0]) | (UInt64(p[1])<<32)
  precondition(at==1760000098999 || (remoteMode=="stuck" && at==1760000099000))
@@ -84,7 +90,13 @@ func entry(_ h: UInt32) -> Data {
  switch op {
  case 0x1004: data = ids([0x10001,0x20001])
  case 0x1007: data = ids((params.first == 0x10001 ? Array(UInt32(1)...300) : Array(UInt32(301)...600)) + [0xFFFFC001,0xFFFFC002])
- case 0x1008: data = entry(params[0])
+ case 0x1008:
+ data = entry(params[0])
+ if bigSize>0 { var n=Data(); n.appendLE(bigSize); data.replaceSubrange(8..<12,with:n) }
+ case 0x101B, 0x9211:
+ guard op==partOp else { return .init(code:partCode,params:[],data:data) }
+ parts.append(params)
+ data = Data(repeating:7,count:Int(params.last!))
  case 0x100A: data = Data([1,2])
  case 0x1009: data = Data(count:short ? 2:4)
  default: fatalError("Unexpected command")
@@ -165,6 +177,28 @@ func entry(_ h: UInt32) -> Data {
  let hi=try address.chunk(offset:1<<33,length:3,size:(1<<33)+3)
  precondition(hi==[0x20000,0x02000001,0,2,0x80000003])
  precondition((try? SonyRemoteContents.Address(jpg,session:"stale")) == nil)
+ // A new session (dropped link) finds the same file again by time, name and size.
+ let again=PTPCardReader(wire,model:nil,sony:true)
+ wire.chunkSizes=[]
+ wire.seek=UInt64(jpg.stamp.split(separator:"-")[0])!-1
+ let (moved,_)=try await again.original(jpg)
+ let whole=try Data(contentsOf:moved)
+ precondition(whole==saved)
+ try FileManager.default.removeItem(at:moved)
+ var other=jpg;other.bytes=5
+ do {_ = try await again.original(other);fatalError()} catch {precondition(error.localizedDescription.contains("changed"))}
+ let old=PTPChannel();old.busy=false;old.bigSize=5_000_000
+ let stay=PTPCardReader(old,model:nil,sony:true)
+ let found=try await stay.pages().next().files[0]
+ for reader in [stay,PTPCardReader(old,model:nil,sony:true)] {
+ old.parts=[]
+ let (place,_)=try await reader.original(found)
+ let got=try Data(contentsOf:place)
+ precondition(got.count==5_000_000 && old.parts.count==3 && old.parts[2].count==4)
+ precondition(old.parts[2][1]==4_194_304 && old.parts[2][2]==0 && old.parts[2][3]==805_696)
+ try FileManager.default.removeItem(at:place)
+ }
+ print("PASS Sony card: same file after a dropped link, 0x9211 when 0x101B is refused")
  print("PASS Sony V3: upstream Go fixture, 100 items, RAW/JPEG, video, dummy, marks, dedup, 64-bit cursor, preview types, chunks, session")
  for mode in ["none","busy","noSlot","empty","stuck"] {
  wire.remoteMode=mode;wire.remoteCalls.removeAll()

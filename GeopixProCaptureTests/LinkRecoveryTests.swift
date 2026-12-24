@@ -7,6 +7,7 @@ import UIKit
 final class LinkRecoveryTests: XCTestCase {
     private final class StubTransport: CameraTransport {
         var stopped = false
+        var fired = 0
         func start() {}
         func stop() { stopped = true }
         func focusStep(_ step: CameraModel.FocusStep) {}
@@ -14,7 +15,7 @@ final class LinkRecoveryTests: XCTestCase {
         func setFocusMode(_ mode: CameraModel.FocusMode) {}
         func set(_ setting: CameraModel.Setting, value: String) {}
         func halfPress() {}
-        func shoot(autofocus: Bool) {}
+        func shoot(autofocus: Bool) { fired += 1 }
         var canBrowseCard: Bool { false }
         func listCard(limit: Int) async throws -> [CardFile] { [] }
         func cardImage(_ file: CardFile, thumbnail: Bool) async throws -> Data { Data() }
@@ -78,6 +79,22 @@ final class LinkRecoveryTests: XCTestCase {
         model.showFrame(pixel())
         XCTAssertEqual(model.linkHealth, .good)
         XCTAssertEqual(model.reconnectAttempt, 0)
+        model.disconnect()
+    }
+
+    func testNoShotIsCountedWhileTheLinkIsOpening() {
+        let model = CameraModel()
+        let stub = StubTransport()
+        model.attachForTesting(stub, brand: .sony, host: "192.168.122.1")
+        model.shoot()
+        model.toggleRecording()
+        XCTAssertEqual(model.shots, 0)
+        XCTAssertEqual(stub.fired, 0)
+        XCTAssertFalse(model.recording)
+        model.connection = .connected
+        model.shoot()
+        XCTAssertEqual(model.shots, 1)
+        XCTAssertEqual(stub.fired, 1)
         model.disconnect()
     }
 

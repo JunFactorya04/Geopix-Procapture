@@ -25,6 +25,10 @@ struct CardFile: Identifiable, Hashable {
     var stem: String { (name as NSString).deletingPathExtension.uppercased() }
     var group: String { [storage, folder, stem, isRaw || isJPEG || ["HIF","HEIF","HEIC"].contains(ext) ? "photo" : ext].joined(separator: "\u{1f}") }
     var identity: String { [group, ext, String(bytes ?? -1), stamp].joined(separator: "\u{1f}") }
+    func moved(to path: String) -> CardFile {
+        CardFile(path: path, protected: protected, storage: storage, folder: folder, bytes: bytes, stamp: stamp,
+                 protectionKnown: protectionKnown)
+    }
     var versioned: Bool { bytes != nil && !stamp.isEmpty }
 }
 

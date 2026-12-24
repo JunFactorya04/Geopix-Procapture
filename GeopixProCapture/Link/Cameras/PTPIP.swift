@@ -48,6 +48,11 @@ enum PTPIP {
         static let getThumb: UInt16 = 0x100A
     }
 
+    enum Event {
+        static let propertyChanged: UInt16 = 0x4006
+        static let sonyPropertyChanged: UInt16 = 0xC203
+    }
+
     static let responseOK: UInt16 = 0x2001
 
     // MARK: Packets
@@ -160,20 +165,22 @@ final class PTPStream: @unchecked Sendable {
     }
 
     func read(_ count: Int) async throws -> Data {
-        while buffer.count < count {
-            let chunk: Data = try await withCheckedThrowingContinuation { cont in
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, isComplete, error in
-                    if let error { cont.resume(throwing: error); return }
-                    if let data, !data.isEmpty { cont.resume(returning: data); return }
-                    if isComplete { cont.resume(throwing: PTPError.closed); return }
-                    cont.resume(returning: Data())
-                }
-            }
-            buffer.append(chunk)
-        }
+        while buffer.count < count { buffer.append(try await receive()) }
         let out = buffer.prefix(count)
         buffer.removeFirst(count)
         return Data(out)
+    }
+
+    /// Whatever arrives next (live-view stream: its length is not known in advance).
+    func receive() async throws -> Data {
+        try await withCheckedThrowingContinuation { cont in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) { data, _, isComplete, error in
+                if let error { cont.resume(throwing: error); return }
+                if let data, !data.isEmpty { cont.resume(returning: data); return }
+                if isComplete { cont.resume(throwing: PTPError.closed); return }
+                cont.resume(returning: Data())
+            }
+        }
     }
 
     func readPacket() async throws -> PTPIP.Packet {
@@ -210,6 +217,18 @@ actor PTPIPClient {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var cameraName = ""
     private(set) var cameraID: String?
+    /// The camera said a setting changed since `takeChange` last asked.
+    private var changed = false
+    /// This camera announces changes, so its settings need no constant polling.
+    private var announces = false
+
+    /// False once the session ended (closed, timed out, refused).
+    var isOpen: Bool { command != nil }
+
+    func takeChange() -> (changed: Bool, announces: Bool) {
+        defer { changed = false }
+        return (changed, announces)
+    }
 
     /// How long the user has to choose OK on the camera when it asks to pair.
     static let pairingSeconds = 40.0
@@ -225,9 +244,7 @@ actor PTPIPClient {
 
     func connect(host: String, name: String, timeout: Double = 8) async throws {
         CameraLog.add("PTP/IP connect \(host):\(PTPIP.port)")
-        let cmd = PTPStream(host: host, port: PTPIP.port)
-        command = cmd
-        try await withTimeout(timeout, "connect") { try await cmd.open() }
+        let cmd = try await openCommand(host: host, timeout: timeout)
         try await cmd.send(PTPIP.initCommandRequest(guid: Self.guid, name: name))
         // The camera may wait for the user to accept the connection on its screen.
         let ack = try await withTimeout(Self.pairingSeconds, "pairing") { try await cmd.readPacket() }
@@ -251,6 +268,26 @@ actor PTPIPClient {
         // OpenSession uses transaction 0; numbering then starts at 1.
         let r = try await transaction(PTPIP.Op.openSession, params: [1], name: "OpenSession", fixedTransaction: 0)
         guard r.ok || r.code == 0x201E /* session already open */ else { throw PTPError.response(r.code, "OpenSession") }
+    }
+
+    /// Some bodies open the port about a second after the phone joined their WiFi: a quick refusal
+    /// is asked again, a silent address is not.
+    private func openCommand(host: String, timeout: Double) async throws -> PTPStream {
+        var tries = 0
+        while true {
+            let stream = PTPStream(host: host, port: PTPIP.port)
+            command = stream
+            do {
+                try await withTimeout(timeout, "connect") { try await stream.open() }
+                return stream
+            } catch let error as NWError where tries < 2 {
+                tries += 1
+                stream.close()
+                CameraLog.add("PTP/IP refused (\(error.localizedDescription)), try \(tries + 1)")
+                try await Task.sleep(for: .milliseconds(800))
+                guard command === stream else { throw PTPError.closed } // closed by the user meanwhile
+            }
+        }
     }
 
     func close() {
@@ -316,6 +353,13 @@ actor PTPIPClient {
         }
     }
 
+    private func noteEvent(_ code: UInt16) {
+        guard code == PTPIP.Event.sonyPropertyChanged || code == PTPIP.Event.propertyChanged else { return }
+        if !announces { CameraLog.add(String(format: "Camera announces changes (event 0x%04X)", code)) }
+        announces = true
+        changed = true
+    }
+
     private func startEventLoop(_ stream: PTPStream) {
         eventTask = Task {
             while !Task.isCancelled {
@@ -323,7 +367,9 @@ actor PTPIPClient {
                 if p.type == PTPIP.PacketType.probeRequest.rawValue {
                     try? await stream.send(PTPIP.packet(.probeResponse))
                 }
-                // Property-change events are not needed: settings are polled.
+                if p.type == PTPIP.PacketType.event.rawValue, let code = p.payload.le16(at: 0) {
+                    noteEvent(code)
+                }
             }
         }
     }

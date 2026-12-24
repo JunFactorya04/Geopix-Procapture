@@ -25,7 +25,7 @@ struct MediaTransfer { var finished = false }
  let data=try Data(contentsOf:url)
  return (Int64(data.count),data.base64EncodedString())
  }
-''' + lib[lib.index('    func contains('):lib.index('\n    }',lib.index('    func contains('))+6] + '\n'+lib[lib.index('    func add(fileAt'):lib.index('    /// Size and SHA-256')] +lib[lib.index('    nonisolated static func stem'):lib.index('    // MARK: Transfer strip')] + '}\n'+ imp[imp.index('extension MediaLibrary'):imp.index('    /// Photos picked')] + r'''
+''' + lib[lib.index('    func contains('):lib.index('\n    }',lib.index('    func contains('))+6] + '\n'+lib[lib.index('    func add(fileAt'):lib.index('    /// Size and SHA-256')] +lib[lib.index('    nonisolated static func stem'):lib.index('    // MARK: Transfer strip')] + '}\n'+ imp[imp.index('/// Waiting for a camera'):imp.index('extension MediaLibrary')] + imp[imp.index('extension MediaLibrary'):imp.index('    /// Photos picked')] + r'''
 }
 @main struct Tests {
  @MainActor static func main() async throws {
@@ -55,6 +55,38 @@ struct MediaTransfer { var finished = false }
  while lib.isImporting {await Task.yield()}
  precondition(source.pending.isEmpty && lib.shots.count==2 && lib.shots.flatMap(\.files).count==3)
  precondition(lib.shots.contains{$0.hasRaw && $0.hasJPEG})
+ // The link drops in the middle of the second file and comes back as a new session.
+ var link="a", asked:[String]=[]
+ let more=["A.ARW","B.ARW","C.ARW"].map{CardFile(path:"SD1/"+$0,storage:"SD1",folder:"100",bytes:2,stamp:"u")}
+ var dropping=CardSource(id:UUID().uuidString,camera:"cam",detail:"",list:{_ in more},thumbnail:{_ in Data()},original:{ f in
+ asked.append(f.name+link)
+ if f.name=="B.ARW" && link=="a" {
+ link=""
+ Task { @MainActor in try? await Task.sleep(for:.milliseconds(500)); link="b" }
+ throw URLError(.networkConnectionLost)
+ }
+ let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+ try Data(f.name.utf8.prefix(2)).write(to:url)
+ return (url,2)
+ })
+ dropping.link={link}
+ dropping.recovers=true
+ let before=lib.shots.count
+ lib.importCard(more,from:dropping,alsoToPhotos:false)
+ while lib.isImporting {try await Task.sleep(for:.milliseconds(20))}
+ precondition(asked==["A.ARWa","B.ARWa","B.ARWb","C.ARWb"] && dropping.pending.isEmpty && lib.shots.count==before+3)
+ UserDefaults.standard.removeObject(forKey:dropping.queueKey)
+ // Gone for good: waits once, not once per file. A link that never dropped: a short wait only.
+ link=""
+ var wait=LinkWait(notice:0.3,patience:0.5)
+ let began=Date()
+ for _ in 0..<5 { let back=await wait.newLink(dropping,after:"b"); precondition(!back) }
+ precondition(Date().timeIntervalSince(began)<1.5)
+ link="b"
+ var same=LinkWait(notice:0.3,patience:60)
+ let back=await same.newLink(dropping,after:"b")
+ precondition(!back)
+ print("PASS Media: import goes on after a dropped link, gives up once when it stays away")
  print("PASS Media: duplicate names across slots, reject short original, pending retry, RAW/JPEG grouping, skip imported files")
  }
 }

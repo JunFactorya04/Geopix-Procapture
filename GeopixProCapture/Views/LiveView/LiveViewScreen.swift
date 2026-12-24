@@ -96,6 +96,12 @@ struct Viewfinder: View {
                 }
             }
             .onAppear { camera.scheduleDemoRender() }
+            .task(id: ObjectIdentifier(camera)) {
+                let shown = camera
+                shown.viewers += 1
+                defer { shown.viewers -= 1 }
+                while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            }
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture().onEnded { value in

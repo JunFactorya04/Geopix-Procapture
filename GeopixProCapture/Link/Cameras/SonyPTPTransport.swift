@@ -42,6 +42,13 @@ final class SonyPTPTransport: CameraTransport {
     /// Read the settings again at this time (a new file format brings its own list of qualities).
     private var propsDue: Date?
     private var lastJPEG: Data?
+    /// WiFi only: the camera's own live-view connection.
+    private var feed: SonyLiveFeed?
+    /// The camera answers "only what changed" (0x9209 with 1); nil = not asked yet.
+    private var deltas: Bool?
+    private var propsRead: Task<Bool, Never>?
+    private var lastFullRead = Date.distantPast
+    private var lastRead = Date.distantPast
 
     /// One fetch at a time: the app's own shutter and the props poll can both start one.
     private var fetching = false
@@ -55,6 +62,8 @@ final class SonyPTPTransport: CameraTransport {
     func stop() {
         runTask?.cancel()
         runTask = nil
+        feed?.stop()
+        feed = nil
         let client = client
         Task { await client.close() }
     }
@@ -76,24 +85,23 @@ final class SonyPTPTransport: CameraTransport {
             guard !Task.isCancelled, model?.accepts(name: fullName, id: id) == true else { return }
             try await handshake()
             model?.connection = .connected
-            await refreshProps()
-            var lastProps = Date()
+            await readProps(full: true)
+            openFeed()
             while !Task.isCancelled {
+                let streaming = feed?.tick(wanted: cardReader.sharesLink(watched: (model?.viewers ?? 0) > 0)) ?? false
+                // With the stream running nothing else would notice that the session ended.
+                if case .ip(let ip) = client, await !ip.isOpen { throw PTPError.closed }
                 if cardReader.holdsLiveView() {
                     try await Task.sleep(for: .milliseconds(60))
                     continue
                 }
-                let asked = Date()
-                let fresh = try await liveFrame()
-                let reply = Date().timeIntervalSince(asked)
-                if Date().timeIntervalSince(lastProps) > 2 || propsDue.map({ Date() >= $0 }) == true {
-                    propsDue = nil
-                    lastProps = Date()
-                    await refreshProps()
-                    // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
-                    if (props[SonyPropCode.objectInMemory]?.current ?? 0) > 0x8000 { await fetchNewShots() }
+                var pause = 0.02
+                if !streaming {
+                    let asked = Date()
+                    let fresh = try await liveFrame()
+                    pause = LiveViewPace.pause(reply: Date().timeIntervalSince(asked), fresh: fresh)
                 }
-                let pause = LiveViewPace.pause(reply: reply, fresh: fresh)
+                await syncProps()
                 if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
             }
         } catch {
@@ -120,6 +128,26 @@ final class SonyPTPTransport: CameraTransport {
     }
 
     // MARK: Live view
+
+    private func openFeed() {
+        guard case .ip = client, !Task.isCancelled else { return }
+        let named = props[SonyPropCode.liveViewURL]?.text
+        let address = named.flatMap(SonyLiveStream.address)
+        CameraLog.add("Live stream address: " + (address.map { "port \($0.port)" } ?? "not named, trying the usual one"))
+        let host = host
+        feed = SonyLiveFeed(open: { show in
+            try await SonyLiveStream.run(host: host, address: address ?? SonyLiveStream.usual, show: show)
+        }, show: { [weak self] in self?.showStreamed($0) })
+    }
+
+    private func showStreamed(_ jpeg: Data) {
+        guard jpeg != lastJPEG else {
+            model?.repeatedFrame()
+            return
+        }
+        lastJPEG = jpeg
+        model?.showJPEG(jpeg)
+    }
 
     /// A timeout or a closed socket ends the session (a late answer would put every later reply out
     /// of step); the camera model then reopens it. A "busy" answer just skips this frame.
@@ -153,33 +181,98 @@ final class SonyPTPTransport: CameraTransport {
 
     // MARK: Settings
 
-    private func refreshProps() async {
-        guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
+    /// Reads what the camera announced as changed; cameras that announce nothing are asked every 2 s.
+    /// Everything is read again now and then, in case an announcement got lost.
+    private func syncProps() async {
+        var change = (changed: false, announces: false)
+        if case .ip(let ip) = client, Date().timeIntervalSince(lastRead) > Self.settle { change = await ip.takeChange() }
+        let now = Date()
+        let due = propsDue.map { now >= $0 } ?? false
+        guard due || SonyPTPTransport.shouldRead(changed: change.changed, announces: change.announces,
+                                                 sinceRead: now.timeIntervalSince(lastRead)) else { return }
+        propsDue = nil
+        await readProps(full: due || now.timeIntervalSince(lastFullRead) > 10)
+        // Shots fired by the box (Bluetooth or cable) also wait in the camera: fetch them too.
+        if (props[SonyPropCode.objectInMemory]?.current ?? 0) > 0x8000 { await fetchNewShots() }
+    }
+
+    /// Several changes in a row are read together.
+    nonisolated static let settle = 0.15
+
+    nonisolated static func shouldRead(changed: Bool, announces: Bool, sinceRead: Double) -> Bool {
+        changed || sinceRead > (announces ? 10 : 2)
+    }
+
+    /// One read at a time, applied in the order the camera answered: a late full list must not undo a
+    /// newer change.
+    @discardableResult
+    private func readProps(full: Bool) async -> Bool {
+        let before = propsRead
+        let read = Task { [weak self] in
+            _ = await before?.value
+            return await self?.readPropsNow(full: full) ?? false
+        }
+        propsRead = read
+        return await read.value
+    }
+
+    private func readPropsNow(full: Bool) async -> Bool {
+        var usesDeltas = false
+        if case .ip = client { usesDeltas = !full && deltas != false }
+        lastRead = Date()
+        if usesDeltas {
+            guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, params: [1], name: "ChangedProps", timeout: 5)
+            else { return false }
+            if r.ok, let part = SonyPTP.changedProps(r.data) {
+                if deltas == nil { CameraLog.add("Sony sends changed settings only: \(part.count) of \(props.count)") }
+                deltas = true
+                let news = part.filter { props[$0.key] != $0.value }
+                props.merge(news) { $1 }
+                if !news.isEmpty { applyProps(Set(news.keys)) }
+                return true
+            }
+            CameraLog.add("Sony cannot send changed settings only")
+            deltas = false
+        }
+        guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return false }
+        lastFullRead = Date()
         // Some bodies list over 360 properties: parsed off the main thread so the picture keeps moving.
-        props = await Task.detached(priority: .userInitiated) { SonyPTP.parseAllProps(r.data) }.value
+        let all = await Task.detached(priority: .userInitiated) { SonyPTP.parseAllProps(r.data) }.value
+        guard !all.isEmpty else { return false }
+        props = all
         let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
         CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
                        + known.map(\.rawValue).joined(separator: " "))
+        applyProps(Set(all.keys))
+        return true
+    }
+
+    /// Shows what changed; the rest is left alone, so the screen is not redrawn for nothing.
+    private func applyProps(_ news: Set<UInt16>) {
         guard let model else { return }
         for setting in CameraModel.Setting.allCases {
-            guard let code = SonyPTP.code(for: setting), let p = props[code] else { continue }
+            guard let code = SonyPTP.code(for: setting), news.contains(code), let p = props[code] else { continue }
             let ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
             model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
         }
-        if let program = props[SonyPropCode.exposureProgram]?.current {
+        if news.contains(SonyPropCode.exposureProgram), let program = props[SonyPropCode.exposureProgram]?.current {
             // Movie exposure modes are 0x8050…0x8059 (dial on the movie position). In Photo the
             // MOVIE button (REC below) still records on the supported bodies, so the dial need not
             // move: only report movie, never "turn the dial".
             model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
         }
-        let movie = SonyMovie.read(props)
-        model.applyMovie(values: movie.values, options: movie.options)
+        if CameraModel.MovieSetting.allCases.contains(where: { news.contains(SonyMovie.code($0)) }) {
+            let movie = SonyMovie.read(props)
+            model.applyMovie(values: movie.values, options: movie.options)
+        }
         if let state = props[SonyPropCode.movieRecState]?.current {
             model.applyRecording(state == 1 || state == 3, failed: state == 2)
         }
-        let quality = props[SonyPropCode.liveViewQuality]
-        model.smoothLiveView = quality.flatMap { $0.writable && Set([1, 2]).isSubset(of: $0.enumeration) ? $0.current == 1 : nil }
-        if let fm = props[SonyPropCode.focusMode]?.current {
+        if news.contains(SonyPropCode.liveViewQuality) {
+            let quality = props[SonyPropCode.liveViewQuality]
+            model.smoothLiveView = quality.flatMap { $0.writable && Set([1, 2]).isSubset(of: $0.enumeration) ? $0.current == 1 : nil }
+        }
+        if news.contains(SonyPropCode.focusMode), let fm = props[SonyPropCode.focusMode]?.current {
             model.focusMode = fm == 1 ? .mf : (fm == 0x8004 ? .afc : .afs)
         }
     }
@@ -190,6 +283,7 @@ final class SonyPTPTransport: CameraTransport {
         let payload = SonyPTP.encode(raw, type: type)
         let client = client
         Task { _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp") }
+        propsDue = Date().addingTimeInterval(0.6) // shows the camera's value again if it refused
     }
 
     func setMovie(_ setting: CameraModel.MovieSetting, value: String) {
@@ -220,6 +314,7 @@ final class SonyPTPTransport: CameraTransport {
             _ = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.focusMode)],
                                               dataOut: SonyPTP.encode(raw, type: 0x0004), name: "FocusMode")
         }
+        propsDue = Date().addingTimeInterval(0.6)
     }
 
     // MARK: Focus
@@ -301,7 +396,7 @@ final class SonyPTPTransport: CameraTransport {
         let client = client
         Task { [weak self] in
             try? await Self.button(client, SonyPropCode.halfPress, down: true)
-            if autofocus { try? await Task.sleep(for: .milliseconds(350)) }
+            if autofocus { await self?.waitForFocus() }
             try? await Self.button(client, SonyPropCode.shutter, down: true)
             try? await Task.sleep(for: .milliseconds(120))
             try? await Self.button(client, SonyPropCode.shutter, down: false)
@@ -309,6 +404,29 @@ final class SonyPTPTransport: CameraTransport {
             await self?.fetchNewShots()
         }
     }
+
+    /// Shoot as soon as the camera says it is in focus (or that it cannot focus). A camera that does
+    /// not say, or takes too long, is shot anyway.
+    private func waitForFocus() async {
+        guard props[SonyPropCode.focusFound] != nil else {
+            try? await Task.sleep(for: .milliseconds(350))
+            return
+        }
+        let start = Date()
+        while Date().timeIntervalSince(start) < Self.focusSeconds {
+            try? await Task.sleep(for: .milliseconds(40))
+            guard await readProps(full: false) else { return }
+            if let state = props[SonyPropCode.focusFound]?.current, Self.focusSettled(state) {
+                CameraLog.step("Sony AF", "\(state) after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+                return
+            }
+        }
+    }
+
+    nonisolated static let focusSeconds = 0.8
+
+    /// 0xD213: 1 = idle, 2 = in focus (AF-S), 3 = cannot focus, 5 = searching, 6 = in focus (AF-C).
+    nonisolated static func focusSettled(_ state: Int64) -> Bool { [2, 3, 6].contains(state) }
 
     // MARK: Photos
 
@@ -326,8 +444,9 @@ final class SonyPTPTransport: CameraTransport {
         var got = 0
         var rawOnly = 0
         for _ in 0..<24 where !Task.isCancelled && got < 5 {
-            guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return }
-            let waiting = SonyPTP.parseAllProps(r.data)[SonyPropCode.objectInMemory]?.current ?? 0
+            // Always the full list here: asking for a shot that is not there can upset the camera.
+            guard await readProps(full: true) else { return }
+            let waiting = props[SonyPropCode.objectInMemory]?.current ?? 0
             if waiting > 0x8000 {
                 // Read the object's format and size first: a big RAW needs more time than a JPEG, and a
                 // timed-out read leaves the stream out of step, so never ask again after a timeout.
@@ -376,6 +495,7 @@ final class SonyPTPTransport: CameraTransport {
             try? await Task.sleep(for: .milliseconds(150))
             try? await Self.button(client, SonyPropCode.movieRec, down: false)
         }
+        propsDue = Date().addingTimeInterval(3.5) // did it really start or stop?
     }
 
     private nonisolated static func button(_ client: PTPChannel, _ code: UInt16, down: Bool) async throws {
@@ -409,6 +529,8 @@ enum SonyPropCode {
     static let driveMode: UInt16 = 0x5013      // still capture mode (single, continuous, timer)
     static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
     static let focusArea: UInt16 = 0xD22C      // Wide, Zone, Center, Flexible Spot S/M/L, …
+    static let focusFound: UInt16 = 0xD213     // focus state, see SonyPTPTransport.focusSettled
+    static let liveViewURL: UInt16 = 0xD278    // text: address of the live-view stream
     static let liveViewQuality: UInt16 = 0xD26A // 1 = low (smaller pictures), 2 = high
     static let afAreaPosition: UInt16 = 0xD2DC // touch AF: x << 16 | y on a 640 × 480 grid
 }
@@ -422,6 +544,8 @@ struct SonyProp: Equatable {
     let enumeration: [Int64]
     /// The camera accepts a new value right now (get/set and enabled flags of the descriptor).
     var writable = false
+    /// Value of a text property.
+    var text: String?
 }
 
 /// Live-view timing: how long to wait before asking for the next picture, and a log line that tells
@@ -507,7 +631,7 @@ enum SonyPTP {
 
     static func plausible(_ d: Data, at o: Int) -> Bool {
         guard let code = d.le16(at: o), let type = d.le16(at: o + 2) else { return false }
-        let codeOK = (0x5000...0x5FFF).contains(code) || (0xD000...0xDFFF).contains(code)
+        let codeOK = (0x5000...0x5FFF).contains(code) || (0xD000...0xEFFF).contains(code)
         let typeOK = size(of: type) != nil || type == 0xFFFF || (type & 0x4000 != 0 && size(of: type & 0x0FFF) != nil)
         return codeOK && typeOK
     }
@@ -527,6 +651,21 @@ enum SonyPTP {
         return ObjectInfo(format: format, size: size)
     }
 
+    /// "Only what changed" (0x9209 with 1): empty is a valid answer; nil = not such a list.
+    static func changedProps(_ d: Data) -> [UInt16: SonyProp]? {
+        guard let count = d.le(UInt64.self, at: 0), count <= 1000 else { return nil }
+        let part = parseAllProps(d)
+        return part.count == Int(count) ? part : nil
+    }
+
+    static func readText(_ d: Data, at o: Int) -> String? {
+        guard o >= 0, o < d.count else { return nil }
+        let n = Int(d[d.startIndex + o])
+        guard o + 1 + n * 2 <= d.count else { return nil }
+        let units = (0..<n).compactMap { d.le16(at: o + 1 + 2 * $0) }
+        return String(decoding: units.prefix { $0 != 0 }, as: UTF16.self)
+    }
+
     static func parseAllProps(_ d: Data) -> [UInt16: SonyProp] {
         guard let count = d.le(UInt64.self, at: 0) else { return [:] }
         var out: [UInt16: SonyProp] = [:]
@@ -536,7 +675,9 @@ enum SonyPTP {
             guard o + 6 <= d.count else { break }
             let writable = d[d.startIndex + o + 4] == 1 && d[d.startIndex + o + 5] == 1
             o += 6 // code, type, get/set, enabled
-            guard readValue(d, &o, type: type) != nil, let current = readValue(d, &o, type: type), o < d.count else { break }
+            guard readValue(d, &o, type: type) != nil else { break }
+            let text = type == 0xFFFF ? readText(d, at: o) : nil
+            guard let current = readValue(d, &o, type: type), o < d.count else { break }
             let form = d[d.startIndex + o]
             o += 1
             var values: [Int64] = []
@@ -554,7 +695,7 @@ enum SonyPTP {
                     if ok, plausible(d, at: o2) { o = o2 }
                 }
             }
-            out[code] = SonyProp(code: code, dataType: type, current: current, enumeration: values, writable: writable)
+            out[code] = SonyProp(code: code, dataType: type, current: current, enumeration: values, writable: writable, text: text)
         }
         return out
     }
