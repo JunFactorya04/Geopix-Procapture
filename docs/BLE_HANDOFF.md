@@ -36,7 +36,7 @@ void broadcast(const char* text, size_t len);                              // al
 | `snap.sc` | box → app | Schema id: CRC32 (8 hex) of the `sections` JSON, computed once at boot. Not `ui` (that is the ETag of the embedded HTML and does not change when only the schema changes) |
 | `{"t":"hi","k":"<sc>"}` | app → box | `k` = the schema id the app has cached. If it equals the box's current `sc`, the `snap` reply **omits `sections`** (saves ~6 KB over BLE). Without `k`, behave as today |
 | `snap.dev.ip` | box → app | Box IP on the router, `""` when STA is not connected |
-| `snap.dev.sta` | box → app | STA state: `0` off, `1` connecting, `2` connected, `3` wrong password, `4` SSID not found |
+| `snap.dev.sta` | box → app | STA state: `0` off, `1` connecting, `2` connected, `3` wrong password, `4` SSID not found. Send it only once the box can join a router: without this key the app shows "Coming later" and no Set up button |
 | `snap.dev.host` | box → app | mDNS host name without `.local`, e.g. `geopix-a` |
 | `{"t":"name","n":"TNA-01"}` | app → box | Set the box name (§10); `""` removes it. Reply ack or err with `k` = `name` |
 | `{"t":"net","s":"<ssid>","p":"<password>"}` | app → box, **BLE only** | Save router credentials (NVS) and connect STA. Reply `{"t":"ack","k":"net"}` at once, then broadcast `st` with the new `sta` state, and `{"t":"cfg","k":"sta","v":2}` when connected. Refuse on WebSocket with `{"t":"err","k":"net","msg":"Use Bluetooth"}` |

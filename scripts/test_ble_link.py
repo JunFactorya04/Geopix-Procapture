@@ -52,10 +52,11 @@ class CBCentralManager {
     var state=State.poweredOn
     var requests=[UUID]()
     var cache=[CBPeripheral]()
+    var held=[CBPeripheral]()
     static var instance:CBCentralManager!
     init(delegate:CBCentralManagerDelegate,queue:DispatchQueue,options:[String:Any]){Self.instance=self}
     func retrievePeripherals(withIdentifiers ids:[UUID])->[CBPeripheral]{cache.filter{ids.contains($0.identifier)}}
-    func retrieveConnectedPeripherals(withServices:[CBUUID])->[CBPeripheral]{[]}
+    func retrieveConnectedPeripherals(withServices:[CBUUID])->[CBPeripheral]{held}
     func scanForPeripherals(withServices:[CBUUID],options:[String:Any]?=nil){}
     func stopScan(){}
     func cancelPeripheralConnection(_ p:CBPeripheral){p.state = .disconnected}
@@ -262,6 +263,17 @@ test=r'''
  w.renamed(to:"GEOPIX-TNA-02");precondition(w.preferredName=="GEOPIX-TNA-02")
  drop(nil);verify(w,v,a,"A",nm:"bad");precondition(w.preferredName=="GEOPIX-A")
  print("PASS box name from Info, renamed, fallback to the letter")
+ // A saved box renamed since the last link: its name on the air counts, without " REMOTE".
+ func air(_ name:String){w.centralManager(v,didDiscover:a,advertisementData:[CBAdvertisementDataLocalNameKey:name],rssi:-50)}
+ func savedName()->String?{w.saved.first{$0.id==a.identifier}?.name}
+ drop(nil);w.scan();air("GEOPIX-TNA-01 REMOTE")
+ precondition(savedName()=="GEOPIX-TNA-01" && w.found.first{$0.id==a.identifier}?.name=="GEOPIX-TNA-01")
+ seen(w,v,a,-40);air("Other");precondition(savedName()=="GEOPIX-TNA-01")
+ // Held by iOS as a phone remote: the name iOS knows replaces a letter name only.
+ a.name="GEOPIX-OLD-09";v.held=[a];w.scan();precondition(savedName()=="GEOPIX-TNA-01")
+ air("GEOPIX-B");precondition(savedName()=="GEOPIX-B")
+ w.scan();precondition(savedName()=="GEOPIX-OLD-09")
+ print("PASS saved name follows the box's Bluetooth name")
  }
 }
 '''

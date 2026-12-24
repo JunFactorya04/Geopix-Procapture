@@ -126,7 +126,7 @@ private struct PeerCard: View {
                         store.act(pairKey, box: index, busy: true)
                         store.showToast("Working… a new camera takes about 10 s")
                     } else {
-                        store.act(pairKey, box: index, busy: true, toast: "Now join \"GEOPIX-<box> REMOTE\" in the phone's Bluetooth settings")
+                        store.act(pairKey, box: index, busy: true, toast: "Now join \"\(box.shownName) REMOTE\" in the phone's Bluetooth settings")
                     }
                 } label: {
                     HStack(spacing: 6) {

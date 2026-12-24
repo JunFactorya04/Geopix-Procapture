@@ -30,6 +30,16 @@ final class BoxNameTests: XCTestCase {
         XCTAssertEqual(box.shownName, "GEOPIX-TNA-01")
     }
 
+    func testBluetoothNames() {
+        XCTAssertEqual(BoxName.advertised("GEOPIX-TNA-01"), "GEOPIX-TNA-01")
+        XCTAssertEqual(BoxName.advertised("GEOPIX-TNA-01 REMOTE"), "GEOPIX-TNA-01")
+        XCTAssertEqual(BoxName.advertised("GEOPIX-B"), "GEOPIX-B")
+        for other in [nil, "", "GEOPIX-", "GEOPIX- REMOTE", "ILCE-7M4"] { XCTAssertNil(BoxName.advertised(other)) }
+        XCTAssertTrue(BoxName.isFull("GEOPIX-TNA-01"))
+        XCTAssertFalse(BoxName.isFull("GEOPIX-B"))
+        XCTAssertFalse(BoxName.isFull("TNA-01"))
+    }
+
     func testNoPhonesWhileTheBoxWiFiHasNeverStarted() {
         var box = BoxState()
         box.st["wifi"] = 2

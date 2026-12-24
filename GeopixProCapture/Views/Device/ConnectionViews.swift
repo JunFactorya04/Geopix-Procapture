@@ -45,7 +45,9 @@ struct ConnectionCard: View {
 
             row(symbol: "wifi.router", title: "WiFi router",
                 detail: box.hasSnapshot ? box.routerStateText : "—", ok: box.routerState == 2) {
-                if box.routerState == 0 {
+                if box.hasSnapshot && !box.hasRouter {
+                    EmptyView()
+                } else if box.routerState == 0 {
                     Button("Set up") { showRouter = true }
                         .disabled(!store.ble.isOpen && !store.isDemo)
                 } else {
@@ -108,7 +110,7 @@ struct ConnectionCard: View {
     }
 
     private var footnote: String {
-        "The app controls the box over Bluetooth, also with the screen locked. The router setting puts the box on your WiFi (for updates). The box's own WiFi with its web page is the backup."
+        "The app controls the box over Bluetooth, also with the screen locked. The box's own WiFi with its web page is the backup."
     }
 
     private func row<Action: View>(symbol: String, title: String, detail: String, ok: Bool,
