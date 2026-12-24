@@ -212,7 +212,10 @@ func entry(_ h: UInt32) -> Data {
  // A card of 1,000 shots over several days, listed through the real walker.
  for daily in [false,true] {
  let zone:Int64=8*3_600_000
- let taken=(0..<1000).map{UInt64(1_790_000_000_000)+UInt64($0/250)*86_400_000+UInt64($0%250/30)*1_000}
+ let taken:[UInt64]=(0..<1000).map{ (i:Int)->UInt64 in
+ let day=UInt64(i/250)*86_400_000, burst=UInt64(i%250/30)*1_000
+ return 1_790_000_000_000+day+burst
+ }
  let local=taken.map{UInt64(Int64($0)+zone)}
  let dates=daily ? Array(Set(local.map{$0/86_400_000*86_400_000})) : local
  var asked=0
