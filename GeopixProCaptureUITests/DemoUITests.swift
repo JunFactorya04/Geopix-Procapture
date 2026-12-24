@@ -85,6 +85,10 @@ final class DemoUITests: XCTestCase {
         let edit = app.buttons["Edit photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5), "detail offers Edit")
         edit.tap()
+        // The editor opens on the group of the photo's look, and another test may have left one on it.
+        let own = app.buttons["Geopix looks"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10))
+        own.tap()
         let look = app.buttons["Japan Daylight"]
         XCTAssertTrue(look.waitForExistence(timeout: 10), "editor lists the built-in looks")
         look.tap()
