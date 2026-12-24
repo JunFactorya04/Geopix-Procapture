@@ -38,6 +38,47 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(LookStore.builtIns.map(\.strength), [0.75, 0.65, 0.70, 0.60])
     }
 
+    func testCameraLooksAreAllBundled() throws {
+        XCTAssertEqual(CameraLooks.all.count, 166)
+        XCTAssertEqual(CameraLooks.groups.count, 11)
+        XCTAssertEqual(Set(CameraLooks.all.map(\.name)).count, 166, "every look has its own name")
+        for look in CameraLooks.all {
+            XCTAssertTrue(look.mean > 0 && look.mean < look.p95, "\(look.name) has its ΔE00")
+            let cube = try XCTUnwrap(CameraLooks.cube(look), look.name)
+            XCTAssertEqual(cube.size, 25)
+            let v = cube.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            func green(_ i: Int) -> Float { v[i * (1 + 25 + 625) * 4 + 1] }
+            XCTAssertLessThan(green(0), 0.12, "\(look.name) keeps black dark")
+            XCTAssertGreaterThan(green(24), 0.8, "\(look.name) keeps white bright")
+            XCTAssertTrue((1..<25).allSatisfy { green($0) >= green($0 - 1) - 0.01 }, "\(look.name): brighter in, brighter out")
+        }
+    }
+
+    func testCameraLookIsMonochromeAndInOrder() throws {
+        let mono = try XCTUnwrap(CameraLooks.look("cam:NCHA").flatMap(CameraLooks.cube))
+        let v = mono.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        for i in stride(from: 0, to: v.count, by: 4) { XCTAssertEqual(v[i], v[i + 2], accuracy: 0.06) }
+        // Red runs fastest, as Core Image wants it: a red input stays red.
+        let color = try XCTUnwrap(CameraLooks.look("cam:NSTD").flatMap(CameraLooks.cube))
+        let c = color.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        XCTAssertGreaterThan(c[20 * 4], c[20 * 4 + 2] + 0.4)
+        XCTAssertNil(CameraLooks.unpack(Data([1, 2, 3])), "damaged data is refused")
+    }
+
+    func testCameraLookNameCubeAndFavorites() async throws {
+        let suite = "looks-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LookStore(folder: folder, defaults: defaults)
+        XCTAssertEqual(store.name(of: "cam:NC-XE5"), "Classic Neg. · X-E5")
+        let cube = await store.cube(for: "cam:NC-XE5")
+        XCTAssertEqual(cube?.size, 25)
+        store.toggleFavorite("cam:NC-XE5")
+        XCTAssertEqual(LookStore(folder: folder, defaults: defaults).favorites, ["cam:NC-XE5"])
+        store.toggleFavorite("cam:NC-XE5")
+        XCTAssertTrue(store.favorites.isEmpty)
+    }
+
     func testProRegionsAndStats() throws {
         let rect = CGRect(x: 0,y: 0,width: 128,height: 96)
         let blue = CIImage(color: CIColor(red: 0.2,green: 0.55,blue: 0.99)).cropped(to:rect)

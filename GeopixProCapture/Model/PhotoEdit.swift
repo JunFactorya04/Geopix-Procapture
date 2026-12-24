@@ -460,8 +460,16 @@ final class LookStore {
     private(set) var user: [UserLook] = []
     let folder: URL
     @ObservationIgnored private var cubes: [String: LUTCube] = [:]
+    /// Camera looks opened last, newest at the end (166 decoded at once would be 40 MB).
+    @ObservationIgnored private var recent: [(id: String, cube: LUTCube)] = []
+    /// Camera looks the person marked, in the order they were marked.
+    private(set) var favorites: [String]
+    private let defaults: UserDefaults
+    private static let favoritesKey = "media.looks.favorites"
 
-    init(folder: URL? = nil) {
+    init(folder: URL? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        favorites = (defaults.stringArray(forKey: Self.favoritesKey) ?? []).filter { CameraLooks.look($0) != nil }
         if let folder {
             self.folder = folder
         } else {
@@ -479,6 +487,7 @@ final class LookStore {
     func name(of look: String?) -> String {
         guard let look else { return "Original" }
         if let b = Self.builtIns.first(where: { $0.id == look }) { return b.name }
+        if let c = CameraLooks.look(look) { return c.name }
         if let u = user.first(where: { "user:\($0.id)" == look }) { return u.name }
         return "Look"
     }
@@ -487,12 +496,31 @@ final class LookStore {
     func cube(for look: String?) async -> LUTCube? {
         guard let look else { return nil }
         if let hit = cubes[look] { return hit }
+        if let camera = CameraLooks.look(look) { return await cube(of: camera) }
         guard let url = cubeURL(for: look) else { return nil }
         let cube = await Task.detached(priority: .userInitiated) {
             (try? String(contentsOf: url, encoding: .utf8)).flatMap { try? LUTCube(text: $0) }
         }.value
         if let cube { cubes[look] = cube }
         return cube
+    }
+
+    private func cube(of look: CameraLook) async -> LUTCube? {
+        if let i = recent.firstIndex(where: { $0.id == look.id }) {
+            let hit = recent.remove(at: i)
+            recent.append(hit)
+            return hit.cube
+        }
+        guard let cube = await Task.detached(priority: .userInitiated, operation: { CameraLooks.cube(look) }).value else { return nil }
+        recent.removeAll { $0.id == look.id }
+        recent.append((look.id, cube))
+        if recent.count > 30 { recent.removeFirst() }
+        return cube
+    }
+
+    func toggleFavorite(_ id: String) {
+        if favorites.contains(id) { favorites.removeAll { $0 == id } } else { favorites.append(id) }
+        defaults.set(favorites, forKey: Self.favoritesKey)
     }
 
     private func cubeURL(for look: String) -> URL? {

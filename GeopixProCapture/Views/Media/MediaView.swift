@@ -2,11 +2,15 @@ import SwiftUI
 import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
-/// from a camera card, from each new shot, or from iPhone Photos.
+/// from a camera card, from each new shot, or from iPhone Photos. Library and Edit are its two pages.
 struct MediaView: View {
     enum Filter: String, CaseIterable { case all = "All", raw = "RAW", notInPhotos = "Not in Photos", inPhotos = "In Photos" }
 
     private let library = MediaLibrary.shared
+    enum Page: String, CaseIterable { case library = "Library", edit = "Edit" }
+
+    @State private var page = UserDefaults.standard.bool(forKey: "demoMediaEdit") ? Page.edit : .library
+    @State private var editing: MediaShot.ID?
     @State private var filter = Filter.all
     @State private var selecting = false
     @State private var selection = Set<MediaShot.ID>()
@@ -50,71 +54,28 @@ struct MediaView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Filter", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-
-                if inbox.isOn {
-                    Button { showInbox = true } label: { InboxStrip(inbox: inbox) }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal)
-                        .accessibilityIdentifier("Wi-Fi inbox")
-                }
-
-                if let transfer = library.transfer {
-                    TransferStrip(transfer: transfer).padding(.horizontal)
-                }
-
-                if library.shots.isEmpty {
-                    empty
-                } else if shown.isEmpty {
-                    ContentUnavailableView("Nothing here", systemImage: "line.3.horizontal.decrease.circle",
-                                           description: Text("No shots match “\(filter.rawValue)”."))
-                        .padding(.top, 40)
-                } else {
-                    summary.padding(.horizontal)
-                    ForEach(groups) { group in
-                        Text(group.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal)
-                            .padding(.top, 6)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
-                            ForEach(group.shots) { shot in tile(shot) }
-                        }
-                    }
-                }
+        Group {
+            switch page {
+            case .library: grid
+            case .edit: MediaEditView(current: $editing, tab: demoTab) { showImport = true }
             }
-            .padding(.top, 4)
-            .padding(.bottom, selecting ? 90 : 24)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Media")
+        .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
         .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                if !library.shots.isEmpty {
-                    Button(selecting ? "Done" : "Select") {
-                        selecting.toggle()
-                        selection = []
-                    }
+            ToolbarItem(placement: .principal) {
+                Picker("Media page", selection: $page) {
+                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                .pickerStyle(.segmented)
+                .frame(width: 150)
+                .disabled(selecting)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showImport = true
-                } label: {
-                    Label("Import", systemImage: "square.and.arrow.down")
-                }
-                .accessibilityIdentifier("Import photos")
-            }
+            if page == .library { libraryTools }
         }
-        .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
         .sheet(isPresented: $showImport) { MediaImportSheet() }
         .sheet(isPresented: $showInbox) {
             NavigationStack {
@@ -127,7 +88,7 @@ struct MediaView: View {
         }
         .task {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
-            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, page == .library, demoEditor == nil {
                 // Trim opens the demo clip (it is written a moment after the library).
                 let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
                 for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
@@ -180,6 +141,77 @@ struct MediaView: View {
                     }
             }
         }
+    }
+
+    /// Screenshots: which panel -demoMediaEdit opens on.
+    private var demoTab: PhotoEditorView.Tab {
+        DemoMode.launched ? PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks : .looks
+    }
+
+    @ToolbarContentBuilder
+    private var libraryTools: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if !library.shots.isEmpty {
+                Button(selecting ? "Done" : "Select") {
+                    selecting.toggle()
+                    selection = []
+                }
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showImport = true
+            } label: {
+                Label("Import", systemImage: "square.and.arrow.down")
+            }
+            .accessibilityIdentifier("Import photos")
+        }
+    }
+
+    private var grid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Filter", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+
+                if inbox.isOn {
+                    Button { showInbox = true } label: { InboxStrip(inbox: inbox) }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal)
+                        .accessibilityIdentifier("Wi-Fi inbox")
+                }
+
+                if let transfer = library.transfer {
+                    TransferStrip(transfer: transfer).padding(.horizontal)
+                }
+
+                if library.shots.isEmpty {
+                    empty
+                } else if shown.isEmpty {
+                    ContentUnavailableView("Nothing here", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("No shots match “\(filter.rawValue)”."))
+                        .padding(.top, 40)
+                } else {
+                    summary.padding(.horizontal)
+                    ForEach(groups) { group in
+                        Text(group.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal)
+                            .padding(.top, 6)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                            ForEach(group.shots) { shot in tile(shot) }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, selecting ? 90 : 24)
+        }
+        .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
     }
 
     private var empty: some View {

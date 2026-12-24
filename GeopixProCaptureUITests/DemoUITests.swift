@@ -72,6 +72,33 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 20), "export adds a copy to Media")
     }
 
+    /// Media › Edit opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
+    func testMediaEditPageKeepsEdits() {
+        app.tabBars.buttons["Media"].tap()
+        let edit = app.navigationBars.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has an Edit page")
+        edit.tap()
+        let group = app.buttons["X-E5 looks"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
+        group.tap()
+        let look = app.buttons["Classic Chrome · X-E5"]
+        XCTAssertTrue(look.waitForExistence(timeout: 5))
+        look.tap()
+        XCTAssertTrue(look.isSelected)
+        XCTAssertTrue(app.buttons["Undo"].isEnabled)
+        let photos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit DSC'"))
+        XCTAssertGreaterThan(photos.count, 1, "the strip lists the photos")
+        let first = photos.matching(NSPredicate(format: "selected == YES")).firstMatch.label
+        photos.matching(NSPredicate(format: "selected == NO")).firstMatch.tap()
+        let kept = app.buttons.matching(NSPredicate(format: "label == %@", first + ", edited")).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 5), "the first photo kept its look")
+        kept.tap()
+        XCTAssertTrue(look.waitForExistence(timeout: 10), "and opens on that look again")
+        XCTAssertTrue(look.isSelected)
+        app.navigationBars.buttons["Library"].tap()
+        XCTAssertTrue(app.buttons["Import photos"].waitForExistence(timeout: 5))
+    }
+
     /// Frame: a 3D card with the camera signature, then a framed copy is exported.
     func testPhotoFrameAndSignatureExport() {
         app.tabBars.buttons["Media"].tap()
