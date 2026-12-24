@@ -39,8 +39,6 @@ struct CameraConsole: View {
     @State private var dial: DialTarget = .focus
     @State private var touches = 0
     @State private var showAssist = false
-    // `-demoStars YES` opens Star Focus straight away (screenshots).
-    @State private var showStars = UserDefaults.standard.bool(forKey: "demoStars")
     // `-demoFullScreen YES` opens the landscape monitor straight away (screenshots).
     @State private var showBig = UserDefaults.standard.bool(forKey: "demoFullScreen")
 
@@ -107,9 +105,6 @@ struct CameraConsole: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showBig = true } label: { Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") }
                 Menu {
-                    Button("Star Focus", systemImage: "sparkles") { showStars = true }
-                        .disabled(camera.connection != .connected || camera.captureMode == .video)
-                    Divider()
                     Toggle(isOn: Binding(get: { camera.showHistogram }, set: { camera.showHistogram = $0 })) {
                         Label("Histogram", systemImage: "chart.bar")
                     }
@@ -161,9 +156,6 @@ struct CameraConsole: View {
             }
             .environment(camera)
             .presentationDetents([.medium, .large])
-        }
-        .fullScreenCover(isPresented: $showStars) {
-            StarFocusView(camera: camera, blocked: rig.ramp.isOn && rig.ramp.camera === camera)
         }
         .fullScreenCover(isPresented: $showBig) {
             LandscapeMonitor(slots: [slot])

@@ -1,31 +1,22 @@
 import SwiftUI
 
-/// Timelapse › Auto Ramp. Off: one row. On: the camera's exposure and how far the photos are from the
-/// brightness to keep, all inside one screen.
+/// Timelapse › Auto Ramp and Star Focus, one row of two buttons. Auto Ramp opens under the row: the
+/// camera's exposure and how far the photos are from the brightness to keep. Star Focus slides up.
 struct AutoRampCard: View {
     @Environment(BoxStore.self) private var store
     @Environment(CameraRig.self) private var rig
     /// A preset is still setting the camera: its first photo would be the wrong one to start from.
     let presetRunning: Bool
+    @State private var stars: CameraSlot?
 
     var body: some View {
         let ramp = rig.ramp
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "sun.horizon.fill")
-                    .foregroundStyle(.orange)
-                    .frame(width: 26)
-                Text("Auto Ramp").fixedSize()
-                Spacer(minLength: 4)
-                Text(status.0)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(status.1)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .accessibilityIdentifier("rampStatus")
-                Toggle("Auto Ramp", isOn: Binding(get: { ramp.isOn }, set: turn))
-                    .labelsHidden()
+                opener("Auto Ramp", "sun.horizon.fill", .orange, status: status, open: ramp.isOn) { turn(!ramp.isOn) }
                     .disabled(!ramp.isOn && (camera == nil || presetRunning))
+                opener("Star Focus", "sparkles", .indigo, status: starStatus, open: false) { stars = camera }
+                    .disabled(camera == nil || presetRunning || starsBlocked)
             }
             if ramp.isOn, let camera = ramp.camera {
                 HStack(spacing: 8) {
@@ -36,14 +27,17 @@ struct AutoRampCard: View {
                 brightness
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, ramp.isOn ? 10 : 6)
+        .padding(8)
         .card()
         .animation(.snappy, value: ramp.isOn)
         // Screenshots.
         .task(id: camera?.id) {
             if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoRamp"), !ramp.isOn, camera != nil { turn(true) }
         }
+        .task(id: camera?.id) {
+            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoStars"), stars == nil { stars = camera }
+        }
+        .sheet(item: $stars) { StarFocusView(camera: $0.model, blocked: starsBlocked) }
         // Bulb is timed by the box, so the camera's shutter could not follow the light.
         .onChange(of: (store.box.cfg["tp.bulb"] ?? 0) != 0) { _, bulb in if bulb { ramp.stop() } }
     }
@@ -64,13 +58,50 @@ struct AutoRampCard: View {
                        reconnect: { [weak rig, weak slot] in if let slot { rig?.reconnect(slot) } })
     }
 
+    /// One of the two buttons; the line under the name says what it is doing.
+    private func opener(_ title: String, _ symbol: String, _ tint: Color, status: (String, Color), open: Bool,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).foregroundStyle(tint).frame(width: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                    Text(status.0).font(.caption2).foregroundStyle(status.1)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                Image(systemName: open ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(open ? tint.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(status.0)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Test photos and lens moves would end up in a timelapse that is being shot.
+    private var starsBlocked: Bool {
+        rig.ramp.isOn || (store.box.mode == "TIMELAPSE" && (store.box.timelapse ?? [:]).flag("run"))
+    }
+
+    private var starStatus: (String, Color) {
+        if camera == nil { return ("No camera", .secondary) }
+        return (starsBlocked ? "Before the timelapse" : "Focus on stars", .secondary)
+    }
+
     private var status: (String, Color) {
         let ramp = rig.ramp
-        guard ramp.isOn else { return camera == nil ? ("No camera", .secondary) : ("", .secondary) }
-        if ramp.camera?.connection != .connected { return ("Reconnecting, box keeps shooting", .orange) }
+        guard ramp.isOn else { return (camera == nil ? "No camera" : "Off", .secondary) }
+        if ramp.camera?.connection != .connected { return ("Reconnecting…", .orange) }
         switch ramp.phase {
         case .off: return ("", .secondary)
-        case .waiting: return ("Waiting for the first photo", .secondary)
+        case .waiting: return ("Waiting for a photo", .secondary)
         case .switching: return ("Setting mode M…", .secondary)
         case .needsManual: return ("Set the camera to M", .orange)
         case .limit: return (ramp.ramp.error < 0 ? "At max ISO" : "At fastest shutter", .orange)

@@ -88,7 +88,7 @@ shot 22_live_video           light live ""  "AUTO SHOOT" -demoCamera sony -demoV
 shot 22b_live_video_lut      light live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -live.lut.look Euro_Film -live.lut.level 70
 shot 22c_live_video_format   dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo FORMAT
 shot 22d_live_video_full     dark  live ""  "AUTO SHOOT" -demoCamera sony -demoVideo STBY -demoFullScreen YES -live.lut.look Euro_Film -live.lut.level 70
-shot 22e_star_focus       light live     ""     "AUTO SHOOT" -demoCamera sony -demoStars YES
+shot 06e_star_focus       light control  tp     "TIMELAPSE" -demoCamera sony -demoStars YES
 shot 23_live_fullscreen      dark  live ""  "AUTO SHOOT" -demoCamera sony -demoFullScreen YES
 shot 24_live_split_full      dark  live ""  "AUTO SHOOT" -demoCamera two -demoFullScreen YES
 shot 25_live_box_sheet       light live ""  "MENU"       -demoCamera sony -demoBoxSheet A

@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Live View › Star Focus, on one dark screen: the sky with the chosen star, the star enlarged beside
+/// Timelapse › Star Focus, on one dark screen: the sky with the chosen star, the star enlarged beside
 /// the focus curve (or the pixel check of the test photo), and two actions.
 struct StarFocusView: View {
     @Environment(\.dismiss) private var dismiss
-    /// Auto Ramp is steering this camera: a test exposure would spoil its timelapse.
+    /// A timelapse is being shot: a test exposure would spoil it.
     let blocked: Bool
     @State private var focus: StarFocus
 
@@ -115,7 +115,7 @@ struct StarFocusView: View {
     }
 
     private var status: (String, Color) {
-        if blocked { return ("Turn off Auto Ramp first", .orange) }
+        if blocked { return ("Stop the timelapse first", .orange) }
         if focus.camera.connection != .connected { return ("Camera offline", .orange) }
         switch focus.phase {
         case .focusing: return ("Turning the lens", .yellow)

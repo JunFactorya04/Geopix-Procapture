@@ -50,7 +50,7 @@ final class OneScreenUITests: XCTestCase {
     @MainActor
     func testAutoRampOpensAndFits() {
         let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
-        let toggle = app.switches["Auto Ramp"]
+        let toggle = app.buttons["Auto Ramp"]
         // A switch's own control sits at the trailing edge.
         let end = CGVector(dx: 0.9, dy: 0.5)
         let bulb = app.switches["Bulb Mode"]
@@ -60,19 +60,24 @@ final class OneScreenUITests: XCTestCase {
         bulb.coordinate(withNormalizedOffset: end).tap()
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         XCTAssertFalse(app.buttons["Brighter"].exists)
-        toggle.coordinate(withNormalizedOffset: end).tap()
+        toggle.tap()
         XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 8), "Bulb goes off")
         let brighter = app.buttons["Brighter"]
         assertAboveTabBar(brighter, in: app, "Brighter")
         assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
-        let counted = app.staticTexts.matching(NSPredicate(format: "identifier == 'rampStatus' AND label CONTAINS 'photos'")).firstMatch
-        XCTAssertTrue(counted.waitForExistence(timeout: 20), "photos are measured")
+        let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
+        wait(for: [counted], timeout: 20)
+        XCTAssertFalse(app.buttons["Star Focus"].isEnabled, "no test photos while the light is followed")
     }
 
     /// Star Focus finds the star, focuses on it and checks a test photo, on one screen.
     @MainActor
     func testStarFocus() {
-        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoStars", "YES")
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
+        let open = app.buttons["Star Focus"]
+        let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: open)
+        wait(for: [ready], timeout: 15)
+        open.tap()
         let auto = app.buttons["Auto focus"]
         XCTAssertTrue(auto.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["Check photo"].isHittable)
