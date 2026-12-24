@@ -124,7 +124,7 @@ struct AutoRampCard: View {
     private var brightness: some View {
         let ramp = rig.ramp.ramp
         let known = ramp.reference != nil
-        let place = min(max(ramp.error / 2, -1), 1)
+        let place = CGFloat(min(max(ramp.error / 2, -1), 1))
         return HStack(spacing: 10) {
             nudge("moon.fill", "Darker", brighter: false)
             GeometryReader { area in
