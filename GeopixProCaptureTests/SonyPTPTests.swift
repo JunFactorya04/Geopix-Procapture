@@ -174,6 +174,22 @@ final class SonyPTPParserTests: XCTestCase {
 }
 
 final class SonyCardReadTests: XCTestCase {
+    /// The A7 IV's 32-bit drive and mode values: every choice shows, and its own value goes back.
+    func testGroupedDriveAndModeValues() {
+        let drive = SonyProp(code: 0x5013, dataType: 6, current: 0x1_8015,
+                             enumeration: [1, 0x1_8010, 0x1_0002, 0x1_8015, 0x1_8012, 0x3_8005, 0x3_8003, 0x3_8004])
+        XCTAssertEqual(drive.enumeration.compactMap { SonyPTP.format(.drive, $0) },
+                       ["Single", "Cont. Hi+", "Cont. Hi", "Cont. Mid", "Cont. Lo", "Timer 2s", "Timer 5s", "Timer 10s"])
+        for raw in drive.enumeration {
+            XCTAssertEqual(SonyPTP.raw(.drive, SonyPTP.format(.drive, raw) ?? "", in: drive), raw)
+        }
+        let mode = SonyProp(code: 0x500E, dataType: 6, current: 1, enumeration: [1, 0x1_0002, 0x2_0003, 0x3_0004])
+        XCTAssertEqual(SonyPTP.raw(.mode, "A", in: mode), 0x2_0003)
+        XCTAssertEqual(SonyPTP.format(.mode, 0x3_0004), "S")
+        XCTAssertEqual(SonyPTP.raw(.drive, "Cont. Lo", in: nil), 0x8012, "older bodies: 16-bit values")
+        XCTAssertNil(SonyPTP.format(.mode, 0x7_8053))
+    }
+
     func testPTPList() throws {
         var data = Data()
         for n: UInt32 in [2, 0x10001, 0x20001] { data.appendLE(n) }

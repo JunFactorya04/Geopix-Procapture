@@ -257,13 +257,17 @@ final class SonyPTPTransport: CameraTransport {
         for setting in CameraModel.Setting.allCases {
             guard let code = SonyPTP.code(for: setting), news.contains(code), let p = props[code] else { continue }
             let ability = p.enumeration.compactMap { SonyPTP.format(setting, $0) }
+            if setting == .drive || setting == .mode, news.count > 100 {
+                CameraLog.add("Sony \(setting.rawValue): \(String(p.current, radix: 16)) of [" + p.enumeration.map { String($0, radix: 16) }.joined(separator: " ")
+                              + "], \(p.writable ? "can" : "can't") be set")
+            }
             model.applyRemote(setting, value: SonyPTP.format(setting, p.current), ability: ability.isEmpty ? nil : ability)
         }
         if news.contains(SonyPropCode.exposureProgram), let program = props[SonyPropCode.exposureProgram]?.current {
             // Movie exposure modes are 0x8050…0x8059 (dial on the movie position). In Photo the
             // MOVIE button (REC below) still records on the supported bodies, so the dial need not
             // move: only report movie, never "turn the dial".
-            model.cameraInMovieMode = (0x8050...0x805F).contains(program) ? true : nil
+            model.cameraInMovieMode = (0x8050...0x805F).contains(program & 0xFFFF) ? true : nil
         }
         if CameraModel.MovieSetting.allCases.contains(where: { news.contains(SonyMovie.code($0)) }) {
             let movie = SonyMovie.read(props)
@@ -282,7 +286,7 @@ final class SonyPTPTransport: CameraTransport {
     }
 
     func set(_ setting: CameraModel.Setting, value: String) {
-        guard let code = SonyPTP.code(for: setting), let raw = SonyPTP.parse(setting, value) else { return }
+        guard let code = SonyPTP.code(for: setting), let raw = SonyPTP.raw(setting, value, in: props[code]) else { return }
         let type = props[code]?.dataType ?? SonyPTP.defaultType(for: setting)
         let payload = SonyPTP.encode(raw, type: type)
         let client = client
@@ -815,10 +819,16 @@ enum SonyPTP {
         case .wb:
             return whiteBalance.first { $0.0 == v }?.1
         case .mode:
-            return programs.first { $0.0 == v }?.1
+            return programs.first { $0.0 == v & 0xFFFF }?.1
         case .drive:
-            return drives.first { $0.0 == v }?.1
+            return drives.first { $0.0 == v & 0xFFFF }?.1
         }
+    }
+
+    /// The value to send for a label: the camera's own one from its list when it has it. Newer bodies
+    /// (A7 IV) put a group number in the high half of the mode and drive values, e.g. 0x18012 for Cont. Lo.
+    static func raw(_ s: CameraModel.Setting, _ text: String, in prop: SonyProp?) -> Int64? {
+        prop?.enumeration.first { format(s, $0) == text } ?? parse(s, text)
     }
 
     /// Label → camera value (inverse of `format`).
