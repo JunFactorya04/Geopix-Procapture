@@ -1,5 +1,6 @@
 import Accelerate
 import CoreImage
+import ImageIO
 
 /// Sharpening that takes lens and sensor blur back instead of drawing lines along edges: Richardson-Lucy
 /// deconvolution of the brightness in linear light, the published method behind the "capture sharpening"
@@ -46,11 +47,8 @@ enum Deconvolution {
             var floor: Float = 1e-6
             vDSP_vthr(next, 1, &floor, &sharp, 1, vDSP_Length(n))
         }
-        // Limits and mask in square-root light, close to what the eye sees.
-        let root = vForce.sqrt(y)
-        let low = extreme(root, w, h, vDSP_vmin), high = extreme(root, w, h, vDSP_vmax)
-        let contrast = blur(vDSP.subtract(high, low), w, h, gaussian(1.5))
-        let threshold = Float(0.002 + 0.06 * masking)
+        let (low, high, contrast) = surroundings(y, w, h)
+        let threshold = Float(0.002 + maskingRange * masking)
         var gain = [Float](repeating: 1, count: n)
         for i in 0..<n {
             let t = min(1, max(0, contrast[i] / threshold - 0.5))
@@ -59,6 +57,104 @@ enum Deconvolution {
             gain[i] = 1 + mask * (kept * kept / y[i] - 1)
         }
         return gain
+    }
+
+    /// Contrast below which nothing is sharpened, with Masking at 100.
+    private static let maskingRange = 0.12
+
+    /// Darkest and brightest neighbour and their smoothed difference, in square-root light, close to what
+    /// the eye sees.
+    private static func surroundings(_ y: [Float], _ w: Int, _ h: Int) -> (low: [Float], high: [Float], contrast: [Float]) {
+        let root = vForce.sqrt(y)
+        let low = extreme(root, w, h, vDSP_vmin), high = extreme(root, w, h, vDSP_vmax)
+        return (low, high, blur(vDSP.subtract(high, low), w, h, gaussian(1.5)))
+    }
+
+    // MARK: Automatic values
+
+    /// What one piece of a photo tells: the blur at its edges (nil when it has few) and the contrast of
+    /// its calm areas, which is mostly noise.
+    struct Measure: Equatable, Sendable {
+        var blur: Double?
+        var noise: Double
+    }
+
+    /// An edge that is blurred once more loses the more steepness the sharper it was; the ratio gives its
+    /// blur without knowing its contrast.
+    static func measure(_ light: [Float], width w: Int, height h: Int) -> Measure {
+        guard w > 8, h > 8, light.count == w * h else { return Measure(blur: nil, noise: 0) }
+        let y = light.map { max($0, 1e-5) }
+        let soft = blur(y, w, h, gaussian(1))
+        var found = [Float]()
+        for step in [1, w] {
+            for row in 3..<h - 3 {
+                for x in 3..<w - 3 {
+                    let i = row * w + x
+                    let here = abs(y[i + step] - y[i - step])
+                    guard here > 0.06 else { continue }
+                    let ahead = abs(y[i + 2 * step] - y[i]), back = abs(y[i] - y[i - 2 * step])
+                    guard here >= back, here > ahead else { continue }
+                    let ratio = here / max(1e-6, abs(soft[i + step] - soft[i - step]))
+                    found.append(ratio > 1.02 ? 1 / (ratio * ratio - 1).squareRoot() : 5)
+                }
+            }
+        }
+        let calm = surroundings(y, w, h).contrast.sorted()
+        found.sort()
+        return Measure(blur: found.count >= 50 ? Double(found[found.count * 2 / 5]) : nil, noise: Double(calm[calm.count / 4]))
+    }
+
+    /// Radius of the sharpest parts (the rest may be out of focus on purpose), and a mask that leaves the
+    /// photo's own noise alone. The ISO only bounds the mask, so that a photo full of texture taken at a
+    /// low ISO is not held back.
+    static func settings(_ parts: [Measure], iso: Int?) -> (radius: Double, masking: Double) {
+        let blurs = parts.compactMap(\.blur).sorted()
+        let radius = blurs.isEmpty ? 1 : min(2, max(0.5, blurs[blurs.count / 4]))
+        let noises = parts.map(\.noise).sorted()
+        let noise = noises.isEmpty ? 0 : noises[noises.count / 4]
+        let limit: Double
+        switch iso ?? 800 {
+        case ...400: limit = 0.25
+        case ...1600: limit = 0.5
+        default: limit = 1
+        }
+        let masking = min(limit, max(0, (2.6 * noise - 0.002) / maskingRange))
+        return ((radius * 10).rounded() / 10, (masking * 50).rounded() * 2)
+    }
+
+    /// Reads 25 pieces of the full-size photo.
+    static func settings(for url: URL, raw: Bool, develop: RawDevelopment) -> (radius: Double, masking: Double)? {
+        guard let photo = PhotoRenderer.source(url, raw: raw, maxPixels: nil, develop: develop),
+              let linear = CGColorSpace(name: CGColorSpace.linearSRGB) else { return nil }
+        let whole = photo.extent
+        let side = min(256, Int(whole.width) / 2, Int(whole.height) / 2)
+        guard side > 32 else { return nil }
+        var parts = [Measure]()
+        for row in 0..<5 {
+            for column in 0..<5 {
+                let x = (whole.minX + (whole.width - CGFloat(side)) * CGFloat(column) / 4).rounded(.down)
+                let y = (whole.minY + (whole.height - CGFloat(side)) * CGFloat(row) / 4).rounded(.down)
+                var pixels = [Float](repeating: 0, count: side * side * 4)
+                PhotoRenderer.context.render(photo, toBitmap: &pixels, rowBytes: side * 16,
+                                             bounds: CGRect(x: x, y: y, width: CGFloat(side), height: CGFloat(side)),
+                                             format: .RGBAf, colorSpace: linear)
+                var light = [Float](repeating: 0, count: side * side)
+                for i in 0..<side * side {
+                    var sum: Float = 0.2126 * pixels[i * 4]
+                    sum += 0.7152 * pixels[i * 4 + 1]
+                    sum += 0.0722 * pixels[i * 4 + 2]
+                    light[i] = sum
+                }
+                parts.append(measure(light, width: side, height: side))
+            }
+        }
+        var iso: Int?
+        if let file = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let all = CGImageSourceCopyPropertiesAtIndex(file, 0, nil) as? [CFString: Any],
+           let exif = all[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first
+        }
+        return settings(parts, iso: iso)
     }
 
     private static func gaussian(_ sigma: Double) -> [Float] {

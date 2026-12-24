@@ -182,17 +182,15 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertNil(reopened.shots.first?.edit)
     }
 
-    func testExportMakesALinkedCopyResizedWithoutLocation() async throws {
+    func testExportWritesOneFileResizedWithoutLocation() async throws {
         let lib = MediaLibrary(folder: folder)
         let added = try await lib.add(data: try jpeg(gps: true), name: "DSC00002.JPG", camera: "ILCE-7M4", source: .card)
         let shot = try XCTUnwrap(added)
         var r = PhotoRecipe(); r.exposure = 0.5
         var options = ExportOptions(); options.size = .square; options.fill = true
-        let copy = try await lib.exportEdit(of: shot, recipe: r, options: options)
-        XCTAssertEqual(copy.parentID, shot.id)
-        XCTAssertEqual(copy.source, .edited)
-        XCTAssertEqual(lib.shots.count, 2)
-        let url = lib.url(of: copy.files[0])
+        let url = try await lib.exportEdit(of: shot, recipe: r, options: options)
+        XCTAssertEqual(url.lastPathComponent, "DSC00002_GPX.JPG")
+        XCTAssertEqual(lib.shots.count, 1, "no second photo in Media")
         let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
         XCTAssertNil(props[kCGImagePropertyGPSDictionary], "location removed by default")
@@ -224,7 +222,7 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(again, r)
     }
 
-    func testVideoExportTrimsAndKeepsALinkedCopy() async throws {
+    func testVideoExportTrimsIntoOneFile() async throws {
         let clip = folder.appendingPathComponent("clip.mp4")
         let made = await DemoVideo.make(at: clip)
         XCTAssertTrue(made)
@@ -233,10 +231,9 @@ final class PhotoEditTests: XCTestCase {
         let shot = try XCTUnwrap(added)
         XCTAssertTrue(shot.isVideo)
         var r = PhotoRecipe(); r.look = "Euro_Film"; r.strength = 0.7; r.trimStart = 0.5; r.trimEnd = 2
-        let copy = try await lib.exportVideo(of: shot, recipe: r, options: VideoExportOptions()) { _ in }
-        XCTAssertEqual(copy.parentID, shot.id)
-        XCTAssertTrue(copy.isVideo)
-        let info = await VideoTools.info(AVURLAsset(url: lib.url(of: copy.files[0])))
+        let out = try await lib.exportVideo(of: shot, recipe: r, options: VideoExportOptions()) { _ in }
+        XCTAssertEqual(lib.shots.count, 1, "no second clip in Media")
+        let info = await VideoTools.info(AVURLAsset(url: out))
         XCTAssertEqual(info.duration, 1.5, accuracy: 0.2, "only the kept part")
         XCTAssertEqual(info.size, CGSize(width: 960, height: 540))
     }
@@ -283,6 +280,27 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertGreaterThan(out[at + 34] - out[at + 30], light[at + 34] - light[at + 30] + 0.02)
         XCTAssertEqual(out[at + 5], light[at + 5], accuracy: 0.001)
         XCTAssertLessThan(out.max() ?? 1, 0.7 * 1.06)
+    }
+
+    /// Blur is read from edges of any contrast; noise raises the mask, and a low ISO bounds it.
+    func testSharpeningReadsBlurAndNoiseFromThePhoto() throws {
+        func edges(_ sigma: Double, noise: Float) -> [Float] {
+            var seed: UInt32 = 7
+            return (0..<128 * 128).map { i in
+                let x = Double(i % 128)
+                let step = 0.15 + 0.5 / (1 + exp(-(x - 40.3) * 1.7 / sigma)) - 0.3 / (1 + exp(-(x - 88.6) * 1.7 / sigma))
+                seed = seed &* 1664525 &+ 1013904223
+                return Float(step) + noise * (Float(seed >> 16) / 65535 - 0.5)
+            }
+        }
+        let sharp = Deconvolution.measure(edges(0.8, noise: 0), width: 128, height: 128)
+        let soft = Deconvolution.measure(edges(1.8, noise: 0), width: 128, height: 128)
+        XCTAssertGreaterThan(try XCTUnwrap(soft.blur), try XCTUnwrap(sharp.blur) + 0.4)
+        XCTAssertNil(Deconvolution.measure([Float](repeating: 0.4, count: 4096), width: 64, height: 64).blur)
+        let clean = Deconvolution.settings([sharp], iso: 6400), grainy = Deconvolution.measure(edges(0.8, noise: 0.06), width: 128, height: 128)
+        XCTAssertGreaterThan(Deconvolution.settings([grainy], iso: 6400).masking, clean.masking + 20)
+        XCTAssertLessThanOrEqual(Deconvolution.settings([grainy], iso: 100).masking, 26)
+        XCTAssertEqual(Deconvolution.settings([], iso: nil).radius, 1)
     }
 
     /// The same through Core Image, over the border between two tiles.

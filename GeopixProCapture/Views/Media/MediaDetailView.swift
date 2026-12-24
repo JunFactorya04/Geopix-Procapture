@@ -112,7 +112,7 @@ struct MediaDetailView: View {
                 .card()
                 .padding(.horizontal)
 
-                Text("Kept exactly as the camera wrote it: original bytes, EXIF and GPS. \(shot.camera) · added \(shot.date.formatted(date: .abbreviated, time: .shortened)).")
+                Text("\(shot.camera) · \(shot.date.formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 30)
@@ -171,7 +171,7 @@ struct MediaDetailView: View {
                 dismiss()
             }
         } message: {
-            Text("Only the copy in this app is deleted. The camera card and iPhone Photos are not touched.")
+            Text("Camera card and iPhone Photos are not touched.")
         }
     }
 

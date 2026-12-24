@@ -26,8 +26,6 @@ struct MediaEditView: View {
         } else {
             ContentUnavailableView {
                 Label("No photos to edit", systemImage: "slider.horizontal.3")
-            } description: {
-                Text("Import a photo and it opens here, ready to edit.")
             } actions: {
                 Button("Import photos", action: importPhotos).buttonStyle(.borderedProminent)
             }

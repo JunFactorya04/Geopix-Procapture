@@ -70,6 +70,9 @@ struct PhotoEditorView: View {
     /// Preview size against the full-size photo: sharpening is set in full-size pixels.
     @State private var shrink: CGFloat = 1
     @State private var fullScreen = false
+    /// Radius and masking read from the photo, and which source they were read from.
+    @State private var autoSharpen: (radius: Double, masking: Double)?
+    @State private var autoSharpenRaw: Bool?
     @State private var sharing: SharedFiles?
     @State private var before: UIImage?
     @State private var after: UIImage?
@@ -95,9 +98,9 @@ struct PhotoEditorView: View {
     @State private var naming = false
     @State private var presetName = ""
     @State private var confirmDiscard = false
-    @State private var options = ExportOptions()
+    @State private var options = ExportOptions.saved()
     @State private var exporting = false
-    @State private var exported: MediaShot?
+    @State private var exported: URL?
     @State private var note: String?
 
     // Colour mixer
@@ -219,6 +222,10 @@ struct PhotoEditorView: View {
         screen
             .sheet(item: $sharing) { ShareFiles(urls: $0.urls).presentationDetents([.medium, .large]) }
             .fullScreenCover(isPresented: $fullScreen) { fullScreenPhoto }
+            .onChange(of: options) { _, new in
+                new.save()
+                exported = nil
+            }
     }
 
     var body: some View {
@@ -231,6 +238,7 @@ struct PhotoEditorView: View {
         .onChange(of: options.size) { _, _ in renderFrame() }
         .onChange(of: after) { _, _ in renderFrame() }
         .onChange(of: recipe) { old, new in
+            exported = nil
             if embedded { keepSoon() }
             if !isVideo && (old.useRaw != new.useRaw || (new.useRaw && old.develop != new.develop)) {
                 baseTask?.cancel()
@@ -257,8 +265,6 @@ struct PhotoEditorView: View {
                 Task { await renderThumbs() }
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Saves global edits. Local masks stay with this photo.")
         }
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -380,7 +386,7 @@ struct PhotoEditorView: View {
                 VideoPlayer(player: player)
                     .overlay(alignment: .topLeading) {
                         if info.isHDR {
-                            Text("HDR clip · looks are made for normal video")
+                            Text("HDR clip")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
@@ -449,6 +455,7 @@ struct PhotoEditorView: View {
                         Button { showGraph.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .accessibilityLabel("RGB histogram")
                     }
+                    exportButton
                     moreMenu
                 }
                 .buttonStyle(.bordered)
@@ -458,6 +465,20 @@ struct PhotoEditorView: View {
             }
             .padding(6)
         }
+    }
+
+    /// One tap writes the photo with its edits to iPhone Photos, in the size and format of the Export tool.
+    private var exportButton: some View {
+        Button {
+            if isVideo { startVideoExport() } else { Task { await export() } }
+        } label: {
+            Image(systemName: "square.and.arrow.down")
+                .frame(height: 20)
+                .opacity(exporting ? 0 : 1)
+                .overlay { if exporting { ProgressView().controlSize(.small).tint(.white) } }
+        }
+        .disabled(exporting || base == nil)
+        .accessibilityLabel("Export to Photos")
     }
 
     private var moreMenu: some View {
@@ -485,9 +506,9 @@ struct PhotoEditorView: View {
             .disabled(recipe.isNeutral)
             if !isVideo {
                 Section("Lightroom (.xmp)") {
-                    Button("Export Preset · sliders, phone and desktop", systemImage: "slider.horizontal.3") { exportLightroom(.preset) }
+                    Button("Preset", systemImage: "slider.horizontal.3") { exportLightroom(.preset) }
                         .disabled(recipe.isNeutral)
-                    Button("Export Profile · exact look, desktop", systemImage: "camera.filters") { exportLightroom(.profile) }
+                    Button("Profile (desktop)", systemImage: "camera.filters") { exportLightroom(.profile) }
                         .disabled(recipe.look == nil || recipe.strength == 0)
                 }
             }
@@ -659,7 +680,6 @@ struct PhotoEditorView: View {
                     }.onEnded { _ in editingPro = false; anchor = nil })
             }
         }.padding(.horizontal,6)
-        Text("Tap to add a point · Drag to shape · Undo to remove").font(.caption2)
     }
 
     private func wheelValue(_ zone: String, _ field: String) -> Double {
@@ -734,12 +754,10 @@ struct PhotoEditorView: View {
             }
             row("RAW EV",recipe.develop.ev,-3...3,step:0.05) { v in continuous { $0.develop.ev = v } }
             row("Boost",recipe.develop.boost < 0 ? nativeBoost : recipe.develop.boost,0...1,step:0.01) { v in continuous { $0.develop.boost = v } }
-            if recipe.develop.boost < 0 { Text("Boost uses the camera decoder default").font(.caption2) }
         } else if canUseRaw {
             Button("Switch to RAW") { commit { $0.useRaw = true } }
         } else {
-            Text("Open a supported RAW file for sensor adjustments. Use Adjust → Temp for JPEG.")
-                .font(.callout)
+            Text("No RAW file").font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -806,8 +824,7 @@ struct PhotoEditorView: View {
     private var fitText: String {
         guard let look = CameraLooks.look(recipe.look) else { return "" }
         return "\(look.name): average \(String(format: "%.1f", look.mean)), 95% of colors under \(String(format: "%.1f", look.p95)). "
-            + "Smaller is closer to the look it copies. Measured by the look's author in simulation, "
-            + "not on a real A7 IV and not on this photo."
+            + "Author's simulation, not a real A7 IV."
     }
 
     private var looksPanel: some View {
@@ -856,7 +873,7 @@ struct PhotoEditorView: View {
         } else {
             ForEach(cameraLooks) { cameraLookButton($0) }
             if cameraLooks.isEmpty {
-                Text("Touch and hold a look, then Add to Favorites.")
+                Text("No favorites yet")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -1134,12 +1151,70 @@ struct PhotoEditorView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
                 ForEach(isVideo ? EditControl.basic : adjustPage.controls) { c in cell(c) }
             }
-            // Sharpen has one row; the panel keeps its height.
+            // Sharpen has one row and its Auto button; the panel keeps its height.
             .frame(height: 109, alignment: .top)
+            .overlay(alignment: .bottom) { if !isVideo && adjustPage == .sharpen { autoSharpenButton } }
         }
+        .task(id: "\(adjustPage.rawValue) \(recipe.useRaw) \(base != nil)") { await measureSharpness() }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 12)
+    }
+
+    private var autoSharpenOn: Bool {
+        guard let auto = autoSharpen else { return false }
+        return recipe.sharpenRadius == auto.radius && recipe.sharpenMasking == auto.masking
+    }
+
+    private var autoSharpenButton: some View {
+        Button {
+            guard let auto = autoSharpen else { return }
+            commit { r in
+                r.sharpenRadius = auto.radius
+                r.sharpenMasking = auto.masking
+                if r.sharpen == 0 { r.sharpen = 40 }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "wand.and.stars").font(.subheadline.weight(.semibold))
+                Text("Auto").font(.subheadline.weight(.bold))
+                Text(autoSharpen.map { String(format: "Radius %.1f · Masking %.0f", $0.radius, $0.masking) } ?? "")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).opacity(autoSharpenOn ? 1 : 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+        .disabled(autoSharpen == nil)
+        .accessibilityLabel("Auto sharpening")
+        .accessibilityAddTraits(autoSharpenOn ? .isSelected : [])
+    }
+
+    /// Runs when the Sharpen page opens, once per photo and source (RAW and JPEG are not equally sharp).
+    private func measureSharpness() async {
+        guard adjustPage == .sharpen, tab == .adjust, base != nil, let shot, !shot.isVideo, autoSharpenRaw != recipe.useRaw else { return }
+        let raw = recipe.useRaw
+        guard let file = (raw ? shot.files.first(where: \.isRaw) : nil) ?? shot.previewFile else { return }
+        let url = library.url(of: file)
+        let develop = recipe.develop
+        let isRaw = file.isRaw
+        autoSharpen = nil
+        let found = await Task.detached(priority: .userInitiated) { Deconvolution.settings(for: url, raw: isRaw, develop: develop) }.value
+        guard !Task.isCancelled, let found else { return }
+        autoSharpen = found
+        autoSharpenRaw = raw
+        // Sharpen was turned up while the photo was still being read: only values nobody touched change.
+        if recipe.sharpen > 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, recipe.sharpen != initial.sharpen {
+            recipe.sharpenRadius = found.radius
+            recipe.sharpenMasking = found.masking
+        }
     }
 
     private func cell(_ c: EditControl) -> some View {
@@ -1185,7 +1260,14 @@ struct PhotoEditorView: View {
         let snapped = (new * 100).rounded() / 100
         guard snapped != recipe[keyPath: kp] else { return }
         if !dragging { push(); dragging = true }
-        recipe[keyPath: kp] = snapped
+        var next = recipe
+        next[keyPath: kp] = snapped
+        // The first step of Sharpen starts from the values read from the photo.
+        if control == .sharpen, recipe.sharpen == 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, let auto = autoSharpen {
+            next.sharpenRadius = auto.radius
+            next.sharpenMasking = auto.masking
+        }
+        recipe = next
     }
 
     // MARK: Frame and signature
@@ -1283,9 +1365,7 @@ struct PhotoEditorView: View {
             Group {
                 switch options.frame.mark {
                 case .off:
-                    Text("Camera writes the model, lens and exposure from the photo's EXIF.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear
                 case .exif:
                     VStack(alignment: .leading, spacing: 1) {
                         Text(signature.camera.isEmpty ? "No camera in EXIF" : signature.camera).font(.subheadline.weight(.semibold))
@@ -1399,9 +1479,6 @@ struct PhotoEditorView: View {
             VStack(spacing: 0) {
                 Toggle("Remove location", isOn: $options.removeLocation)
                     .padding(.horizontal, 14).frame(height: 40)
-                Divider().padding(.leading, 14)
-                Toggle("Also save to Photos", isOn: $options.alsoToPhotos)
-                    .padding(.horizontal, 14).frame(height: 40)
             }
             .font(.subheadline)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1412,30 +1489,23 @@ struct PhotoEditorView: View {
                 } label: {
                     HStack {
                         if exporting { ProgressView().tint(.white) }
-                        Text(exporting ? "Exporting…" : "Export Copy")
+                        Text(exporting ? "Exporting…" : "Export")
                     }
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity, minHeight: 34)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(exporting || base == nil)
-                .accessibilityIdentifier("Export copy")
-                if let exported, let file = exported.files.first {
-                    ShareLink(item: library.url(of: file)) {
+                .accessibilityLabel("Export now")
+                if let exported {
+                    ShareLink(item: exported) {
                         Image(systemName: "square.and.arrow.up").frame(minWidth: 34, minHeight: 34)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Share the copy")
+                    .accessibilityLabel("Share the export")
                 }
             }
             .padding(.horizontal, 12)
-            Text(exported.map { "Saved as \($0.title) in Media. The original is unchanged." }
-                 ?? "Makes a new photo in Media. The original stays as the camera wrote it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
         }
     }
 
@@ -1444,8 +1514,11 @@ struct PhotoEditorView: View {
         exporting = true
         defer { exporting = false }
         do {
-            exported = try await library.exportEdit(of: shot, recipe: recipe, options: options)
-            note = "Copy saved in Media"
+            let o = options
+            let file = try await library.exportEdit(of: shot, recipe: recipe, options: o)
+            try await MediaLibrary.addToPhotos(file, video: false)
+            exported = file
+            note = o.size == .full ? "Saved to Photos" : "Saved to Photos · \(o.size.rawValue)"
         } catch {
             note = error.localizedDescription
         }
@@ -1698,9 +1771,6 @@ struct PhotoEditorView: View {
             VStack(spacing: 0) {
                 Toggle("Remove location", isOn: $videoOptions.removeLocation)
                     .padding(.horizontal, 14).frame(height: 40)
-                Divider().padding(.leading, 14)
-                Toggle("Also save to Photos", isOn: $videoOptions.alsoToPhotos)
-                    .padding(.horizontal, 14).frame(height: 40)
             }
             .font(.subheadline)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1718,31 +1788,24 @@ struct PhotoEditorView: View {
                     Button {
                         startVideoExport()
                     } label: {
-                        Text("Export Copy")
+                        Text("Export")
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(player == nil)
-                    .accessibilityIdentifier("Export copy")
-                    if let exported, let file = exported.files.first {
-                        ShareLink(item: library.url(of: file)) {
+                    .accessibilityLabel("Export now")
+                    if let exported {
+                        ShareLink(item: exported) {
                             Image(systemName: "square.and.arrow.up").frame(minWidth: 34, minHeight: 34)
                         }
                         .buttonStyle(.bordered)
-                        .accessibilityLabel("Share the copy")
+                        .accessibilityLabel("Share the export")
                     }
                 }
             }
             .frame(height: 40)
             .padding(.horizontal, 12)
-            Text(exported.map { "Saved as \($0.title) in Media. The original is unchanged." }
-                 ?? "Makes a new clip in Media with the look, colours and trim. Sound and orientation are kept.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
         }
     }
 
@@ -1756,8 +1819,10 @@ struct PhotoEditorView: View {
         exportJob = Task {
             defer { exporting = false }
             do {
-                exported = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
-                note = "Copy saved in Media"
+                let file = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
+                try await MediaLibrary.addToPhotos(file, video: true)
+                exported = file
+                note = "Saved to Photos"
             } catch is CancellationError {
                 note = "Export cancelled"
             } catch {

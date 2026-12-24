@@ -11,6 +11,22 @@ final class DemoUITests: XCTestCase {
         app.launch()
     }
 
+    /// Waits for the note after an export; the first export on a device asks for access to Photos.
+    private func expectSavedToPhotos(within seconds: TimeInterval, line: UInt = #line) {
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved to Photos'")).firstMatch
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if saved.waitForExistence(timeout: 1) { return }
+            guard alert.exists else { continue }
+            for name in ["Allow", "OK", "Allow Full Access"] where alert.buttons[name].exists {
+                alert.buttons[name].tap()
+                break
+            }
+        }
+        XCTFail("the export did not reach Photos", line: line)
+    }
+
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
@@ -47,7 +63,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
-    /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export makes a copy.
+    /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export saves to Photos.
     func testPhotoEditorLookAdjustExport() {
         app.tabBars.buttons["Media"].tap()
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01284'")).firstMatch
@@ -65,11 +81,10 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(exp.waitForExistence(timeout: 5), "Adjust shows the setting cells")
         XCTAssertTrue(app.descendants(matching: .any)["Dial"].exists, "and the ring")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 20), "export adds a copy to Media")
+        expectSavedToPhotos(within: 20)
     }
 
     /// Media › Edit opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
@@ -86,6 +101,8 @@ final class DemoUITests: XCTestCase {
         look.tap()
         XCTAssertTrue(look.isSelected)
         XCTAssertTrue(app.buttons["Undo"].isEnabled)
+        app.buttons["Export to Photos"].tap()
+        expectSavedToPhotos(within: 30)
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
@@ -94,6 +111,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Sharpen"].waitForExistence(timeout: 5))
         app.buttons["Sharpen"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Masking 0"].waitForExistence(timeout: 5), "sharpening has its own page")
+        XCTAssertTrue(app.buttons["Auto sharpening"].exists)
         app.buttons["Full screen"].tap()
         let close = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
@@ -113,7 +131,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Import photos"].waitForExistence(timeout: 5))
     }
 
-    /// Frame: a 3D card with the camera signature, then a framed copy is exported.
+    /// Frame: a 3D card with the camera signature, then the framed photo is exported.
     func testPhotoFrameAndSignatureExport() {
         app.tabBars.buttons["Media"].tap()
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01283'")).firstMatch
@@ -135,11 +153,10 @@ final class DemoUITests: XCTestCase {
         let framed = app.images["Photo with frame"]
         XCTAssertTrue(framed.waitForExistence(timeout: 10), "preview shows the frame")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 30), "framed copy added to Media")
+        expectSavedToPhotos(within: 30)
     }
 
     /// The demo clip opens in the same editor with Trim, and Export writes a new clip.
@@ -155,11 +172,10 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(trim.waitForExistence(timeout: 10), "clips get a Trim tab")
         XCTAssertTrue(app.buttons["Color"].exists, "and the Color tab")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 60), "export adds a clip to Media")
+        expectSavedToPhotos(within: 60)
     }
 
     /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.

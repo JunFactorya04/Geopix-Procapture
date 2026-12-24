@@ -13,7 +13,7 @@ enum EditError: LocalizedError {
         switch self {
         case .badLook: return "This file is not a 3D LUT (.cube, 2…65 points, values 0…1) or a Lightroom preset (.xmp)."
         case .unreadable: return "Geopix can't read this photo."
-        case .export: return "The copy could not be written. Check free space and try again."
+        case .export: return "The photo could not be written. Check free space and try again."
         }
     }
 }
@@ -1196,7 +1196,7 @@ extension PhotoRenderer {
 
 // MARK: - Export
 
-struct ExportOptions: Equatable {
+struct ExportOptions: Equatable, Sendable {
     enum Size: String, CaseIterable, Identifiable {
         case full = "Full", auto = "Auto 4:5 / 16:9", facebook = "Facebook 2048", instagram = "Instagram 4:5",
              square = "Square", story = "Story 9:16", wide = "16:9", instagramWide = "Instagram 1.91:1"
@@ -1224,9 +1224,26 @@ struct ExportOptions: Equatable {
     var fill = false
     var format = Format.jpeg
     var removeLocation = true
-    var alsoToPhotos = false
     /// Border / 3D card and signature (none by default).
     var frame = FrameOptions()
+
+    private static let key = "media.export"
+
+    /// The last used size, shape and format; the frame has its own store.
+    static func saved() -> ExportOptions {
+        var o = ExportOptions()
+        guard let d = UserDefaults.standard.dictionary(forKey: key) else { return o }
+        o.size = (d["size"] as? String).flatMap(Size.init(rawValue:)) ?? o.size
+        o.format = (d["format"] as? String).flatMap(Format.init(rawValue:)) ?? o.format
+        o.fill = d["fill"] as? Bool ?? o.fill
+        o.removeLocation = d["removeLocation"] as? Bool ?? o.removeLocation
+        return o
+    }
+
+    func save() {
+        UserDefaults.standard.set(["size": size.rawValue, "format": format.rawValue, "fill": fill,
+                                   "removeLocation": removeLocation] as [String: Any], forKey: Self.key)
+    }
 }
 
 enum PhotoExporter {
@@ -1320,24 +1337,27 @@ extension MediaLibrary {
         updateShot(id) { $0.edit = (recipe?.isNeutral ?? true) && recipe?.useRaw != true ? nil : recipe }
     }
 
-    /// Renders the edit and adds it to the library as a new shot linked to the original.
-    func exportEdit(of shot: MediaShot, recipe: PhotoRecipe, options: ExportOptions) async throws -> MediaShot {
+    /// Renders the edit into a file for Photos; the library keeps only the original and its recipe.
+    func exportEdit(of shot: MediaShot, recipe: PhotoRecipe, options: ExportOptions) async throws -> URL {
         let raw = recipe.useRaw ? shot.files.first(where: \.isRaw) : nil
         guard let file = raw ?? shot.previewFile else { throw EditError.unreadable }
         let source = url(of: file)
         let metadata = url(of: shot.files.first { !$0.isRaw } ?? file)
         let cube = await LookStore.shared.cube(for: recipe.look)
         let ext = options.format == .heif ? "HEIC" : "JPG"
-        let tmp = folder.appendingPathComponent(UUID().uuidString + ".partial")
+        let out = try Self.exportFile("\(shot.title)_GPX.\(ext)")
         try await Task.detached(priority: .userInitiated) {
             try PhotoExporter.write(source: source, raw: raw != nil, metadataFrom: metadata, recipe: recipe, cube: cube,
-                                    options: options, to: tmp)
+                                    options: options, to: out)
         }.value
-        guard let added = try await add(fileAt: tmp, name: "\(shot.title)_GPX.\(ext)", camera: shot.camera,
-                                        source: .edited, byContent: true) else { throw EditError.export }
-        updateShot(added.id) { $0.parentID = shot.id }
-        let final = shots.first { $0.id == added.id } ?? added
-        if options.alsoToPhotos { try await saveToPhotos(final) }
-        return final
+        return out
+    }
+
+    /// Where an export is written before it goes to Photos; the one before it is removed.
+    nonisolated static func exportFile(_ name: String) throws -> URL {
+        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
+        try? FileManager.default.removeItem(at: exports)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+        return exports.appendingPathComponent(name)
     }
 }

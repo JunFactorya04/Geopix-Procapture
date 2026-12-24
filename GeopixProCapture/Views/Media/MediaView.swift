@@ -122,7 +122,7 @@ struct MediaView: View {
                 } catch { note = error.localizedDescription }
             }
         } message: {
-            Text("Keeps each photo’s masks. Videos are skipped. Undo the last paste from Edits before leaving this screen.")
+            Text("Masks stay. Videos are skipped.")
         }
         .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove from Geopix", role: .destructive) {
@@ -131,7 +131,7 @@ struct MediaView: View {
                 selecting = false
             }
         } message: {
-            Text("Only the copies in this app are deleted. The camera card and iPhone Photos are not touched.")
+            Text("Camera card and iPhone Photos are not touched.")
         }
         .overlay(alignment: .bottom) {
             if let note {
@@ -222,8 +222,6 @@ struct MediaView: View {
     private var empty: some View {
         ContentUnavailableView {
             Label("No photos yet", systemImage: "photo.on.rectangle")
-        } description: {
-            Text("Import from a camera card, your Live View shots or iPhone Photos. Only the photos you pick are saved here.")
         } actions: {
             Button("Import photos") { showImport = true }
                 .buttonStyle(.borderedProminent)
