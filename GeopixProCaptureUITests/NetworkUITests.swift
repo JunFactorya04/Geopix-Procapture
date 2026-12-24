@@ -71,13 +71,14 @@ final class NetworkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Refresh station"].waitForExistence(timeout: 10))
         app.staticTexts["Lan"].tap()
         let remove = app.buttons["Remove guest"]
-        XCTAssertTrue(app.buttons["Copy code"].waitForExistence(timeout: 5))
-        for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.buttons["Copy web link"].waitForExistence(timeout: 5))
+        // Rows below the screen do not exist until the list scrolls to them.
+        for _ in 0..<4 where !(remove.exists && remove.isHittable) { app.swipeUp() }
         remove.tap()
         app.alerts.buttons["Remove"].tap()
-        XCTAssertTrue(app.staticTexts["Lan"].waitForNonExistence(timeout: 10))
         for _ in 0..<4 where !app.staticTexts["Minh"].exists { app.swipeDown() }
         XCTAssertTrue(app.staticTexts["Minh"].exists)
+        XCTAssertTrue(app.staticTexts["Lan"].waitForNonExistence(timeout: 10))
     }
 
     @MainActor

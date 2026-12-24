@@ -29,8 +29,14 @@ struct TeamPanel: View {
         }
       }
       Group {
-        invitation
-        if invite == nil { owner.disabled(station.locked) }
+        // A running session comes first; otherwise most people are here to join one.
+        if invite == nil, station.account.session != nil {
+          owner.disabled(station.locked)
+          invitation
+        } else {
+          invitation
+          if invite == nil { owner.disabled(station.locked) }
+        }
       }
       .disabled(station.busy)
     }
