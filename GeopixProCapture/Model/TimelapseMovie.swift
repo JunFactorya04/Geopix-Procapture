@@ -261,7 +261,7 @@ final class TimelapseMovie {
     }
 
     private func originals(of session: TimelapseSession) async throws -> [Frame] {
-        let (card, files) = try await TimelapseOriginals.find(session.photos(), in: cards())
+        let (card, files) = try await TimelapseOriginals.find(session.photos(), missed: session.missed, in: cards())
         state = .copying(0, files.count)
         let copies = try await TimelapseOriginals.copy(files, from: card, to: session.originals) { [weak self] n in
             self?.state = .copying(n, files.count)

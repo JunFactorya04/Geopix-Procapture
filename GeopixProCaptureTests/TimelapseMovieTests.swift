@@ -159,6 +159,63 @@ final class TimelapseMovieTests: XCTestCase {
         } catch { XCTAssertEqual(error as? TimelapseOriginals.Problem, .noCamera) }
     }
 
+    /// The WiFi was gone for the first two photos and from the sixth on: the card has the rest.
+    @MainActor
+    func testFindsWhatTheAppMissed() async throws {
+        func photo(_ i: Int, n: Int?) -> TimelapseSession.Photo {
+            var facts = PhotoFacts()
+            facts.taken = String(format: "2026:12:25 18:%02d:%02d", 3 + i * 16 / 60, i * 16 % 60)
+            (facts.zone, facts.shutter) = ("+08:00", 13)
+            return .init(file: "\(i).jpg", name: "SHOT_\(i).JPG", data: facts, n: n)
+        }
+        // Two test photos long before, 20 photos every 16 s, three more after a break. Newest first, in pages.
+        let start = 1_798_192_980_000
+        let times = [-900, -600] + (0..<20).map { $0 * 16 } + [900, 905, 910]
+        let files = times.enumerated().map { i, t in
+            CardFile(path: "/x/DSC\(100 + i).JPG", storage: "Slot 1", folder: "100MSDCF", bytes: 10, stamp: "\(start + t * 1000 + 14000)-0")
+        }
+        let source = CardSource(id: "t", camera: "ILCE-7M4", detail: "", list: { _ in files.reversed() }, thumbnail: { _ in Data() },
+                                original: { _ in throw URLError(.unknown) })
+        let got = (2..<6).map { photo($0, n: $0 + 1) }
+        func names(_ missed: TimelapseOriginals.Missed) async throws -> [String] {
+            try await TimelapseOriginals.find(got, missed: missed, in: [source]).1.map(\.name)
+        }
+        func all(_ range: ClosedRange<Int>) -> [String] { range.map { "DSC\(102 + $0).JPG" } }
+        var found = try await names(.init(before: 2, after: nil))
+        XCTAssertEqual(found, all(0...19), "up to the break")
+        found = try await names(.init(before: 2, after: 5))
+        XCTAssertEqual(found, all(0...10), "the box counted 5 more")
+        found = try await names(.init(before: 50, after: nil))
+        XCTAssertEqual(found, all(0...19), "never over a break")
+        XCTAssertTrue(TimelapseLog.isSame(got, away: 7200, shots: 6 + 450), "the box went on for two hours")
+        XCTAssertFalse(TimelapseLog.isSame(got, away: 7200, shots: 20), "another timelapse")
+        XCTAssertFalse(TimelapseLog.isSame(got, away: 60, shots: 2), "the box counts anew")
+    }
+
+    /// The box ran on while the app heard nothing: its count tells how many photos are only on the card.
+    @MainActor
+    func testLogKeepsTheBoxsCount() async throws {
+        let log = TimelapseLog(root: folder), camera = CameraModel()
+        func shoot(_ range: Range<Int>) async throws {
+            for i in range {
+                log.boxRuns(true, shots: i + 1)
+                log.take(try photo(0.5, second: i), name: "SHOT_\(i).JPG", from: camera)
+                let before = log.sessions.first?.count ?? 0
+                for _ in 0..<200 where (log.sessions.first?.count ?? 0) <= before { try await Task.sleep(for: .milliseconds(10)) }
+            }
+        }
+        log.boxRuns(false, shots: 480)
+        try await shoot(4..<8)
+        XCTAssertEqual(log.last?.missed, nil, "4 photos of 8")
+        log.boxRuns(false, shots: 300)
+        for _ in 0..<200 where log.last?.info.ended == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(log.sessions.count, 1)
+        XCTAssertEqual(log.last?.missed, .init(before: 4, after: 292))
+        // A new start counts from one again.
+        try await shoot(0..<1)
+        XCTAssertEqual(log.sessions.count, 2)
+    }
+
     func testReadsEveryCardsTime() {
         func date(_ stamp: String) -> Date? { CardFile(path: "/a.JPG", stamp: stamp).taken(zone: 28800) }
         let noon = ISO8601DateFormatter().date(from: "2026-12-25T10:03:11Z")

@@ -82,7 +82,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
         // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
-        .onChange(of: timelapseRuns, initial: true) { _, runs in TimelapseLog.shared.boxRuns(runs) }
+        .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
         .onOpenURL { url in
             guard url.absoluteString.hasPrefix(TeamInvite.prefix) || url.absoluteString.hasPrefix(TeamInvite.web) else { return }
             nav.teamLink = url.absoluteString
@@ -105,11 +105,15 @@ struct RootView: View {
         }
     }
 
-    private var timelapseRuns: Bool {
-        store.boxes.values.contains { box in
-            guard box.mode == "TIMELAPSE", let tp = box.timelapse else { return false }
-            return tp.flag("run") || tp.flag("pau")
-        }
+    private struct BoxTimelapse: Equatable {
+        var runs = false
+        var shots: Int?
+    }
+
+    private var timelapse: BoxTimelapse {
+        let all = store.boxes.sorted { $0.key < $1.key }.compactMap { _, box in box.mode == "TIMELAPSE" ? box.timelapse : nil }
+        let running = all.first { $0.flag("run") || $0.flag("pau") }
+        return .init(runs: running != nil, shots: (running ?? all.first)?.int("n"))
     }
 
     /// Tapping Control while already on Control returns to the grid.

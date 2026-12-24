@@ -14,6 +14,10 @@ final class TimelapseSession: Identifiable {
         var ended: Date?
         /// The colours chosen for the video.
         var recipe: PhotoRecipe?
+        /// The box's own count of photos, as last heard.
+        var shots: Int?
+        /// The box said it was over, but not how many photos it took meanwhile.
+        var endUnknown: Bool?
     }
 
     /// One line of `photos.jsonl`.
@@ -21,6 +25,8 @@ final class TimelapseSession: Identifiable {
         var file: String
         var name: String
         var data: PhotoFacts
+        /// The box's count when the photo came in: tells how many the app missed.
+        var n: Int?
     }
 
     private(set) var info: Info
@@ -68,6 +74,19 @@ final class TimelapseSession: Identifiable {
         count += 1
     }
 
+    /// Enough for a video. The box counts too: the camera's card has what the app missed.
+    var isWorthKeeping: Bool {
+        count >= TimelapseLog.fewest || count >= 3 && (info.shots ?? 0) >= TimelapseLog.fewest
+    }
+
+    /// Where this timelapse goes on before and after the photos the app got.
+    var missed: TimelapseOriginals.Missed {
+        let photos = photos()
+        let after: Int? = if info.ended == nil || info.endUnknown == true { nil }
+            else if let shots = info.shots, let n = photos.last?.n { max(shots - n, 0) } else { 0 }
+        return .init(before: max((photos.first?.n ?? 1) - 1, 0), after: after)
+    }
+
     func change(_ edit: (inout Info) -> Void) {
         edit(&info)
         save()
@@ -92,6 +111,9 @@ final class TimelapseLog {
     @ObservationIgnored private weak var source: CameraModel?
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private var waiting = 0
+    /// The box's count of photos in this timelapse, and when it last changed.
+    @ObservationIgnored private var shots: Int?
+    @ObservationIgnored private var counted = Date()
 
     nonisolated static let copyPixels = 1920
     /// Fewer photos are a test, not a timelapse.
@@ -111,18 +133,39 @@ final class TimelapseLog {
         sessions = folders.compactMap(TimelapseSession.init(folder:)).sorted { $0.info.started > $1.info.started }
     }
 
-    /// Those worth showing.
-    var finished: [TimelapseSession] { sessions.filter { $0 !== open && $0.count >= Self.fewest } }
+    /// Those worth showing, with the one still running: out of the box's reach nobody says that it is over.
+    var finished: [TimelapseSession] { sessions.filter(\.isWorthKeeping) }
     var last: TimelapseSession? { finished.first }
 
-    /// The box started or stopped. A pause belongs to the timelapse.
-    func boxRuns(_ runs: Bool) {
+    /// The box started, stopped or counted another photo. A pause belongs to the timelapse.
+    func boxRuns(_ runs: Bool, shots n: Int? = nil) {
+        let known = shots
+        if running, let n, let known, n < known {
+            if runs {
+                // Another timelapse began while the box was out of reach.
+                close(endUnknown: Date().timeIntervalSince(counted) > 90)
+            } else {
+                // Some count is lost at the end. Heard at once, the last one still holds.
+                running = false
+                shots = nil
+                return close(endUnknown: Date().timeIntervalSince(counted) > 90)
+            }
+        }
+        if let n, n != known {
+            shots = n
+            counted = Date()
+            if running || runs { open?.change { $0.shots = n } }
+        }
         guard runs != running else { return }
         running = runs
-        if !runs { close() }
+        if !runs {
+            shots = nil
+            // No word from the box itself: it may go on.
+            close(endUnknown: n == nil && known != nil)
+        }
     }
 
-    private func close() {
+    private func close(endUnknown: Bool = false) {
         let session = open
         open = nil
         source = nil
@@ -131,7 +174,14 @@ final class TimelapseLog {
         Task {
             await queue?.value
             guard let session, session !== open else { return }
-            if session.count < Self.fewest { remove(session) } else { session.change { $0.ended = Date() } }
+            if session.isWorthKeeping {
+                session.change {
+                    $0.ended = Date()
+                    $0.endUnknown = endUnknown
+                }
+            } else {
+                remove(session)
+            }
         }
     }
 
@@ -141,12 +191,12 @@ final class TimelapseLog {
         guard running, waiting < 5, source == nil || source === camera, let session = session(for: camera) else { return }
         waiting += 1
         let file = String(format: "%06d.jpg", session.count + waiting)
-        let out = session.folder.appendingPathComponent(file)
+        let out = session.folder.appendingPathComponent(file), n = shots
         queue = Task { [queue] in
             await queue?.value
             let facts = await Task.detached(priority: .utility) { PhotoProxy.make(from: data, to: out, pixels: Self.copyPixels) }.value
             waiting -= 1
-            if let facts { session.add(.init(file: file, name: name, data: facts)) }
+            if let facts { session.add(.init(file: file, name: name, data: facts, n: n)) }
         }
     }
 
@@ -154,20 +204,33 @@ final class TimelapseLog {
         if let open { return open }
         source = camera
         // The app was closed meanwhile and the box went on: same timelapse.
-        if let last = sessions.first, last.info.ended == nil, last.info.camera == camera.mediaCameraName,
+        if let last = sessions.first, last.info.ended == nil || last.info.endUnknown == true, last.info.camera == camera.mediaCameraName,
            let touched = try? last.folder.appendingPathComponent("photos.jsonl").resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-           Date().timeIntervalSince(touched) < 3600 {
+           Self.isSame(last.photos(), away: Date().timeIntervalSince(touched), shots: shots) {
             open = last
+            last.change {
+                $0.shots = shots ?? $0.shots
+                $0.ended = nil
+                $0.endUnknown = nil
+            }
             return last
         }
         guard let new = try? TimelapseSession(in: root, camera: camera.mediaCameraName) else { return nil }
+        new.change { $0.shots = shots }
         sessions.insert(new, at: 0)
         open = new
         CameraLog.add("Timelapse log: started")
         return new
     }
 
+    /// Whether the box kept shooting all the time the app was away, however long that was.
+    nonisolated static func isSame(_ photos: [TimelapseSession.Photo], away: TimeInterval, shots: Int?) -> Bool {
+        guard let shots, let n = photos.last?.n, let step = TimelapseOriginals.step(photos) else { return away < 3600 }
+        return shots >= n && Double(shots - n) * step >= away * 0.8 - 120
+    }
+
     func remove(_ session: TimelapseSession) {
+        if session === open { open = nil }
         try? FileManager.default.removeItem(at: session.folder)
         sessions.removeAll { $0 === session }
     }
@@ -316,18 +379,36 @@ enum TimelapseOriginals {
         }
     }
 
+    /// How many photos the box took before the first and after the last one the app got. nil = not known.
+    struct Missed: Equatable {
+        var before = 0
+        var after: Int? = 0
+    }
+
+    /// Usual time from one photo to the next.
+    nonisolated static func step(_ photos: [TimelapseSession.Photo]) -> TimeInterval? {
+        let dates = photos.compactMap(\.data.date).sorted()
+        let steps = zip(dates.dropFirst(), dates).map { $0.timeIntervalSince($1) }.sorted()
+        return steps.isEmpty ? nil : max(steps[steps.count / 2], 1)
+    }
+
     /// The files of the timelapse, oldest first, one per shot: the JPEG, or the RAW when there is none.
-    static func find(_ photos: [TimelapseSession.Photo], in sources: [CardSource]) async throws -> (CardSource, [CardFile]) {
+    /// Those the app missed are found by going on from file to file in the rhythm of the timelapse.
+    static func find(_ photos: [TimelapseSession.Photo], missed: Missed = .init(), in sources: [CardSource]) async throws -> (CardSource, [CardFile]) {
         guard !sources.isEmpty else { throw Problem.noCamera }
         let zone = PhotoFacts.seconds(photos.first?.data.zone)
         let dates = photos.compactMap(\.data.date)
         guard let first = dates.min(), let last = dates.max() else { throw Problem.notFound }
         // The card's time is when the file was made: after a long exposure and its noise reduction.
-        let span = first.addingTimeInterval(-2)...last.addingTimeInterval(65)
+        // It is there before the next photo starts.
+        let step = Self.step(photos)
+        let span = first.addingTimeInterval(-2)...last.addingTimeInterval(step.map { max($0 - 1, 3) } ?? 65)
+        let pause = step.map { 3 * $0 + 5 } ?? 0
+        let earliest = span.lowerBound.addingTimeInterval(-Double(missed.before) * pause)
         let names = Set(photos.map { MediaLibrary.stem(of: $0.name) })
         var best: (CardSource, [CardFile])?, problem: Error?
         for source in sources {
-            var found: [CardFile] = []
+            var seen: [CardFile] = []
             do {
                 let pages = source.pages()
                 var newestFirst: Bool?
@@ -336,20 +417,32 @@ enum TimelapseOriginals {
                     let page = try await pages.next()
                     let times = page.files.compactMap { $0.taken(zone: zone) }
                     if newestFirst == nil, let a = times.first, let b = times.last, a != b { newestFirst = a > b }
-                    // Canon sends the photos under their card names, Sony without.
-                    found += page.files.filter { file in names.contains(file.stem) || file.taken(zone: zone).map(span.contains) ?? false }
+                    seen += page.files.filter { file in names.contains(file.stem) || file.taken(zone: zone).map { $0 >= earliest } ?? false }
                     if !page.more { break }
-                    if newestFirst == true, let oldest = times.min(), oldest < span.lowerBound { break }
+                    if newestFirst == true, let oldest = times.min(), oldest < earliest { break }
                 }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 problem = error
             }
+            // Canon sends the photos under their card names, Sony without.
+            let shots = pick(seen, zone: zone), times = shots.map { $0.taken(zone: zone) }
+            let sure = shots.indices.filter { names.contains(shots[$0].stem) || times[$0].map(span.contains) ?? false }
+            guard var from = sure.first, var to = sure.last else { continue }
+            func follows(_ i: Int) -> Bool {
+                guard shots.indices.contains(i - 1), shots.indices.contains(i), let a = times[i - 1], let b = times[i] else { return false }
+                return b.timeIntervalSince(a) <= pause
+            }
+            var before = missed.before, after = missed.after ?? .max
+            while before > 0, follows(from) { (from, before) = (from - 1, before - 1) }
+            while after > 0, follows(to + 1) { (to, after) = (to + 1, after - 1) }
+            let kept = Set(sure)
+            let found = shots.indices.filter { kept.contains($0) || $0 >= from && $0 < sure[0] || $0 > sure[sure.count - 1] && $0 <= to }.map { shots[$0] }
             if found.count > best?.1.count ?? 0 { best = (source, found) }
         }
         guard let (source, files) = best else { throw problem ?? Problem.notFound }
-        return (source, pick(files, zone: zone))
+        return (source, files)
     }
 
     static func pick(_ files: [CardFile], zone: Int) -> [CardFile] {
