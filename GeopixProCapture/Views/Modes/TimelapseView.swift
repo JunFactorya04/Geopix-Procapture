@@ -67,7 +67,7 @@ struct TimelapseSections: View {
         rig.slots.filter { $0.model.connection == .connected }.map { ($0.title, $0.model) }
     }
 
-    /// What the presets do to the camera; always two lines high so the page does not move.
+    /// What the presets do to the camera; one line, two only with more cameras.
     private var cameraLine: some View {
         let (text, color): (String, Color) = {
             switch cameraSetup.state {
@@ -75,14 +75,14 @@ struct TimelapseSections: View {
             case .done(let text, let complete): return (text, complete ? .green : .orange)
             case .idle:
                 let names = cameras.map(\.name)
-                return (names.isEmpty ? "Connect a camera in Live View and a preset also sets its ISO, aperture and shutter."
+                return (names.isEmpty ? "Connect a camera and presets set it too."
                         : "Presets also set " + names.joined(separator: ", ") + ".", .secondary)
             }
         }()
         return Text(text)
             .font(.caption)
             .foregroundStyle(color)
-            .lineLimit(2, reservesSpace: true)
+            .lineLimit(1...2)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("cameraSetup")

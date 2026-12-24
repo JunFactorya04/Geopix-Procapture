@@ -75,7 +75,7 @@ struct AutoRampCard: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 40)
             .background(open ? tint.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)

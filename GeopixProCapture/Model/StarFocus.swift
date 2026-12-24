@@ -36,7 +36,15 @@ final class StarFocus {
     private(set) var samples: [StarReport.Place: CGImage] = [:]
 
     /// Where the person tapped, as a unit point; nil = the brightest star.
-    var target: CGPoint? { didSet { star = nil } }
+    var target: CGPoint? {
+        didSet {
+            star = nil
+            chosen = nil
+        }
+    }
+
+    /// Where the star being focused on is: once sharp it may no longer be the first choice.
+    @ObservationIgnored private var chosen: CGPoint?
 
     @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private var work: Task<Void, Never>?
@@ -94,7 +102,9 @@ final class StarFocus {
 
     private func find(in grey: GreyImage) async -> Star? {
         let last = magnified ? nil : star
-        let near = magnified ? CGPoint(x: 0.5, y: 0.5) : target
+        let near = magnified ? CGPoint(x: 0.5, y: 0.5) : (chosen ?? target)
+        // A tap is less exact than a measured place.
+        let radius = !magnified && chosen != nil ? 0.05 : 0.15
         return await Task.detached(priority: .userInitiated) {
             // Follow the star: it drifts, and it moves a little while the lens turns.
             if let last, let again = StarMeter.measure(grey, nearX: last.x, y: last.y, maxRadius: 40),
@@ -102,7 +112,7 @@ final class StarFocus {
             let all = StarMeter.stars(in: grey, limit: 30, maxRadius: 40)
             guard let near else { return all.first { !$0.saturated } ?? all.first }
             let x = near.x * Double(grey.width), y = near.y * Double(grey.height)
-            let reach = Double(grey.width) * 0.15
+            let reach = Double(grey.width) * radius
             return all.filter { hypot($0.x - x, $0.y - y) < reach }.max { $0.flux < $1.flux }
         }.value
     }
@@ -115,6 +125,7 @@ final class StarFocus {
         note = .none
         report = nil
         search = nil
+        chosen = nil
         work = Task { [weak self] in await self?.runFocus() }
     }
 
@@ -123,8 +134,8 @@ final class StarFocus {
         CameraLog.add("Star Focus: start")
         if camera.focusMode != .mf { camera.setFocusMode(.mf) }
         usesPhotos = await measureLive() == nil
-        if !usesPhotos, let star, let picture {
-            let place = CGPoint(x: star.x / Double(picture.width), y: star.y / Double(picture.height))
+        keepStar()
+        if !usesPhotos, let place = chosen {
             if await camera.magnify(at: place) {
                 magnified = true
                 self.star = nil
@@ -183,7 +194,16 @@ final class StarFocus {
         if let sky { await sky.turn(Double(strength * count)) } else { await camera.focusDrive(strength: strength, count: count) }
     }
 
-    private func measure() async -> Double? { usesPhotos ? await measurePhoto() : await measureLive() }
+    private func measure() async -> Double? {
+        let size = usesPhotos ? await measurePhoto() : await measureLive()
+        keepStar()
+        return size
+    }
+
+    private func keepStar() {
+        guard !magnified, chosen == nil, let star, let picture else { return }
+        chosen = CGPoint(x: star.x / Double(picture.width), y: star.y / Double(picture.height))
+    }
 
     /// Middle value of a few pictures taken after the lens came to rest; the air makes single ones jump.
     private func measureLive() async -> Double? {

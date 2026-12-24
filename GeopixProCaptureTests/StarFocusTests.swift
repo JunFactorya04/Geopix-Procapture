@@ -127,6 +127,7 @@ final class StarFocusTests: XCTestCase {
         focus.focus()
         for _ in 0..<1800 where focus.phase.isBusy { try await Task.sleep(for: .milliseconds(50)) }
         guard case .focused(let size) = focus.note else { return XCTFail("\(focus.note)") }
+        XCTAssertFalse(focus.usesPhotos)
         XCTAssertLessThan(size, 4)
         focus.check()
         for _ in 0..<600 where focus.phase.isBusy { try await Task.sleep(for: .milliseconds(50)) }

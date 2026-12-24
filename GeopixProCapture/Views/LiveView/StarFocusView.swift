@@ -205,7 +205,7 @@ struct StarFocusView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 Button { focus.check() } label: {
-                    Label("Check photo", systemImage: "checkmark.magnifyingglass").frame(maxWidth: .infinity, minHeight: 36)
+                    Label("Check photo", systemImage: "sparkle.magnifyingglass").frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
             }
