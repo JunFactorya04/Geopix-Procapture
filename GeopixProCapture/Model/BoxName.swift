@@ -33,6 +33,19 @@ struct BoxName: Equatable {
         String(text.uppercased().unicodeScalars.filter { ("A"..."Z").contains($0) }.prefix(3).map(Character.init))
     }
 
+    /// The box's name in a Bluetooth name: without the " REMOTE" it adds while a phone may pair as its
+    /// shutter remote. Nil when it is not a Geopix box's name.
+    static func advertised(_ name: String?) -> String? {
+        guard var name, name.hasPrefix(brand) else { return nil }
+        if name.hasSuffix(" REMOTE") { name.removeLast(7) }
+        return name.count > brand.count ? name : nil
+    }
+
+    /// True for "GEOPIX-TNA-01", false for a letter name ("GEOPIX-B").
+    static func isFull(_ name: String) -> Bool {
+        name.hasPrefix(brand) && BoxName(code: String(name.dropFirst(brand.count))) != nil
+    }
+
     /// Name shown for a box: its own name when it has one, else the letter.
     static func shown(code: String?, label: String) -> String {
         code.flatMap { BoxName(code: $0) }?.full ?? brand + label
