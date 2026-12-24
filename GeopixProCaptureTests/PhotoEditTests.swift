@@ -272,32 +272,48 @@ final class PhotoEditTests: XCTestCase {
     /// A blurred edge gets steeper, without a halo and without touching the flat areas.
     func testSharpeningTakesBlurBackWithoutHalos() {
         let w = 64, h = 24
-        let row = (0..<w).map { x in Float(0.1 + 0.6 / (1 + exp(-Double(x - 32) / 0.9))) }
-        let light = [Float]((0..<h).map { _ in row }.joined())
+        var light: [Float] = []
+        for _ in 0..<h {
+            for x in 0..<w { light.append(Float(0.1 + 0.6 * rise(Double(x), at: 32, over: 0.9))) }
+        }
         let gain = Deconvolution.gains(light, width: w, height: h, radius: 1.2, masking: 0)
-        let out = zip(light, gain).map { $0 * $1 }
+        var out: [Float] = []
+        for i in 0..<light.count { out.append(light[i] * gain[i]) }
         let at = 12 * w
-        XCTAssertGreaterThan(out[at + 34] - out[at + 30], light[at + 34] - light[at + 30] + 0.02)
+        let steeper: Float = out[at + 34] - out[at + 30]
+        let before: Float = light[at + 34] - light[at + 30]
+        XCTAssertGreaterThan(steeper, before + 0.02)
         XCTAssertEqual(out[at + 5], light[at + 5], accuracy: 0.001)
-        XCTAssertLessThan(out.max() ?? 1, 0.7 * 1.06)
+        XCTAssertLessThan(out.max() ?? 1, 0.742)
+    }
+
+    /// A soft step from 0 to 1.
+    private func rise(_ x: Double, at edge: Double, over width: Double) -> Double {
+        let e: Double = exp((edge - x) / width)
+        return 1 / (1 + e)
     }
 
     /// Blur is read from edges of any contrast; noise raises the mask, and a low ISO bounds it.
     func testSharpeningReadsBlurAndNoiseFromThePhoto() throws {
         func edges(_ sigma: Double, noise: Float) -> [Float] {
             var seed: UInt32 = 7
-            return (0..<128 * 128).map { i in
+            var light: [Float] = []
+            for i in 0..<128 * 128 {
                 let x = Double(i % 128)
-                let step = 0.15 + 0.5 / (1 + exp(-(x - 40.3) * 1.7 / sigma)) - 0.3 / (1 + exp(-(x - 88.6) * 1.7 / sigma))
+                let up: Double = 0.5 * rise(x, at: 40.3, over: sigma / 1.7)
+                let down: Double = 0.3 * rise(x, at: 88.6, over: sigma / 1.7)
                 seed = seed &* 1664525 &+ 1013904223
-                return Float(step) + noise * (Float(seed >> 16) / 65535 - 0.5)
+                let grain: Float = Float(seed >> 16) / 65535 - 0.5
+                light.append(Float(0.15 + up - down) + noise * grain)
             }
+            return light
         }
         let sharp = Deconvolution.measure(edges(0.8, noise: 0), width: 128, height: 128)
         let soft = Deconvolution.measure(edges(1.8, noise: 0), width: 128, height: 128)
         XCTAssertGreaterThan(try XCTUnwrap(soft.blur), try XCTUnwrap(sharp.blur) + 0.4)
         XCTAssertNil(Deconvolution.measure([Float](repeating: 0.4, count: 4096), width: 64, height: 64).blur)
-        let clean = Deconvolution.settings([sharp], iso: 6400), grainy = Deconvolution.measure(edges(0.8, noise: 0.06), width: 128, height: 128)
+        let clean = Deconvolution.settings([sharp], iso: 6400)
+        let grainy = Deconvolution.measure(edges(0.8, noise: 0.06), width: 128, height: 128)
         XCTAssertGreaterThan(Deconvolution.settings([grainy], iso: 6400).masking, clean.masking + 20)
         XCTAssertLessThanOrEqual(Deconvolution.settings([grainy], iso: 100).masking, 26)
         XCTAssertEqual(Deconvolution.settings([], iso: nil).radius, 1)
