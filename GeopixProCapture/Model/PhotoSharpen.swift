@@ -11,7 +11,7 @@ enum Deconvolution {
         let whole = input.extent
         guard amount > 0, !whole.isInfinite, !whole.isEmpty else { return input }
         // Less than this is not a blur a pixel grid can show (small previews of a large photo).
-        let arguments: [String: Any] = ["amount": min(1, amount), "radius": min(3, max(0.6, radius)),
+        var arguments: [String: Any] = ["amount": min(1, amount), "radius": min(3, max(0.6, radius)),
                                         "masking": min(1, max(0, masking)), "whole": CIVector(cgRect: whole)]
         // In squares: one pass over a 33 MP photo would need more than 1 GB.
         let side: CGFloat = 1536
@@ -19,6 +19,7 @@ enum Deconvolution {
         for y in stride(from: whole.minY, to: whole.maxY, by: side) {
             for x in stride(from: whole.minX, to: whole.maxX, by: side) {
                 let tile = CGRect(x: x, y: y, width: side, height: side).intersection(whole)
+                arguments["tile"] = CIVector(cgRect: tile)
                 guard let done = try? DeconvolutionKernel.apply(withExtent: tile, inputs: [input], arguments: arguments) else { return input }
                 result = result.map { done.composited(over: $0) } ?? done
             }
@@ -259,10 +260,19 @@ final class DeconvolutionKernel: CIImageProcessorKernel {
         }
         let gain = Deconvolution.gains(light, width: w, height: h, radius: arguments?["radius"] as? Double ?? 1,
                                        masking: arguments?["masking"] as? Double ?? 0)
+        // Core Image can ask for a border around the tile and stretches it over everything beyond; it has to
+        // be clear, or it covers the tile beside it.
+        let tile = (arguments?["tile"] as? CIVector)?.cgRectValue ?? output.region
+        let columns = max(0, Int(tile.minX - output.region.minX))..<max(0, min(wide, Int(tile.maxX - output.region.minX)))
+        let rows = max(0, Int(output.region.maxY - tile.maxY))..<max(0, min(tall, Int(output.region.maxY - tile.minY)))
         for y in 0..<tall {
             let from = (input.baseAddress + (y + dy) * input.bytesPerRow).assumingMemoryBound(to: Float.self) + dx * 4
             let to = (output.baseAddress + y * output.bytesPerRow).assumingMemoryBound(to: Float.self)
             for x in 0..<wide {
+                guard rows.contains(y), columns.contains(x) else {
+                    for c in 0..<4 { to[x * 4 + c] = 0 }
+                    continue
+                }
                 let g = 1 + amount * (gain[(y + dy) * w + x + dx] - 1)
                 to[x * 4] = from[x * 4] * g
                 to[x * 4 + 1] = from[x * 4 + 1] * g

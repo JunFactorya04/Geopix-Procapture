@@ -329,6 +329,10 @@ final class PhotoEditTests: XCTestCase {
         PhotoRenderer.context.render(out, toBitmap: &px, rowBytes: 48 * 4, bounds: CGRect(x: 1512, y: 20, width: 48, height: 1),
                                      format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
         print("sharpened stripes", (0..<48).map { px[$0 * 4] })
+        var plain = [UInt8](repeating: 0, count: 48 * 4)
+        PhotoRenderer.context.render(bars, toBitmap: &plain, rowBytes: 48 * 4, bounds: CGRect(x: 1512, y: 20, width: 48, height: 1),
+                                     format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+        print("plain stripes", (0..<48).map { plain[$0 * 4] })
         XCTAssertGreaterThan(px[0], 200, "the stripes are there")
         // The stripes repeat every 12 pixels, also across x = 1536.
         for x in 0..<36 { XCTAssertEqual(Double(px[x * 4]), Double(px[(x + 12) * 4]), accuracy: 3, "x \(1512 + x)") }

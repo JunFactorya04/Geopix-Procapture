@@ -33,7 +33,8 @@ final class DemoUITests: XCTestCase {
         let y = neighbour.frame.midY
         let origin = app.coordinate(withNormalizedOffset: .zero)
         for _ in 0..<10 {
-            if element.exists && element.isHittable { return }
+            // Asking an element outside the screen whether it can be tapped is an error.
+            if element.exists, element.frame.minX >= 0, element.frame.maxX <= app.frame.width { return }
             origin.withOffset(CGVector(dx: 330, dy: y))
                 .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 130, dy: y)))
         }
