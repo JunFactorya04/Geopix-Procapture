@@ -21,6 +21,18 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertLessThanOrEqual(over, 0, "\(name) is \(over) pt under the tab bar")
     }
 
+    /// The page slides in and rows move up as they load: a tap aimed at a moving row lands beside it.
+    @MainActor
+    private func settle(_ element: XCUIElement) {
+        var last = CGRect.null, still = 0
+        for _ in 0..<40 where still < 3 {
+            let now = element.frame
+            still = now == last ? still + 1 : 0
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
     @MainActor
     func testTriggerFits() {
         let app = launch("tr", "AUTO SHOOT", "-multiCam")
@@ -57,6 +69,7 @@ final class OneScreenUITests: XCTestCase {
         // The settings are disabled until the box answers; a tap before that is lost.
         let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: bulb)
         wait(for: [ready], timeout: 15)
+        settle(bulb)
         bulb.coordinate(withNormalizedOffset: end).tap()
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         XCTAssertFalse(app.buttons["Brighter"].exists)
