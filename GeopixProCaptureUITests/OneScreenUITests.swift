@@ -73,7 +73,7 @@ final class OneScreenUITests: XCTestCase {
     /// Star Focus finds the star, focuses on it and checks a test photo, on one screen.
     @MainActor
     func testStarFocus() {
-        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony", "-demoIdle")
         let open = app.buttons["Star Focus"]
         let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: open)
         wait(for: [ready], timeout: 15)
