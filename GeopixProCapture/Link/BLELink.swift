@@ -94,6 +94,12 @@ final class BLELink: NSObject {
         saved[i].name = name
         persistSaved()
     }
+    /// A saved box is on the air under another name: it was renamed since this phone last linked with it.
+    private func heard(_ name: String, from id: UUID) {
+        guard let i = saved.firstIndex(where: { $0.id == id }), saved[i].name != name else { return }
+        saved[i].name = name
+        persistSaved()
+    }
     /// Name read from the box's Info; set while waiting for its first snapshot.
     @ObservationIgnored private var pendingName: String?
     /// The box tapped in the pair sheet, until it is linked or the attempt ends.
@@ -383,7 +389,12 @@ final class BLELink: NSObject {
         // A box iOS already holds (paired as a phone remote, HID 0x1812) stops advertising to us: list it too.
         let held = central.retrieveConnectedPeripherals(withServices: [Self.serviceUUID, Self.hidUUID])
         for p in held where (p.name ?? "").uppercased().hasPrefix("GEOPIX") && !found.contains(where: { $0.id == p.identifier }) {
-            found.append(Found(id: p.identifier, name: p.name ?? "Geopix box", rssi: -50))
+            let name = BoxName.advertised(p.name) ?? p.name ?? "Geopix box"
+            found.append(Found(id: p.identifier, name: name, rssi: -50))
+            // iOS may hold an outdated name, so it only replaces a letter name ("GEOPIX-B").
+            if BoxName.isFull(name), let old = saved.first(where: { $0.id == p.identifier }), !BoxName.isFull(old.name) {
+                heard(name, from: p.identifier)
+            }
         }
     }
 
@@ -493,7 +504,8 @@ final class BLELink: NSObject {
         + "choose Forget This Device, then choose the box here again and type its code."
 
     static let boxEndedHelp = "The box ended the pairing. On the box open CONNECT › Connect to App so it shows "
-        + "a 6-digit code, then tap the box here again and type that code."
+        + "a 6-digit code, then tap the box here again and type that code. No code shown? Open Settings › Bluetooth, "
+        + "tap ⓘ next to the box, choose Forget This Device, then try again."
 
     /// Result of the encrypted read after subscribing. A cancelled or wrong passkey fails it:
     /// then the link is dropped instead of showing a box that sends nothing.
@@ -609,10 +621,12 @@ extension BLELink: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "Geopix box"
+        let onAir = BoxName.advertised(advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+        let name = onAir ?? BoxName.advertised(peripheral.name) ?? peripheral.name ?? "Geopix box"
         let id = peripheral.identifier
         let rssi = RSSI.intValue
         MainActor.assumeIsolated {
+            if let onAir { heard(onAir, from: id) }
             if let preferred = searchID, !sheetOpen {
                 guard id == preferred, id == rememberedID, !needsAttention, !isOpen, manualID == nil else { return }
                 self.searchID = nil
@@ -625,7 +639,7 @@ extension BLELink: CBCentralManagerDelegate {
             guard sheetOpen, isScanning else { return }
             if let i = found.firstIndex(where: { $0.id == id }) {
                 if rssi < 0 { found[i].rssi = rssi }
-                if name != "Geopix box" { found[i].name = name }
+                if onAir != nil || found[i].name == "Geopix box" { found[i].name = name }
             } else {
                 found.append(Found(id: id, name: name, rssi: rssi < 0 ? rssi : -100))
             }
