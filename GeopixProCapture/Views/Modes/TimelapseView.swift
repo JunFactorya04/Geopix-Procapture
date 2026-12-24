@@ -6,6 +6,8 @@ struct TimelapseSections: View {
     @Environment(CameraRig.self) private var rig
     let section: BoxSection
     @State private var cameraSetup = CameraRecipeRunner()
+    /// The chosen preset runs through the night: Auto Ramp follows once the camera is set.
+    @State private var overnight = false
 
     private enum Prompt: Identifiable {
         case shootTime, video, shots
@@ -32,6 +34,7 @@ struct TimelapseSections: View {
                             Button(preset.name) {
                                 for (k, v) in ModeDefaults.changes(preset.values, from: box.cfg) { store.set(k, v) }
                                 rig.ramp.stop()
+                                overnight = preset.overnight && !cameras.isEmpty
                                 cameraSetup.apply(preset.recipe, to: cameras)
                                 store.showToast("Preset: \(preset.name)")
                             }
@@ -60,7 +63,7 @@ struct TimelapseSections: View {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
 
-        Section { AutoRampCard(presetRunning: cameraSetup.isWorking).plainListRow() }
+        Section { AutoRampCard(presetRunning: cameraSetup.isWorking, overnight: $overnight).plainListRow() }
     }
 
     private var cameras: [(name: String, model: CameraModel)] {

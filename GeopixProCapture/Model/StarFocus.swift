@@ -53,6 +53,8 @@ final class StarFocus {
     @ObservationIgnored private var magnified = false
     @ObservationIgnored private var lastFrame: Date?
     @ObservationIgnored private let sky: DemoSky?
+    /// Lens commands per strength since the last place worth going back to.
+    @ObservationIgnored private var driven: [Int: Int] = [:]
 
     /// Test exposure when the live picture is too dark.
     static let testSeconds = 2.0
@@ -61,6 +63,27 @@ final class StarFocus {
     init(camera: CameraModel) {
         self.camera = camera
         sky = camera.isSimulated ? DemoSky() : nil
+    }
+
+    /// Longest an unattended focus may take, in seconds.
+    static let patience = 300.0
+
+    /// Focuses without the screen, for a timelapse in the night. true = in focus.
+    static func focusOnce(_ camera: CameraModel) async -> Bool {
+        let focus = StarFocus(camera: camera)
+        camera.viewers += 1
+        defer { camera.viewers -= 1 }
+        // The live picture has just been asked for.
+        try? await Task.sleep(for: .seconds(focus.sky == nil ? 2 : 0))
+        focus.focus()
+        let end = Date().addingTimeInterval(patience)
+        while focus.phase.isBusy {
+            if Task.isCancelled || Date() > end || camera.connection != .connected { focus.cancel() }
+            // A cancelled task does not sleep: wait outside it, the lens and the settings go back first.
+            await Task { try? await Task.sleep(for: .milliseconds(200)) }.value
+        }
+        if case .focused = focus.note { return true }
+        return false
     }
 
     // MARK: Watching
@@ -149,9 +172,16 @@ final class StarFocus {
         if usesPhotos { setTestExposure() }
 
         var outcome: StarFocusSearch.Action = .failed(.noStar)
+        driven = [:]
         // Medium commands first. Finer ones when those jump over the best point.
         for strength in [3, 1] {
+            let coarse = outcome
             outcome = await sweep(strength: strength)
+            if case .done = outcome { driven = [:] } else {
+                await driveBack()
+                // The finer search found nothing better: the first one's place stands.
+                if case .done = coarse, !Task.isCancelled { outcome = coarse }
+            }
             if Task.isCancelled { break }
             if case .done = outcome, let search, search.isFine { break }
             if case .failed(.noMinimum) = outcome { break }
@@ -193,7 +223,22 @@ final class StarFocus {
 
     private func drive(strength: Int, count: Int) async {
         guard count != 0, !Task.isCancelled else { return }
+        driven[strength, default: 0] += count
         if let sky { await sky.turn(Double(strength * count)) } else { await camera.focusDrive(strength: strength, count: count) }
+    }
+
+    /// Nothing found, or stopped half way: the lens returns to where it was.
+    private func driveBack() async {
+        let back = driven.filter { $0.value != 0 }
+        driven = [:]
+        guard !back.isEmpty else { return }
+        let camera = camera, sky = sky
+        // Also after Stop: a cancelled task could not send it.
+        await Task {
+            for (strength, count) in back {
+                if let sky { await sky.turn(Double(-strength * count)) } else { await camera.focusDrive(strength: strength, count: -count) }
+            }
+        }.value
     }
 
     private func measure() async -> Double? {
