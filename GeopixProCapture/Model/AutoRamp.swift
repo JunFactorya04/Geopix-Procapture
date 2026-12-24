@@ -16,6 +16,8 @@ final class AutoRamp {
         case switching
         /// The camera did not go to M by itself.
         case needsManual
+        /// The timelapse is paused while the lens is focused on the stars.
+        case focusing
         case running
         case limit
     }
@@ -25,6 +27,19 @@ final class AutoRamp {
     private(set) var photos = 0
     /// The camera this ramp steers.
     private(set) weak var camera: CameraModel?
+
+    /// The focus on stars a day-to-night timelapse needs once.
+    enum StarBreak: Equatable { case none, planned, focused, failed }
+    private(set) var starBreak: StarBreak = .none
+
+    /// The box's timelapse, as far as a break needs it.
+    struct Sequence {
+        /// `unknown`: the box is out of reach.
+        enum State { case running, paused, stopped, unknown }
+        var state: () -> State
+        var pause: () -> Void
+        var resume: () -> Void
+    }
 
     static let isoChoices: [Double] = [800, 1600, 3200, 6400, 12800]
     var maxISO: Double = UserDefaults.standard.object(forKey: "ramp.maxISO") as? Double ?? 3200 {
@@ -37,6 +52,16 @@ final class AutoRamp {
 
     /// How long the camera gets to report a change of mode.
     @ObservationIgnored var modePatience: Duration = .seconds(6)
+    /// Focuses the lens on the stars; true = in focus. Tests put their own here.
+    @ObservationIgnored var focusOnStars: @MainActor (CameraModel) async -> Bool = StarFocus.focusOnce
+    /// Between two looks at the box during a break.
+    @ObservationIgnored var beat: Duration = .seconds(1)
+    @ObservationIgnored private var sequence: Sequence?
+    @ObservationIgnored private var breaksLeft = 0
+    @ObservationIgnored private var nextBreak = Date.distantPast
+    @ObservationIgnored private var breaking: Task<Void, Never>?
+    /// Exposure to go back to when the camera was away at the end of a break.
+    @ObservationIgnored private var owed: ExposureRamp.Exposure?
     @ObservationIgnored private var interval: () -> Double = { 5 }
     @ObservationIgnored private var measuring = false
     @ObservationIgnored private var switching: Task<Void, Never>?
@@ -52,13 +77,22 @@ final class AutoRamp {
         ramp.offset = min(max(ramp.offset + (brighter ? 1 : -1) * ExposureRamp.step, -3), 3)
     }
 
-    func start(_ model: CameraModel, interval: @escaping () -> Double, reconnect: @escaping () -> Void) {
+    /// With `stars`, the timelapse pauses once when the sky is dark enough and the lens is focused on a star.
+    func start(_ model: CameraModel, interval: @escaping () -> Double, stars: Sequence? = nil,
+               reconnect: @escaping () -> Void) {
         stop()
         camera = model
         self.interval = interval
         ramp = ExposureRamp()
         photos = 0
         startISO = 0
+        sequence = stars
+        starBreak = stars == nil ? .none : .planned
+        // The Milky Way needs what its own preset has.
+        if stars != nil, maxISO < 6400 { maxISO = 6400 }
+        breaksLeft = 3
+        nextBreak = .distantPast
+        owed = nil
         phase = .waiting
         model.onPhoto = { [weak self] data in self?.arrived(data) }
         CameraLog.add("Auto Ramp on")
@@ -77,8 +111,9 @@ final class AutoRamp {
     func stop() {
         guard isOn else { return }
         phase = .off
+        starBreak = .none
         camera?.onPhoto = nil
-        for task in [switching, sleepTimer, reconnecting, demo] { task?.cancel() }
+        for task in [switching, breaking, sleepTimer, reconnecting, demo] { task?.cancel() }
         allowSleep()
         CameraLog.add("Auto Ramp off after \(photos) photos")
     }
@@ -98,9 +133,14 @@ final class AutoRamp {
     }
 
     func take(_ reading: ExposureRamp.Reading) {
-        guard isOn, phase != .switching, let camera else { return }
+        guard isOn, phase != .switching, phase != .focusing, let camera else { return }
         photos += 1
         keepAwake()
+        if let owed {
+            self.owed = nil
+            set(owed, on: camera)
+            return
+        }
         guard ramp.reference != nil else {
             guard let now = reading.exposure ?? exposure(of: camera) else { return }
             let offset = ramp.offset
@@ -126,6 +166,61 @@ final class AutoRamp {
             set(next, on: camera)
             CameraLog.add("Auto Ramp: \(Self.text(ramp.error)) stops off, \(before) to \(Self.settings(of: camera))")
         }
+        if starBreak == .planned, now.stops >= Self.darkEnough { takeStarBreak(at: exposure(of: camera) ?? now) }
+    }
+
+    // MARK: Stars
+
+    /// The timelapse's own exposure at which Star Focus's test photos show stars on a dark sky and not on a
+    /// blown-out one: 13 s at ISO 640 or more. A town's glow may never let it come to that.
+    static let darkEnough = log2(80.0)
+
+    private func takeStarBreak(at keep: ExposureRamp.Exposure) {
+        guard let camera, let sequence, sequence.state() == .running, Date() >= nextBreak else { return }
+        phase = .focusing
+        keepAwake()
+        breaksLeft -= 1
+        CameraLog.add("Auto Ramp: pause to focus on the stars")
+        breaking = Task { [weak self, beat, focusOnStars] in
+            sequence.pause()
+            // The box says it is paused, and the exposure it may just have started is over.
+            for _ in 0..<10 where sequence.state() != .paused { try? await Task.sleep(for: beat) }
+            var sharp = false
+            if sequence.state() == .paused, !Task.isCancelled {
+                try? await Task.sleep(for: beat * Int(keep.shutter + 3))
+                if !Task.isCancelled { sharp = await focusOnStars(camera) }
+            }
+            self?.breakEnded(at: keep, sharp: sharp)
+            // Not part of this task: also after Auto Ramp was turned off, the timelapse has to go on.
+            Task { await Self.resume(sequence, beat: beat) }
+        }
+    }
+
+    /// Asks until the box says it is running, through a lost link too. A Stop on the box ends it.
+    private static func resume(_ sequence: Sequence, beat: Duration) async {
+        var running = 0
+        for _ in 0..<700 {
+            switch sequence.state() {
+            case .paused: sequence.resume()
+            // Twice in a row: a slow pause may still be on its way.
+            case .running: running += 1
+            case .stopped: return
+            case .unknown: running = 0
+            }
+            if running > 1 { return }
+            try? await Task.sleep(for: beat * 5)
+        }
+    }
+
+    private func breakEnded(at keep: ExposureRamp.Exposure, sharp: Bool) {
+        guard phase == .focusing, let camera else { return }
+        if camera.connection == .connected { set(keep, on: camera) } else { owed = keep }
+        phase = .running
+        // Clouds pass and the sky gets darker: try again later, but not all night.
+        starBreak = sharp ? .focused : (breaksLeft > 0 ? .planned : .failed)
+        nextBreak = Date().addingTimeInterval(20 * 60)
+        CameraLog.add("Auto Ramp: stars \(sharp ? "in focus" : "not found"), timelapse goes on")
+        keepAwake()
     }
 
     /// Mode M with the exposure of the photo the brightness was taken from.
@@ -193,7 +288,7 @@ final class AutoRamp {
     private func keepAwake() {
         UIApplication.shared.isIdleTimerDisabled = true
         sleepTimer?.cancel()
-        let patience = max(120, interval() * 4)
+        let patience = phase == .focusing ? StarFocus.patience + 120 : max(120, interval() * 4)
         sleepTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(patience))
             if !Task.isCancelled { self?.allowSleep() }
@@ -208,9 +303,9 @@ final class AutoRamp {
     private func runDemo() async {
         var n = 0.0
         while !Task.isCancelled, let camera {
-            if phase != .switching, let now = exposure(of: camera) {
+            if phase != .switching, phase != .focusing, let now = exposure(of: camera) {
                 take(.init(level: -2.5 - n / 10 + now.stops + 7, clipped: 0, exposure: now))
-                n += 1
+                n += starBreak == .planned ? 3 : 1
             }
             try? await Task.sleep(for: .milliseconds(600))
         }
@@ -220,18 +315,24 @@ final class AutoRamp {
 /// Brightness and exposure of a JPEG, read from a small copy.
 enum PhotoMeter {
     static func read(_ data: Data) -> ExposureRamp.Reading? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { read($0) }
+    }
+
+    static func read(_ source: CGImageSource) -> ExposureRamp.Reading? {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: 256] as CFDictionary),
               var reading = read(image) else { return nil }
         let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = info?[kCGImagePropertyExifDictionary] as? [CFString: Any]
-        if let shutter = exif?[kCGImagePropertyExifExposureTime] as? Double, shutter > 0,
-           let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first, iso > 0 {
-            reading.exposure = .init(shutter: shutter, iso: iso)
-        }
+        reading.exposure = exposure(exif)
         return reading
+    }
+
+    static func exposure(_ exif: [CFString: Any]?) -> ExposureRamp.Exposure? {
+        guard let shutter = exif?[kCGImagePropertyExifExposureTime] as? Double, shutter > 0,
+              let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first, iso > 0 else { return nil }
+        return .init(shutter: shutter, iso: iso)
     }
 
     static func read(_ image: CGImage) -> ExposureRamp.Reading? {

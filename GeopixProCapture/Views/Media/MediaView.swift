@@ -15,6 +15,9 @@ struct MediaView: View {
     @State private var selecting = false
     @State private var selection = Set<MediaShot.ID>()
     @State private var showImport = UserDefaults.standard.bool(forKey: "demoMediaImport")
+    @State private var movie: TimelapseMovie.Order?
+    @State private var forget: TimelapseSession?
+    private let log = TimelapseLog.shared
     @State private var lastPaste: [MediaLibrary.EditChange] = []
     @State private var confirmPaste = false
     @State private var confirmRemove = false
@@ -58,7 +61,12 @@ struct MediaView: View {
         SwiftUI.Group {
             switch page {
             case .library: grid
-            case .edit: MediaEditView(current: $editing, tab: demoTab) { showImport = true }
+            case .edit: MediaEditView(current: $editing, tab: demoTab, importPhotos: { showImport = true },
+                                       openLog: { movie = .init(source: .log($0)) }) {
+                selection = []
+                selecting = true
+                page = .library
+            }
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -82,6 +90,7 @@ struct MediaView: View {
     var body: some View {
         pages
         .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .fullScreenCover(item: $movie) { TimelapseMovieView(source: $0.source) }
         .sheet(isPresented: $showInbox) {
             NavigationStack {
                 FTPInboxView()
@@ -90,6 +99,10 @@ struct MediaView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
             if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
+        }
+        .task {
+            // Screenshots and tests: -demoTimelapse YES puts a followed timelapse into the library.
+            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoTimelapse") { await log.addDemo() }
         }
         .task {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
@@ -193,6 +206,8 @@ struct MediaView: View {
                     TransferStrip(transfer: transfer).padding(.horizontal)
                 }
 
+                if !log.finished.isEmpty, !selecting { timelapses }
+
                 if library.shots.isEmpty {
                     empty
                 } else if shown.isEmpty {
@@ -216,7 +231,35 @@ struct MediaView: View {
             .padding(.top, 4)
             .padding(.bottom, selecting ? 90 : 24)
         }
-        .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
+        .safeAreaInset(edge: .bottom) {
+            if selecting {
+                VStack(spacing: 8) {
+                    runBar
+                    selectionBar
+                }
+            }
+        }
+    }
+
+    /// Timelapses the app followed: one tap opens the video.
+    private var timelapses: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 8) {
+                ForEach(log.finished) { session in
+                    Button { movie = .init(source: .log(session)) } label: { TimelapseTile(session: session) }
+                        .buttonStyle(.plain)
+                        .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { forget = session } }
+                }
+            }
+            .padding(.horizontal)
+        }
+        .frame(height: 84)
+        .confirmationDialog("Remove this timelapse from Geopix?", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } }),
+                            titleVisibility: .visible, presenting: forget) { session in
+            Button("Remove from Geopix", role: .destructive) { log.remove(session) }
+        } message: { _ in
+            Text("Camera card and iPhone Photos are not touched.")
+        }
     }
 
     private var empty: some View {
@@ -231,7 +274,7 @@ struct MediaView: View {
 
     private var summary: some View {
         HStack {
-            Text("\(shown.count) shots")
+            Text(selecting ? "\(selection.count) of \(shown.count) picked" : "\(shown.count) shots")
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: library.totalBytes, countStyle: .file) + " in Geopix")
         }
@@ -255,6 +298,25 @@ struct MediaView: View {
     }
 
     private var selectedShots: [MediaShot] { library.shots.filter { selection.contains($0.id) } }
+
+    /// A run of photos: fill in everything between the first and the last, then make a video of it.
+    @ViewBuilder private var runBar: some View {
+        let all = PickRange.filled(selection, in: shown.map(\.id))
+        let photos = selectedShots.filter { !$0.isVideo }.count
+        if photos > 1 {
+            HStack(spacing: 8) {
+                if let all {
+                    Button { selection = all } label: { Label("Select all \(all.count)", systemImage: "arrow.left.and.right.square") }
+                        .buttonStyle(.bordered)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                Button { movie = .init(source: .shots(selectedShots)) } label: { Label("Make video · \(photos)", systemImage: "film.stack") }
+                    .buttonStyle(.borderedProminent)
+            }
+            .buttonBorderShape(.capsule)
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+        }
+    }
 
     private var selectionBar: some View {
         HStack(spacing: 0) {
@@ -393,6 +455,42 @@ struct MediaTile: View {
             }
             .accessibilityElement()
             .accessibilityLabel("\(shot.title), \(shot.badge)\(shot.edit != nil ? ", edited" : "")\(shot.inPhotos ? ", in Photos" : "")")
+    }
+}
+
+/// A followed timelapse: a photo from its middle, how many, and when.
+struct TimelapseTile: View {
+    let session: TimelapseSession
+    @State private var image: UIImage?
+
+    var body: some View {
+        Color(.tertiarySystemFill)
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .frame(width: 126, height: 84)
+            .overlay(alignment: .bottom) {
+                HStack(spacing: 4) {
+                    Image(systemName: "film.stack")
+                    Text("\(session.count)")
+                    Spacer(minLength: 0)
+                    Text(MediaView.day(session.info.started))
+                }
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(.black.opacity(0.55))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+            .task(id: session.id) {
+                let list = session.photos()
+                guard !list.isEmpty else { return }
+                let url = session.folder.appendingPathComponent(list[list.count / 2].file)
+                image = await Task.detached(priority: .utility) { MediaLibrary.downsample(url, maxPixels: 360) }.value
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Timelapse, \(session.count) photos, \(MediaView.day(session.info.started))")
+            .accessibilityAddTraits(.isButton)
     }
 }
 

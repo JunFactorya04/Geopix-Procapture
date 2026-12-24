@@ -7,6 +7,8 @@ struct AutoRampCard: View {
     @Environment(CameraRig.self) private var rig
     /// A preset is still setting the camera: its first photo would be the wrong one to start from.
     let presetRunning: Bool
+    /// The preset wants Auto Ramp and the focus on stars.
+    @Binding var overnight: Bool
     @State private var stars: CameraSlot?
 
     var body: some View {
@@ -38,6 +40,11 @@ struct AutoRampCard: View {
             if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoStars"), stars == nil { stars = camera }
         }
         .sheet(item: $stars) { StarFocusView(camera: $0.model, blocked: starsBlocked) }
+        .onChange(of: presetRunning) { _, running in
+            guard !running, overnight else { return }
+            overnight = false
+            turn(true, stars: true)
+        }
         // Bulb is timed by the box, so the camera's shutter could not follow the light.
         .onChange(of: (store.box.cfg["tp.bulb"] ?? 0) != 0) { _, bulb in if bulb { ramp.stop() } }
     }
@@ -48,13 +55,23 @@ struct AutoRampCard: View {
         return live.first { $0.id == rig.selectedID } ?? live.first
     }
 
-    private func turn(_ on: Bool) {
+    private func turn(_ on: Bool, stars: Bool = false) {
         guard on, let slot = camera else {
             rig.ramp.stop()
             return
         }
         if (store.box.cfg["tp.bulb"] ?? 0) != 0 { store.set("tp.bulb", 0) }
-        rig.ramp.start(slot.model, interval: { [store] in store.box.cfg["tp.int"] ?? 5 },
+        // Pausing and resuming goes to the box this started on, whichever is on screen later.
+        let index = store.current
+        let sequence = AutoRamp.Sequence(
+            state: { [store] in
+                guard store.isLive, store.isOnline(index), let box = store.boxes[index] else { return .unknown }
+                guard box.mode == "TIMELAPSE", let tp = box.timelapse else { return .stopped }
+                return tp.flag("pau") ? .paused : tp.flag("run") ? .running : .stopped
+            },
+            pause: { [store] in store.act("pause", box: index) },
+            resume: { [store] in store.act("start", box: index) })
+        rig.ramp.start(slot.model, interval: { [store] in store.box.cfg["tp.int"] ?? 5 }, stars: stars ? sequence : nil,
                        reconnect: { [weak rig, weak slot] in if let slot { rig?.reconnect(slot) } })
     }
 
@@ -92,6 +109,12 @@ struct AutoRampCard: View {
 
     private var starStatus: (String, Color) {
         if camera == nil { return ("No camera", .secondary) }
+        switch rig.ramp.starBreak {
+        case .none: break
+        case .planned: return rig.ramp.phase == .focusing ? ("Focusing…", .orange) : ("When it is dark", .secondary)
+        case .focused: return ("Stars in focus", .green)
+        case .failed: return ("No star found", .orange)
+        }
         return (starsBlocked ? "Before the timelapse" : "Focus on stars", .secondary)
     }
 
@@ -105,6 +128,7 @@ struct AutoRampCard: View {
         case .switching: return ("Setting mode M…", .secondary)
         case .needsManual: return ("Set the camera to M", .orange)
         case .limit: return (ramp.ramp.error < 0 ? "At max ISO" : "At fastest shutter", .orange)
+        case .focusing: return ("Timelapse paused", .orange)
         case .running: return ("\(ramp.photos) photos", .green)
         }
     }

@@ -81,7 +81,10 @@ extension CameraModel {
     func received(photo data: Data, name: String, fresh: Bool = true) {
         guard let photo = CameraPhoto(data: data, name: name) else { return }
         photos.append(photo)
-        if fresh { onPhoto?(data) }
+        if fresh {
+            onPhoto?(data)
+            TimelapseLog.shared.take(data, name: name, from: self)
+        }
         shotHint = nil
         if photos.count > Self.keptPhotos { photos.removeFirst(photos.count - Self.keptPhotos) }
     }

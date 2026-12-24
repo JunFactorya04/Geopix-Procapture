@@ -73,6 +73,26 @@ struct SettingPairRow: View {
     }
 }
 
+/// A switch that is left alone while nothing about it changes. The box reports several times a second, and
+/// redrawing the switch under a finger loses a quick tap.
+private struct BoxToggle: View, Equatable {
+    let label: String
+    let isOn: Bool
+    let change: (Bool) -> Void
+    /// Counts taps, so the switch goes back when the value was not taken.
+    @State private var taps = 0
+
+    nonisolated static func == (a: BoxToggle, b: BoxToggle) -> Bool { a.label == b.label && a.isOn == b.isOn }
+
+    var body: some View {
+        let _ = taps
+        Toggle(label, isOn: Binding(get: { isOn }, set: {
+            change($0)
+            taps += 1
+        }))
+    }
+}
+
 struct SettingRow: View {
     @Environment(BoxStore.self) private var store
     let item: SettingItem
@@ -85,9 +105,8 @@ struct SettingRow: View {
         Group {
             switch item.kind {
             case .toggle:
-                Toggle(item.label, isOn: Binding(
-                    get: { (store.box.cfg[key] ?? 0) != 0 },
-                    set: { store.set(key, $0 ? 1 : 0) }))
+                BoxToggle(label: item.label, isOn: (value ?? 0) != 0) { store.set(key, $0 ? 1 : 0) }
+                    .equatable()
             case .number:
                 HStack {
                     Text(item.label)

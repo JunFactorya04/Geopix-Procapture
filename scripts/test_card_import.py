@@ -4,11 +4,29 @@ import tempfile, subprocess
 root=Path(__file__).resolve().parents[1]/'GeopixProCapture/Model'
 lib=(root/'MediaLibrary.swift').read_text()
 imp=(root/'MediaImport.swift').read_text()
+log=(root/'TimelapseLog.swift').read_text()
+def block(text,start):
+ """From start to the closing brace at the same indent."""
+ i=text.index(start)
+ indent=start[:len(start)-len(start.lstrip())]
+ end='\n'+indent+'}\n'
+ return text[i:text.index(end,i)+len(end)]
 src='''import Foundation
 struct PhotoRecipe:Hashable,Codable {}
 enum CardCache {static func key(_ s:String)->String{s}}
 enum CameraLog {static func add(_ s:String){}}
 enum MediaError:Error {case empty,mismatch}
+enum EditError:Error {case unreadable}
+/// Stands in for the 4K copy: "4K" and the first byte of the original.
+enum PhotoProxy {
+ static let videoPixels=3840
+ static func make(from file:URL,raw:Bool,to out:URL,pixels:Int)->Bool? {
+ guard file.pathExtension.uppercased()==(raw ? "ARW":"JPG"), let data=try? Data(contentsOf:file), let first=data.first,
+ (try? (Data("4K".utf8)+[first]).write(to:out)) != nil else {return nil}
+ return true
+ }
+}
+''' + block(log,'extension CardFile') + 'enum TimelapseOriginals {\n' + block(log,'    static func pick(') + '''}
 ''' + lib[lib.index('struct MediaFile'):lib.index('/// A batch')] + imp[imp.index('struct CardSource'):imp.index('    @MainActor\n    static func camera')] + '''
 }
 struct MediaTransfer { var finished = false }
@@ -86,6 +104,25 @@ struct MediaTransfer { var finished = false }
  var same=LinkWait(notice:0.3,patience:60)
  let back=await same.newLink(dropping,after:"b")
  precondition(!back)
+ // For a video: one 4K copy per shot, the JPEG when there is one, videos as they are, nothing twice.
+ var fetched:[String]=[]
+ let run=["V1.ARW","V1.JPG","V2.ARW","V3.MP4"].map{CardFile(path:"SD1/"+$0,storage:"SD1",folder:"100",bytes:2,stamp:"v")}
+ let video=CardSource(id:UUID().uuidString,camera:"cam",detail:"",list:{_ in run},thumbnail:{_ in Data()},original:{ f in
+ fetched.append(f.name)
+ let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+ try Data(f.name.utf8.suffix(5).prefix(2)).write(to:url)
+ return (url,2)
+ })
+ let old=Set(lib.shots.map(\.id))
+ for _ in 0..<2 {
+ lib.importCard(run,from:video,alsoToPhotos:false,forVideo:true)
+ while lib.isImporting {await Task.yield()}
+ }
+ let made=lib.shots.filter{!old.contains($0.id)}.flatMap(\.files)
+ precondition(fetched.sorted()==["V1.JPG","V2.ARW","V3.MP4"] && video.pending.isEmpty)
+ precondition(made.map(\.name).sorted()==["V1.JPG","V2.JPG","V3.MP4"] && made.map(\.bytes).sorted()==[2,3,3])
+ UserDefaults.standard.removeObject(forKey:video.queueKey)
+ print("PASS Media: 4K copies for a video, one per shot, not fetched twice")
  print("PASS Media: import goes on after a dropped link, gives up once when it stays away")
  print("PASS Media: duplicate names across slots, reject short original, pending retry, RAW/JPEG grouping, skip imported files")
  }

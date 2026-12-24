@@ -50,6 +50,14 @@ struct ExposureRamp {
     /// Errors under this are left alone. More than half a 1/3 stop step on a contrasty picture style,
     /// or the exposure would swing back and forth.
     static let tolerance = 0.3
+    /// Sunset and sunrise go one way: go on with the usual tolerance, turn back only for a clear reason.
+    /// Takes away most of the back and forth that clouds and headlights cause; tuned on simulated twilight
+    /// at 2 to 60 s intervals.
+    static let toleranceBack = 0.6
+    /// Right after Brighter or Darker: less than the 1/3 stop of one tap.
+    static let toleranceAsked = 0.2
+    /// A photo this far off the last ones counts only when the next one agrees.
+    static let oddPhoto = 0.6
     static let step = 1.0 / 3
     /// Biggest move after one reading. Catching up after a lost link takes several photos on purpose.
     static let maxStep = 2.0 / 3
@@ -64,12 +72,19 @@ struct ExposureRamp {
     private(set) var reference: Reading?
     private var referenceStops = 0.0
     /// The person's own correction of the target, in stops.
-    var offset = 0.0
+    var offset = 0.0 {
+        // Asked for by hand: a third of a stop has to count in either direction.
+        didSet { asked = true }
+    }
     /// Average distance to the target, in stops; positive = too bright.
     private(set) var error = 0.0
     private var recent: [Double] = []
     private var skips = 0
     private var justChanged = false
+    /// Direction of the last change: +1 = more exposure, −1 = less, 0 = none yet.
+    private var trend = 0.0
+    private var odd: Double?
+    private var asked = false
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         self = ExposureRamp()
@@ -82,9 +97,9 @@ struct ExposureRamp {
         max(interval - min(max(interval * 0.25, 1), 3), interval * 0.4)
     }
 
-    /// Photos to average: about 12 s of them, so a cloud or a car does not turn the exposure.
+    /// Photos to average: about 20 s of them, so a cloud or a car does not turn the exposure.
     static func window(interval: Double) -> Int {
-        min(max(Int((12 / max(interval, 0.5)).rounded()), 1), 5)
+        min(max(Int((20 / max(interval, 0.5)).rounded()), 1), 5)
     }
 
     mutating func add(_ reading: Reading, camera: Exposure, range: Range, interval: Double) -> Decision {
@@ -107,18 +122,28 @@ struct ExposureRamp {
         justChanged = false
 
         let drop = min(max((camera.stops - referenceStops) * Self.nightDrop, -Self.maxNightDrop), Self.maxNightDrop)
-        recent.append(reading.level - (reference.level - drop + offset))
+        let off = reading.level - (reference.level - drop + offset)
+        // Headlights, a flash, someone in front of the lens: over by the next photo.
+        if abs(off - error) > Self.oddPhoto, odd.map({ abs($0 - off) > Self.oddPhoto }) ?? true {
+            odd = off
+            return .hold
+        }
+        odd = nil
+        recent.append(off)
         let wanted = Self.window(interval: interval)
         if recent.count > wanted { recent.removeFirst(recent.count - wanted) }
         error = recent.reduce(0, +) / Double(recent.count)
-        guard recent.count == wanted, abs(error) > Self.tolerance else { return .hold }
-
         let brighter = error < 0
+        let limit = asked ? Self.toleranceAsked : trend == 0 || brighter == (trend > 0) ? Self.tolerance : Self.toleranceBack
+        guard recent.count == wanted, abs(error) > limit else { return .hold }
+
         if brighter, reading.clipped > reference.clipped + Self.clipRoom, offset <= 0 { return .hold }
-        let move = min(max(abs(error) * 0.7, Self.step), Self.maxStep)
+        let move = min(max(abs(error) * 0.8, Self.step), Self.maxStep)
         guard let next = Self.turn(camera, by: brighter ? move : -move, in: range) else { return .limit }
         // A camera set to 1/2 or whole stops: wait until the step helps more than it overshoots.
         guard abs(next.stops - camera.stops) < abs(error) * 1.8 else { return .hold }
+        trend = brighter ? 1 : -1
+        asked = false
         return changed(to: next)
     }
 

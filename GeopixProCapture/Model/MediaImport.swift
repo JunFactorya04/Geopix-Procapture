@@ -180,8 +180,11 @@ extension MediaLibrary {
     /// Copies the chosen card files into the library, one at a time (Live View keeps its share of
     /// the link). Runs on after the sheet closes; files already in the library are skipped, so a
     /// stopped import continues where it left off.
-    func importCard(_ files: [CardFile], from source: CardSource, alsoToPhotos: Bool) {
+    /// `forVideo`: photos are kept as 4K JPEG copies. They count as other files, so the originals can still come later.
+    func importCard(_ files: [CardFile], from source: CardSource, alsoToPhotos: Bool, forVideo: Bool = false) {
         guard !isImporting, !files.isEmpty else { return }
+        // One picture per shot is enough for a video.
+        let files = forVideo ? TimelapseOriginals.pick(files, zone: 0) + files.filter { !$0.isJPEG && !$0.isRaw } : files
         beginTransfer("\(source.camera) · Card", total: files.count)
         Task { @MainActor in
             var done = 0, failed = 0
@@ -202,13 +205,34 @@ extension MediaLibrary {
                     done += 1
                 } else {
                     do {
-                        let (url, expected) = try await original(file, from: source, waiting: &waiting)
-                        let shot = try await add(fileAt: url, name: file.name, camera: source.camera,
-                                                 source: .card, expectedBytes: expected ?? file.bytes,
-                                                 cardKey: identity, cardGroup: source.group(file))
+                        let small = forVideo && (file.isJPEG || file.isRaw)
+                        let smallKey = identity + "|4K"
+                        if small, let previous = shots.first(where: { $0.files.contains { $0.cardKey == smallKey } }) {
+                            completed.insert(previous.id)
+                            remaining.remove(identity)
+                            done += 1
+                            continue
+                        }
+                        var (url, expected) = try await original(file, from: source, waiting: &waiting)
+                        if small {
+                            let big = url
+                            if let expected, expected != (try big.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) { throw MediaError.mismatch }
+                            url = try await Task.detached(priority: .utility) {
+                                // Core Image tells a RAW by its name.
+                                let named = big.deletingPathExtension().appendingPathExtension(file.ext)
+                                try FileManager.default.moveItem(at: big, to: named)
+                                defer { try? FileManager.default.removeItem(at: named) }
+                                let copy = big.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".partial")
+                                guard PhotoProxy.make(from: named, raw: file.isRaw, to: copy, pixels: PhotoProxy.videoPixels) != nil else { throw EditError.unreadable }
+                                return copy
+                            }.value
+                        }
+                        let shot = try await add(fileAt: url, name: small ? file.stem + ".JPG" : file.name, camera: source.camera,
+                                                 source: .card, expectedBytes: small ? nil : expected ?? file.bytes,
+                                                 cardKey: small ? smallKey : identity, cardGroup: source.group(file))
                         if let shot { completed.insert(shot.id) }
                         remaining.remove(identity)
-                        bytes += shot?.files.first(where: { $0.name == file.name })?.bytes ?? 0
+                        bytes += shot?.files.first(where: { $0.cardKey == (small ? smallKey : identity) })?.bytes ?? 0
                         done += 1
                     } catch {
                         failed += 1
@@ -231,7 +255,7 @@ extension MediaLibrary {
     }
 
     /// One original. When the camera's link drops, waits for it to come back and goes on with the file.
-    private func original(_ file: CardFile, from source: CardSource, waiting: inout LinkWait) async throws -> (URL, Int64?) {
+    func original(_ file: CardFile, from source: CardSource, waiting: inout LinkWait) async throws -> (URL, Int64?) {
         var drops = 0
         while true {
             let link = source.link()

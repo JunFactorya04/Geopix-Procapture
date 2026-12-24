@@ -66,11 +66,49 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(gap.end.stops, whole.end.stops, accuracy: 0.7)
     }
 
+    func testDarkerCountsRightAfterALongerExposure() {
+        var ramp = ExposureRamp(), camera = Exposure(shutter: 1.0 / 100, iso: 100), light = 5.0
+        ramp.start(with: .init(level: light + camera.stops, clipped: 0), at: camera)
+        func shoot() {
+            for _ in 0..<6 {
+                let photo = ExposureRamp.Reading(level: light + camera.stops, clipped: 0, exposure: camera)
+                if case .change(let next) = ramp.add(photo, camera: camera, range: range(interval: 16), interval: 16) { camera = next }
+            }
+        }
+        light = 4.6
+        shoot()
+        let evening = camera
+        XCTAssertGreaterThan(evening.stops, log2(1.0 / 100))
+        ramp.offset -= ExposureRamp.step
+        shoot()
+        XCTAssertLessThan(camera.stops, evening.stops, "one tap on Darker is one step")
+    }
+
+    /// Headlights in one photo, then clouds that come and go: neither turns the exposure back and forth.
+    func testPassingLightsAndCloudsAreLeftAlone() {
+        let start = Exposure(shutter: 1.0 / 200, iso: 100)
+        XCTAssertEqual(run(from: start, minutes: 30, interval: 16) { (($0 * 60 / 16).rounded()).truncatingRemainder(dividingBy: 20) == 7 ? 6.5 : 5 }.end, start)
+        var ramp = ExposureRamp(), camera = start, last = 0.0, turns = 0
+        for n in 0..<1440 {
+            let minute = Double(n) * 5 / 60, light = sunset(minute) + 0.25 * sin(minute * 1.7)
+            let photo = ExposureRamp.Reading(level: light + camera.stops, clipped: 0, exposure: camera)
+            guard ramp.reference != nil else { ramp.start(with: photo, at: camera); continue }
+            if case .change(let next) = ramp.add(photo, camera: camera, range: range(), interval: 5) {
+                let move = next.stops - camera.stops
+                if move * last < 0 { turns += 1 }
+                last = move
+                camera = next
+            }
+        }
+        XCTAssertLessThanOrEqual(turns, 8, "one tolerance for both directions turned back 24 times here")
+    }
+
     func testStopsAtTheLimitAndAtBlownOutLight() {
         var ramp = ExposureRamp()
         let last = Exposure(shutter: 3.2, iso: 3200)
         ramp.start(with: .init(level: -3, clipped: 0.01), at: last)
         let dark = ExposureRamp.Reading(level: -5, clipped: 0.01, exposure: last)
+        XCTAssertEqual(ramp.add(dark, camera: last, range: range(), interval: 15), .hold, "one photo may be an accident")
         XCTAssertEqual(ramp.add(dark, camera: last, range: range(), interval: 15), .limit)
         let lamps = ExposureRamp.Reading(level: -5, clipped: 0.2, exposure: last)
         XCTAssertEqual(ramp.add(lamps, camera: last, range: range(maxISO: 6400), interval: 15), .hold)
@@ -158,6 +196,72 @@ final class AutoRampTests: XCTestCase {
         report(model, mode: "M")
         ramp.take(.init(level: -3.4, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
         XCTAssertEqual(stub.sent, ["M", "1/80"], "same target as before the drop, one step at a time")
+    }
+
+    /// Day to Milky Way: dark enough pauses the box, focuses once, puts the exposure back and goes on.
+    @MainActor
+    func testPausesOnceToFocusOnTheStars() async throws {
+        let stub = Stub(), model = camera(stub, mode: "M")
+        func night(_ iso: String) {
+            model.applyRemote(.shutter, value: "13\"", ability: ["1/100", "10\"", "13\""])
+            model.applyRemote(.iso, value: iso, ability: ["100", "400", "800", "1000"])
+        }
+        final class Box {
+            var state = AutoRamp.Sequence.State.running
+            var calls: [String] = []
+        }
+        let box = Box(), ramp = AutoRamp()
+        ramp.beat = .milliseconds(1)
+        var focused = 0
+        ramp.focusOnStars = { model in
+            focused += 1
+            XCTAssertEqual(box.state, .paused, "no photo of the timelapse meanwhile")
+            model.applyRemote(.iso, value: "1000", ability: ["100", "400", "800", "1000"])
+            return true
+        }
+        ramp.start(model, interval: { 16 }, stars: .init(state: { box.state }, pause: { box.calls.append("pause"); box.state = .paused },
+                                                         resume: { box.calls.append("resume"); box.state = .running }), reconnect: {})
+        defer { ramp.stop() }
+        func photo(_ iso: Double) { ramp.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 13, iso: iso))) }
+        night("400")
+        photo(400)
+        photo(400)
+        XCTAssertEqual(ramp.starBreak, .planned, "not dark enough yet")
+        night("800")
+        photo(800)
+        XCTAssertEqual(ramp.phase, .focusing)
+        for _ in 0..<200 where box.calls.count < 2 || ramp.phase == .focusing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(box.calls, ["pause", "resume"])
+        XCTAssertEqual(ramp.starBreak, .focused)
+        XCTAssertEqual(model.value(.iso), "800", "back to the timelapse's exposure")
+        photo(800)
+        XCTAssertEqual(ramp.phase, .running)
+        XCTAssertEqual(focused, 1)
+    }
+
+    /// Turning Auto Ramp off during the break must not leave the box paused.
+    @MainActor
+    func testTurnedOffDuringTheBreakTheTimelapseGoesOn() async throws {
+        let model = camera(Stub(), mode: "M")
+        model.applyRemote(.shutter, value: "13\"", ability: ["10\"", "13\""])
+        model.applyRemote(.iso, value: "800", ability: ["100", "800"])
+        final class Box { var state = AutoRamp.Sequence.State.running }
+        let box = Box(), ramp = AutoRamp()
+        ramp.beat = .milliseconds(1)
+        ramp.focusOnStars = { _ in
+            while !Task.isCancelled { await Task.yield() }
+            return false
+        }
+        ramp.start(model, interval: { 16 }, stars: .init(state: { box.state }, pause: { box.state = .paused },
+                                                         resume: { box.state = .running }), reconnect: {})
+        for _ in 0..<2 { ramp.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 13, iso: 800))) }
+        XCTAssertEqual(ramp.phase, .focusing)
+        for _ in 0..<200 where box.state != .paused { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(100))
+        ramp.stop()
+        for _ in 0..<200 where box.state != .running { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(box.state, .running)
+        XCTAssertEqual(ramp.phase, .off)
     }
 
     @MainActor

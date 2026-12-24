@@ -51,7 +51,7 @@ struct PhotoEditorView: View {
 
     let shotID: MediaShot.ID
     private let embedded: Bool
-    private let library = MediaLibrary.shared
+    private let library: MediaLibrary
     private let looks = LookStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -125,7 +125,8 @@ struct PhotoEditorView: View {
     @State private var choosingLogo = false
     @State private var pickedLogo: PhotosPickerItem?
 
-    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false) {
+    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false, library: MediaLibrary = .shared) {
+        self.library = library
         self.shotID = shotID
         self.embedded = embedded
         _tab = State(initialValue: tab)

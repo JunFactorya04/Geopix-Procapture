@@ -70,7 +70,9 @@ final class OneScreenUITests: XCTestCase {
         let ready = expectation(for: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"), evaluatedWith: bulb)
         wait(for: [ready], timeout: 15)
         settle(bulb)
-        bulb.coordinate(withNormalizedOffset: end).tap()
+        // As long as a finger's tap. The 50 ms of tap() is lost now and then on this busy page in the
+        // simulator (26 of 288 measured; presses of 0.12 s: 0 of 48).
+        bulb.coordinate(withNormalizedOffset: end).press(forDuration: 0.12)
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
         XCTAssertFalse(app.buttons["Brighter"].exists)
         toggle.tap()
@@ -81,6 +83,26 @@ final class OneScreenUITests: XCTestCase {
         let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
         wait(for: [counted], timeout: 20)
         XCTAssertFalse(app.buttons["Star Focus"].isEnabled, "no test photos while the light is followed")
+    }
+
+    /// Day to Milky Way turns Auto Ramp on by itself, pauses once it is dark, focuses and goes on.
+    @MainActor
+    func testDayToMilkyWayFocusesWhenDark() {
+        let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
+        let preset = app.buttons["Day to Milky Way"]
+        XCTAssertTrue(preset.waitForExistence(timeout: 15))
+        for _ in 0..<3 where !preset.isHittable { app.buttons["Clouds 3 s"].swipeLeft() }
+        preset.tap()
+        assertAboveTabBar(app.buttons["Brighter"], in: app, "Brighter")
+        assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
+        let stars = app.buttons["Star Focus"], ramp = app.buttons["Auto Ramp"]
+        func wait(_ element: XCUIElement, _ value: String, _ time: TimeInterval) {
+            self.wait(for: [expectation(for: NSPredicate(format: "value CONTAINS %@", value), evaluatedWith: element)], timeout: time)
+        }
+        wait(ramp, "Timelapse paused", 120)
+        wait(stars, "Stars in focus", 120)
+        wait(ramp, "photos", 20)
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 20), "the box is shooting again")
     }
 
     /// Star Focus finds the star, focuses on it and checks a test photo, on one screen.

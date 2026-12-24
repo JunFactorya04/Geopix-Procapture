@@ -105,6 +105,8 @@ struct TimelapsePreset: Identifiable {
     let name: String
     let values: [(String, Double)]
     let recipe: CameraRecipe
+    /// From daylight through the night: Auto Ramp comes on with it, and focuses on the stars once it is dark.
+    var overnight = false
     var id: String { name }
 
     /// Daylight scenes let the camera meter; night ones are fixed. Milky Way and night sky stay under the
@@ -117,6 +119,9 @@ struct TimelapsePreset: Identifiable {
               recipe: .init(shutter: .auto, aperture: 8, iso: 100)),
         .init(name: "Sunset 5 s", values: [("tp.bulb", 0), ("tp.int", 5)],
               recipe: .init(shutter: .auto, aperture: 8, iso: 100, ev: -0.7)),
+        // Wide open from the start: the aperture stays the same all night.
+        .init(name: "Day to Milky Way", values: [("tp.bulb", 0), ("tp.int", 16), ("tp.shots", 0)],
+              recipe: .init(shutter: .auto, aperture: 2.8, iso: 100), overnight: true),
         .init(name: "Milky Way 13 s", values: [("tp.bulb", 0), ("tp.int", 16)],
               recipe: .init(shutter: .seconds(13), aperture: 2.8, iso: 6400)),
         .init(name: "Night sky 25 s", values: [("tp.bulb", 0), ("tp.int", 29)],

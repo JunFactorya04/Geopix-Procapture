@@ -12,19 +12,27 @@ final class DemoUITests: XCTestCase {
     }
 
     /// Waits for the note after an export; the first export on a device asks for access to Photos.
-    private func expectSavedToPhotos(within seconds: TimeInterval, line: UInt = #line) {
+    /// `seconds` is the longest time without progress: a long export on a slow machine counts as going on
+    /// for as long as its number changes, up to `most`.
+    private func expectSavedToPhotos(within seconds: TimeInterval, most: TimeInterval? = nil, line: UInt = #line) {
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved to Photos'")).firstMatch
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
+        let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%' OR label BEGINSWITH 'Originals '")).firstMatch
+        let last = Date().addingTimeInterval(most ?? seconds)
+        var end = Date().addingTimeInterval(seconds), shown = ""
+        while Date() < min(end, last) {
             if saved.waitForExistence(timeout: 1) { return }
+            // A snapshot: the text may be gone by the time it is read.
+            if most != nil, let now = try? progress.snapshot().label, now != shown {
+                (shown, end) = (now, Date().addingTimeInterval(seconds))
+            }
             guard alert.exists else { continue }
             for name in ["Allow", "OK", "Allow Full Access"] where alert.buttons[name].exists {
                 alert.buttons[name].tap()
                 break
             }
         }
-        XCTFail("the export did not reach Photos", line: line)
+        XCTFail("the export did not reach Photos" + (shown.isEmpty ? "" : ", last at \(shown)"), line: line)
     }
 
     /// Scrolls the row that holds `neighbour` until `element` can be tapped.
@@ -74,6 +82,46 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5), "the card opens with its list again")
         first.tap()
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    }
+
+    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
+    func testTimelapseVideoFromTheLog() {
+        app.terminate()
+        app.launchArguments += ["-demoTimelapse", "YES"]
+        app.launch()
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 60))
+        tile.tap()
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 1.9 s video'")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "48 photos at 25 a second")
+        XCTAssertTrue(save.isHittable, "on one screen")
+        app.buttons["Color"].tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20), "the editor opens on the photo")
+        done.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        // 48 pictures copied and written in 4K, without a video chip on the test machines.
+        expectSavedToPhotos(within: 60, most: 300)
+    }
+
+    /// Two picked photos: everything between them can be added, and the run becomes a video.
+    func testPickARunForAVideo() {
+        app.tabBars.buttons["Media"].tap()
+        XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 10))
+        app.buttons["Select"].tap()
+        for name in ["DSC01284", "DSC01281"] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap()
+        }
+        let fill = app.buttons["Select all 4"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        fill.tap()
+        let make = app.buttons["Make video · 4"]
+        XCTAssertTrue(make.waitForExistence(timeout: 5))
+        make.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 0.2 s video'")).firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Close"].tap()
     }
 
     /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export saves to Photos.

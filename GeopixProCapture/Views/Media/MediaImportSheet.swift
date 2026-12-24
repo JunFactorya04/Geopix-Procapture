@@ -146,7 +146,7 @@ struct MediaImportSheet: View {
                 }
 
                 Section {
-                    PhotosPicker(selection: $picked, maxSelectionCount: 200, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()) {
+                    PhotosPicker(selection: $picked, maxSelectionCount: 3000, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared()) {
                         Label("Photos and Videos from iPhone", systemImage: "photo.on.rectangle.angled")
                     }
                     .disabled(library.isImporting)
@@ -256,6 +256,7 @@ private struct CardGrid: View {
     private let library = MediaLibrary.shared
     @State private var viewing: CardFile?
     @State private var alsoToPhotos = false
+    @State private var forVideo = false
     @State private var selection = Set<String>()
 
     private var shown: [Shot] {
@@ -372,10 +373,22 @@ private struct CardGrid: View {
                 ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            Toggle("Also save to iPhone Photos", isOn: $alsoToPhotos)
-                .font(.subheadline)
+            if let all = PickRange.filled(selection, in: shown.map(\.id)) {
+                Button { selection = all } label: {
+                    Label("Select all \(all.count) from first to last", systemImage: "arrow.left.and.right.square")
+                        .font(.subheadline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+            HStack(spacing: 16) {
+                Toggle("Also to Photos", isOn: $alsoToPhotos)
+                Toggle("4K for video", isOn: $forVideo)
+            }
+            .font(.subheadline)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             Button {
-                library.importCard(files, from: source, alsoToPhotos: alsoToPhotos)
+                library.importCard(files, from: source, alsoToPhotos: alsoToPhotos, forVideo: forVideo)
                 onDone()
             } label: {
                 Text(library.isImporting ? "Import running…" : checking ? "Checking the card…"
