@@ -6,6 +6,9 @@ struct MediaEditView: View {
     @Binding var current: MediaShot.ID?
     var tab = PhotoEditorView.Tab.looks
     let importPhotos: () -> Void
+    let openLog: (TimelapseSession) -> Void
+    /// Picks photos in the library for a timelapse video.
+    let makeVideo: () -> Void
     private let library = MediaLibrary.shared
     static let lastKey = "media.edit.last"
 
@@ -19,7 +22,22 @@ struct MediaEditView: View {
     var body: some View {
         if let shot {
             VStack(spacing: 0) {
-                strip(shot.id)
+                HStack(spacing: 0) {
+                    Menu {
+                        ForEach(TimelapseLog.shared.finished.prefix(5)) { session in
+                            Button("\(MediaView.day(session.info.started)) · \(session.count) photos", systemImage: "film.stack") { openLog(session) }
+                        }
+                        Button("Pick photos", systemImage: "checkmark.circle", action: makeVideo)
+                    } label: {
+                        Image(systemName: "film.stack")
+                            .font(.title3)
+                            .frame(width: 42, height: 42)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .padding(.leading, 12)
+                    .accessibilityLabel("Timelapse video")
+                    strip(shot.id)
+                }
                 PhotoEditorView(shotID: shot.id, tab: tab, embedded: true).id(shot.id)
             }
             .onAppear { pick(shot.id) }

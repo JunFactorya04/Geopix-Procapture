@@ -313,18 +313,24 @@ final class AutoRamp {
 /// Brightness and exposure of a JPEG, read from a small copy.
 enum PhotoMeter {
     static func read(_ data: Data) -> ExposureRamp.Reading? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { read($0) }
+    }
+
+    static func read(_ source: CGImageSource) -> ExposureRamp.Reading? {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceThumbnailMaxPixelSize: 256] as CFDictionary),
               var reading = read(image) else { return nil }
         let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = info?[kCGImagePropertyExifDictionary] as? [CFString: Any]
-        if let shutter = exif?[kCGImagePropertyExifExposureTime] as? Double, shutter > 0,
-           let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first, iso > 0 {
-            reading.exposure = .init(shutter: shutter, iso: iso)
-        }
+        reading.exposure = exposure(exif)
         return reading
+    }
+
+    static func exposure(_ exif: [CFString: Any]?) -> ExposureRamp.Exposure? {
+        guard let shutter = exif?[kCGImagePropertyExifExposureTime] as? Double, shutter > 0,
+              let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first, iso > 0 else { return nil }
+        return .init(shutter: shutter, iso: iso)
     }
 
     static func read(_ image: CGImage) -> ExposureRamp.Reading? {

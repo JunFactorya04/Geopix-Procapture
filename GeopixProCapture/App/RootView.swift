@@ -81,6 +81,8 @@ struct RootView: View {
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
+        // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
+        .onChange(of: timelapseRuns, initial: true) { _, runs in TimelapseLog.shared.boxRuns(runs) }
         .onOpenURL { url in
             guard url.absoluteString.hasPrefix(TeamInvite.prefix) || url.absoluteString.hasPrefix(TeamInvite.web) else { return }
             nav.teamLink = url.absoluteString
@@ -100,6 +102,13 @@ struct RootView: View {
             case .background: rig.appEnteredBackground()
             default: break
             }
+        }
+    }
+
+    private var timelapseRuns: Bool {
+        store.boxes.values.contains { box in
+            guard box.mode == "TIMELAPSE", let tp = box.timelapse else { return false }
+            return tp.flag("run") || tp.flag("pau")
         }
     }
 

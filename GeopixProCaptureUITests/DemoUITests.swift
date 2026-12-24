@@ -76,6 +76,45 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
+    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
+    func testTimelapseVideoFromTheLog() {
+        app.terminate()
+        app.launchArguments += ["-demoTimelapse", "YES"]
+        app.launch()
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 60))
+        tile.tap()
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 1.9 s video'")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "48 photos at 25 a second")
+        XCTAssertTrue(save.isHittable, "on one screen")
+        app.buttons["Color"].tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20), "the editor opens on the photo")
+        done.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 10))
+        save.tap()
+        expectSavedToPhotos(within: 90)
+    }
+
+    /// Two picked photos: everything between them can be added, and the run becomes a video.
+    func testPickARunForAVideo() {
+        app.tabBars.buttons["Media"].tap()
+        XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 10))
+        app.buttons["Select"].tap()
+        for name in ["DSC01284", "DSC01281"] {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch.tap()
+        }
+        let fill = app.buttons["Select all 4"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        fill.tap()
+        let make = app.buttons["Make video · 4"]
+        XCTAssertTrue(make.waitForExistence(timeout: 5))
+        make.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 0.2 s video'")).firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Close"].tap()
+    }
+
     /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export saves to Photos.
     func testPhotoEditorLookAdjustExport() {
         app.tabBars.buttons["Media"].tap()
