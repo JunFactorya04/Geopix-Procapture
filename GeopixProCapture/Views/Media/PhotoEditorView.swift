@@ -5,14 +5,52 @@ import AVKit
 import CoreImage
 import UniformTypeIdentifiers
 
-/// The editor: the photo fills the top (before/after line to drag), one fixed-height panel below it
-/// (Looks, Adjust or Export), so it fits one screen without scrolling. Adjust works like the Live View
+/// The editor: the photo fills the top (before/after line to drag, pinch to zoom), one row with every
+/// tool and one panel below it, so it fits one screen without scrolling. A second tap on the open tool
+/// folds the panel away and gives its room to the photo. Adjust works like the Live View
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
-/// Done keeps the recipe, Export writes a new copy into the library.
+/// Done keeps the recipe, Export writes a new copy into the library. Inside Media › Edit there is no
+/// Cancel or Done: every change is kept as it is made, and Undo sits in the navigation bar.
 struct PhotoEditorView: View {
-    enum Tab: String, CaseIterable { case looks = "Looks", adjust = "Adjust", color = "Color", frame = "Frame", trim = "Trim", export = "Export" }
+    enum Tab: String, CaseIterable {
+        case looks = "Looks", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
+        case frame = "Frame", trim = "Trim", export = "Export"
+
+        var symbol: String {
+            switch self {
+            case .looks: return "camera.filters"
+            case .adjust: return "slider.horizontal.3"
+            case .color: return "paintpalette"
+            case .curve: return "point.topleft.down.to.point.bottomright.curvepath"
+            case .grade: return "circle.hexagongrid"
+            case .raw: return "camera.aperture"
+            case .mask: return "person.and.background.dotted"
+            case .frame: return "photo.artframe"
+            case .trim: return "scissors"
+            case .export: return "square.and.arrow.up"
+            }
+        }
+    }
+
+    /// The settings of Adjust, eight at most at a time.
+    enum AdjustPage: String, CaseIterable {
+        case basic = "Basic", detail = "Detail", sharpen = "Sharpen"
+        var controls: [EditControl] {
+            switch self {
+            case .basic: return EditControl.basic
+            case .detail: return EditControl.detail
+            case .sharpen: return EditControl.sharpening
+            }
+        }
+    }
+
+    private struct SharedFiles: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
 
     let shotID: MediaShot.ID
+    private let embedded: Bool
     private let library = MediaLibrary.shared
     private let looks = LookStore.shared
     @Environment(\.dismiss) private var dismiss
@@ -25,12 +63,30 @@ struct PhotoEditorView: View {
     @State private var dragging = false
     @State private var accumulated = 0.0
     @State private var control = EditControl.exposure
+    @State private var adjustPage = AdjustPage(rawValue: UserDefaults.standard.string(forKey: "demoAdjust") ?? "") ?? .basic
 
     @State private var base: CIImage?
     @State private var small: CIImage?
+    /// Preview size against the full-size photo: sharpening is set in full-size pixels.
+    @State private var shrink: CGFloat = 1
+    @State private var fullScreen = false
+    /// Radius and masking read from the photo, and which source they were read from.
+    @State private var autoSharpen: (radius: Double, masking: Double)?
+    @State private var autoSharpenRaw: Bool?
+    @State private var sharing: SharedFiles?
     @State private var before: UIImage?
     @State private var after: UIImage?
     @State private var thumbs: [String: UIImage] = [:]
+    @State private var lookGroup = Self.ownLooks
+    @State private var thumbRun = 0
+    /// Looks whose picture shows the photo as it is loaded now; the others are drawn again when needed.
+    @State private var currentThumbs: Set<String> = []
+    @State private var explainFit = false
+    @State private var showGrid = false
+    /// What the library holds for this photo (embedded editor); nil until the photo's recipe is read.
+    @State private var kept: PhotoRecipe?
+    @State private var hadEdit = false
+    @State private var keeping: Task<Void, Never>?
     @State private var generation = 0
     @State private var failed = false
 
@@ -42,9 +98,9 @@ struct PhotoEditorView: View {
     @State private var naming = false
     @State private var presetName = ""
     @State private var confirmDiscard = false
-    @State private var options = ExportOptions()
+    @State private var options = ExportOptions.saved()
     @State private var exporting = false
-    @State private var exported: MediaShot?
+    @State private var exported: URL?
     @State private var note: String?
 
     // Colour mixer
@@ -69,49 +125,111 @@ struct PhotoEditorView: View {
     @State private var choosingLogo = false
     @State private var pickedLogo: PhotosPickerItem?
 
-    init(shotID: MediaShot.ID, tab: Tab = .looks) {
+    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false) {
         self.shotID = shotID
+        self.embedded = embedded
         _tab = State(initialValue: tab)
     }
 
     private var shot: MediaShot? { library.shots.first { $0.id == shotID } }
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
-    private var tabs: [Tab] { isVideo ? [.looks, .adjust, .color, .trim, .export] : [.looks, .adjust, .color, .frame, .export] }
-    private static let panelHeight: CGFloat = 236
+    private var tabs: [Tab] {
+        if isVideo { return [.looks, .adjust, .color, .trim, .export] }
+        return [.looks, .adjust, .color, .curve, .grade] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
+    }
+    /// Tools that work on the picture itself: shown without its frame.
+    private var finePicture: Bool { [.curve, .grade, .raw, .mask].contains(tab) }
+    private var panelHeight: CGFloat { panelOpen ? (tab == .looks ? 186 : 236) : 0 }
 
-    var body: some View {
+    /// The screen itself; `body` adds what reacts to changes. In one expression the compiler gives up.
+    private var screen: some View {
         VStack(spacing: 0) {
-            topBar
+            if !embedded { topBar }
             stage
-            if pro && !isVideo {
-                Picker("Pro",selection:$tool) {
-                    ForEach(ProTool.allCases,id: \.self) { t in Text(t.rawValue).tag(t) }
-                }.pickerStyle(.segmented).padding(.horizontal,12).padding(.vertical,9)
-            } else {
-            Picker("Tool", selection: $tab) {
-                ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-            }
-            Group {
-                if pro && !isVideo { proPanel } else {
-                switch tab {
-                case .looks: looksPanel
-                case .adjust: adjustPanel
-                case .color: colorPanel
-                case .trim: trimPanel
-                case .frame: framePanel
-                case .export: if isVideo { videoExportPanel } else { exportPanel }
-                }
-            }
-            }
-            .frame(height: Self.panelHeight, alignment: .top)
+            toolRow
+            panel
+                .frame(height: panelHeight, alignment: .top)
+                .clipped()
+                .opacity(panelOpen ? 1 : 0)
+                .allowsHitTesting(panelOpen)
+                .accessibilityHidden(!panelOpen)
         }
         .background(Color(.systemGroupedBackground))
+        .toolbar { if embedded { embeddedTools } }
+        .onChange(of: lookGroup) { _, _ in Task { await renderThumbs() } }
+        // A variant that was not shown yet needs its picture too.
+        .onChange(of: recipe.look) { _, new in if new != nil { Task { await renderThumbs() } } }
+        .alert("ΔE00", isPresented: $explainFit) {
+            Button("OK") {}
+        } message: {
+            Text(fitText)
+        }
+    }
+
+    private var toolRow: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.self) { t in
+                let on = tab == t
+                Button {
+                    withAnimation(.snappy) {
+                        if on { panelOpen.toggle() } else { tab = t; panelOpen = true }
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: t.symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
+                        Text(t.rawValue).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(on ? Color.accentColor : Color.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.rawValue)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityHint(on ? (panelOpen ? "Hides the panel" : "Shows the panel") : "")
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 2)
+    }
+
+    @ViewBuilder
+    private var panel: some View {
+        switch tab {
+        case .looks: looksPanel
+        case .adjust: adjustPanel
+        case .color: colorPanel
+        case .curve: card { curvePanel }
+        case .grade: card { wheels }
+        case .raw: card { rawPanel }
+        case .mask: card { maskPanel }
+        case .trim: trimPanel
+        case .frame: framePanel
+        case .export: if isVideo { videoExportPanel } else { exportPanel }
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 6, content: content)
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 12)
+    }
+
+    private var presenting: some View {
+        screen
+            .sheet(item: $sharing) { ShareFiles(urls: $0.urls).presentationDetents([.medium, .large]) }
+            .fullScreenCover(isPresented: $fullScreen) { fullScreenPhoto }
+            .onChange(of: options) { _, new in
+                new.save()
+                exported = nil
+            }
+    }
+
+    var body: some View {
+        presenting
         .task { await start() }
         .onChange(of: options.frame) { _, new in
             new.save()
@@ -120,6 +238,8 @@ struct PhotoEditorView: View {
         .onChange(of: options.size) { _, _ in renderFrame() }
         .onChange(of: after) { _, _ in renderFrame() }
         .onChange(of: recipe) { old, new in
+            exported = nil
+            if embedded { keepSoon() }
             if !isVideo && (old.useRaw != new.useRaw || (new.useRaw && old.develop != new.develop)) {
                 baseTask?.cancel()
                 generation += 1
@@ -141,11 +261,10 @@ struct PhotoEditorView: View {
             Button("Save") {
                 let name = presetName.trimmingCharacters(in: .whitespaces)
                 _ = looks.savePreset(name: name.isEmpty ? "My Preset" : name, recipe: recipe)
-                note = "Preset saved"
+                note = "Preset saved in Geopix looks"
+                Task { await renderThumbs() }
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Saves global edits. Local masks stay with this photo.")
         }
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -169,7 +288,38 @@ struct PhotoEditorView: View {
             baseTask?.cancel()
             exportJob?.cancel()
             player?.pause()
+            keep()
         }
+    }
+
+    // MARK: Inside Media › Edit
+
+    @ToolbarContentBuilder
+    private var embeddedTools: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading) {
+            undoButton
+            redoButton
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if canUseRaw { rawButton }
+            if !isVideo { compareButton }
+        }
+    }
+
+    private func keepSoon() {
+        keeping?.cancel()
+        keeping = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { keep() }
+        }
+    }
+
+    /// Writes the recipe to the library; a photo put back as it was found stays without an edit.
+    private func keep() {
+        keeping?.cancel()
+        guard embedded, let last = kept, last != recipe else { return }
+        kept = recipe
+        library.setEdit(recipe == initial && !hadEdit ? nil : recipe, for: shotID)
     }
 
     // MARK: Top bar and picture
@@ -181,30 +331,10 @@ struct PhotoEditorView: View {
             }
             .buttonStyle(.bordered)
             Spacer(minLength: 0)
-            Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(undoStack.isEmpty)
-                .accessibilityLabel("Undo")
-            Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(redoStack.isEmpty)
-                .accessibilityLabel("Redo")
-            if !isVideo {
-                Button { compare.toggle() } label: {
-                    Image(systemName: compare ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                }
-                .accessibilityLabel(compare ? "Hide before and after" : "Show before and after")
-            }
-            if canUseRaw {
-                Button {
-                    commit { $0.useRaw.toggle() }
-                } label: {
-                    Text("RAW")
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .foregroundStyle(recipe.useRaw ? Color.white : Color.secondary)
-                        .background(recipe.useRaw ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
-                }
-                .accessibilityLabel(recipe.useRaw ? "Developing from RAW" : "Developing from JPEG")
-            }
+            undoButton
+            redoButton
+            if !isVideo { compareButton }
+            if canUseRaw { rawButton }
             Spacer(minLength: 0)
             Button("Done") {
                 library.setEdit(recipe, for: shotID)
@@ -218,14 +348,45 @@ struct PhotoEditorView: View {
         .padding(.vertical, 8)
     }
 
-    private var stage: some View {
+    private var undoButton: some View {
+        Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+            .disabled(undoStack.isEmpty)
+            .accessibilityLabel("Undo")
+    }
+
+    private var redoButton: some View {
+        Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+            .disabled(redoStack.isEmpty)
+            .accessibilityLabel("Redo")
+    }
+
+    private var compareButton: some View {
+        Button { compare.toggle() } label: {
+            Image(systemName: compare ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+        }
+        .accessibilityLabel(compare ? "Hide before and after" : "Show before and after")
+    }
+
+    private var rawButton: some View {
+        Button {
+            commit { $0.useRaw.toggle() }
+        } label: {
+            Text("RAW")
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .foregroundStyle(recipe.useRaw ? Color.white : Color.secondary)
+                .background(recipe.useRaw ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+        }
+        .accessibilityLabel(recipe.useRaw ? "Developing from RAW" : "Developing from JPEG")
+    }
+
+    private var picture: some View {
         ZStack {
-            Color.black
             if isVideo, let player {
                 VideoPlayer(player: player)
                     .overlay(alignment: .topLeading) {
                         if info.isHDR {
-                            Text("HDR clip · looks are made for normal video")
+                            Text("HDR clip")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
@@ -233,7 +394,7 @@ struct PhotoEditorView: View {
                                 .padding(8)
                         }
                     }
-            } else if !pro, options.frame.isActive, let framed {
+            } else if !finePicture, options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
                     .scaledToFit()
@@ -259,37 +420,178 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .overlay(alignment: .topTrailing) {
-            if !isVideo {
-                VStack(alignment:.trailing,spacing:6) {
-                    HStack {
-                        Button(pro ? "Close Pro" : "Pro") { pro.toggle(); if pro { compare = false } }
-                        Button { showGraph.toggle() } label: { Image(systemName:"chart.bar.xaxis") }
-                            .accessibilityLabel("RGB histogram")
-                        Menu {
-                            Button("Copy edits") { PhotoClipboard.shared.recipe = recipe; note = "Copied global edits" }
-                            Button("Paste edits") {
-                                if let copied = PhotoClipboard.shared.recipe {
-                                    commit { r in
-                                        let local = r.regions
-                                        r = copied.forPaste(raw:r.useRaw)
-                                        r.regions = local
-                                    }
-                                }
-                            }.disabled(PhotoClipboard.shared.recipe == nil)
-                        } label: { Image(systemName:"doc.on.doc") }
-                    }.buttonStyle(.bordered).tint(.white)
-                        .background(.black.opacity(0.6),in:Capsule())
-                    if showGraph && visibleMask == nil { histogram }
-                }.padding(6)
+    }
+
+    private var stage: some View {
+        ZStack {
+            Color.black
+            if isVideo {
+                picture
+            } else {
+                picture
+                    .scaleEffect(zoom * pinch, anchor: zoomAnchor)
+                    .simultaneousGesture(MagnifyGesture()
+                        .onChanged { g in
+                            if pinch == 1, zoom == 1 { zoomAnchor = g.startAnchor }
+                            pinch = min(5 / zoom, max(1 / zoom, g.magnification))
+                        }
+                        .onEnded { _ in zoom *= pinch; pinch = 1 })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        withAnimation(.snappy) {
+                            if zoom == 1 { zoomAnchor = .center }
+                            zoom = zoom > 1 ? 1 : 2
+                        }
+                    })
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
+        .overlay(alignment: .topTrailing) {
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack {
+                    if !isVideo {
+                        Button { showGraph.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
+                            .accessibilityLabel("RGB histogram")
+                    }
+                    exportButton
+                    moreMenu
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .background(.black.opacity(0.6), in: Capsule())
+                if showGraph && !isVideo && visibleMask == nil { histogram }
+            }
+            .padding(6)
         }
     }
 
-    private enum ProTool: String, CaseIterable { case curve = "Curve", wheels = "Grade", raw = "RAW", mask = "Mask" }
-    @State private var pro = false
-    @State private var tool = ProTool.curve
+    /// One tap writes the photo with its edits to iPhone Photos, in the size and format of the Export tool.
+    private var exportButton: some View {
+        Button {
+            if isVideo { startVideoExport() } else { Task { await export() } }
+        } label: {
+            Image(systemName: "square.and.arrow.down")
+                .frame(height: 20)
+                .opacity(exporting ? 0 : 1)
+                .overlay { if exporting { ProgressView().controlSize(.small).tint(.white) } }
+        }
+        .disabled(exporting || base == nil)
+        .accessibilityLabel("Export to Photos")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if !isVideo {
+                Button("Copy edits", systemImage: "doc.on.doc") {
+                    PhotoClipboard.shared.recipe = recipe
+                    note = "Copied global edits"
+                }
+                Button("Paste edits", systemImage: "doc.on.clipboard") {
+                    guard let copied = PhotoClipboard.shared.recipe else { return }
+                    commit { r in
+                        let local = r.regions
+                        r = copied.forPaste(raw: r.useRaw)
+                        r.regions = local
+                    }
+                }
+                .disabled(PhotoClipboard.shared.recipe == nil)
+                Divider()
+            }
+            Button("Save as Preset", systemImage: "plus.circle") {
+                presetName = looks.name(of: recipe.look)
+                naming = true
+            }
+            .disabled(recipe.isNeutral)
+            if !isVideo {
+                Section("Lightroom (.xmp)") {
+                    Button("Preset", systemImage: "slider.horizontal.3") { exportLightroom(.preset) }
+                        .disabled(recipe.isNeutral)
+                    Button("Profile (desktop)", systemImage: "camera.filters") { exportLightroom(.profile) }
+                        .disabled(recipe.look == nil || recipe.strength == 0)
+                }
+            }
+            Button("Reset All", systemImage: "arrow.counterclockwise", role: .destructive) { resetAll() }
+                .disabled(recipe.isNeutral)
+        } label: {
+            Image(systemName: "ellipsis").frame(height: 20)
+        }
+        .accessibilityLabel("More")
+    }
+
+    private func exportLightroom(_ kind: LightroomExport.Kind) {
+        let r = recipe
+        let name = r.look == nil ? "Geopix Edit" : looks.name(of: r.look)
+        Task {
+            let cube = await looks.cube(for: r.look)
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let data = kind == .preset ? LightroomExport.preset(name: name, recipe: r, cube: cube)
+                    : LightroomExport.profile(name: name, recipe: r, cube: cube)
+                guard let data else { return nil }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Lightroom", isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let file = folder.appendingPathComponent(LightroomExport.fileName(name, kind))
+                do { try data.write(to: file, options: .atomic) } catch { return nil }
+                return file
+            }.value
+            if let url { sharing = SharedFiles(urls: [url]) } else { note = "Could not write the Lightroom file" }
+        }
+    }
+
+    // MARK: Full screen
+
+    @ViewBuilder private var fullScreenPhoto: some View {
+        if let after {
+            PhotoFullScreen(title: recipe.look == nil ? "Edited" : looks.name(of: recipe.look),
+                            preview: .init(before: before ?? after, after: after), load: largePhoto)
+        }
+    }
+
+    /// Original and edit at up to 4096 pixels, both in the frame when there is one.
+    private func largePhoto() async -> PhotoFullScreen.Pair? {
+        guard let shot, let file = (recipe.useRaw ? shot.files.first(where: \.isRaw) : nil) ?? shot.previewFile else { return nil }
+        let url = library.url(of: file)
+        let raw = file.isRaw
+        let r = recipe
+        let cube = await looks.cube(for: r.look)
+        let frame = options.frame
+        let shape = options.size.hasShape
+        let size = options.size
+        let info = signature
+        let logo = logoImage?.cgImage
+        return await Task.detached(priority: .userInitiated) { () -> PhotoFullScreen.Pair? in
+            guard let source = PhotoRenderer.source(url, raw: raw, maxPixels: 4096, develop: r.develop) else { return nil }
+            let shrink = PhotoRenderer.shrink(source, of: url, raw: raw)
+            let plain = raw && r.develop != RawDevelopment() ? PhotoRenderer.source(url, raw: true, maxPixels: 4096) ?? source : source
+            func finish(_ image: CIImage) -> UIImage? {
+                guard let cg = PhotoRenderer.cgImage(image) else { return nil }
+                guard frame.isActive else { return UIImage(cgImage: cg) }
+                let box = shape ? size.box(for: CGSize(width: cg.width, height: cg.height)) : nil
+                return UIImage(cgImage: FrameRenderer.compose(cg, options: frame, info: info, logo: logo, shape: box) ?? cg)
+            }
+            guard let old = finish(plain), let new = finish(PhotoRenderer.apply(r, to: source, cube: cube, shrink: shrink)) else { return nil }
+            return PhotoFullScreen.Pair(before: old, after: new)
+        }.value
+    }
+
+    private var fullScreenButton: some View {
+        Button { fullScreen = true } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(.black.opacity(0.6), in: Circle())
+        }
+        .padding(8)
+        .disabled(after == nil)
+        .accessibilityLabel("Full screen")
+    }
+
+    @State private var panelOpen = true
+    @State private var zoom: CGFloat = 1
+    @State private var pinch: CGFloat = 1
+    @State private var zoomAnchor = UnitPoint.center
     @State private var channel = 0
     @State private var anchor: Int?
     @State private var wheel = "Midtone"
@@ -305,7 +607,7 @@ struct PhotoEditorView: View {
     @State private var nativeTint = 0.0
     @State private var nativeBoost = 0.0
     @State private var originalRAW: UIImage?
-    private var visibleMask: PhotoRegion? { pro && tool == .mask && showRegion ? region : nil }
+    private var visibleMask: PhotoRegion? { tab == .mask && showRegion ? region : nil }
 
     private func continuous(_ change: (inout PhotoRecipe) -> Void) {
         if !editingPro { push(); editingPro = true }
@@ -320,20 +622,6 @@ struct PhotoEditorView: View {
             Text(String(format: step < 1 ? "%.2f" : "%.0f", value))
                 .monospacedDigit().frame(width: 50,alignment: .trailing)
         }.font(.caption.bold())
-    }
-
-    private var proPanel: some View {
-        VStack(spacing: 6) {
-            switch tool {
-            case .curve: curvePanel
-            case .wheels: wheels
-            case .raw: rawPanel
-            case .mask: maskPanel
-            }
-        }
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal,12)
     }
 
     private var curveKey: String { ImportedColor.curveKeys[channel] }
@@ -392,7 +680,6 @@ struct PhotoEditorView: View {
                     }.onEnded { _ in editingPro = false; anchor = nil })
             }
         }.padding(.horizontal,6)
-        Text("Tap to add a point · Drag to shape · Undo to remove").font(.caption2)
     }
 
     private func wheelValue(_ zone: String, _ field: String) -> Double {
@@ -467,12 +754,10 @@ struct PhotoEditorView: View {
             }
             row("RAW EV",recipe.develop.ev,-3...3,step:0.05) { v in continuous { $0.develop.ev = v } }
             row("Boost",recipe.develop.boost < 0 ? nativeBoost : recipe.develop.boost,0...1,step:0.01) { v in continuous { $0.develop.boost = v } }
-            if recipe.develop.boost < 0 { Text("Boost uses the camera decoder default").font(.caption2) }
         } else if canUseRaw {
             Button("Switch to RAW") { commit { $0.useRaw = true } }
         } else {
-            Text("Open a supported RAW file for sensor adjustments. Use Adjust → Temp for JPEG.")
-                .font(.callout)
+            Text("No RAW file").font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -524,107 +809,249 @@ struct PhotoEditorView: View {
 
     // MARK: Looks
 
+    /// First group: the four Geopix looks, saved presets, imported files and Import.
+    private static let ownLooks = "Geopix"
+    private static let favoriteLooks = "Favorites"
+
+    /// One look per film or style, so that a group stays short; the variant in use stands for its family.
+    private var cameraLooks: [CameraLook] {
+        if lookGroup == Self.favoriteLooks { return looks.favorites.compactMap { CameraLooks.look($0) } }
+        let used = CameraLooks.look(recipe.look)
+        return CameraLooks.all.filter { $0.group == lookGroup && $0.id == CameraLooks.variants($0).first?.id }
+            .map { $0.family == used?.family ? used ?? $0 : $0 }
+    }
+
+    private var fitText: String {
+        guard let look = CameraLooks.look(recipe.look) else { return "" }
+        return "\(look.name): average \(String(format: "%.1f", look.mean)), 95% of colors under \(String(format: "%.1f", look.p95)). "
+            + "Author's simulation, not a real A7 IV."
+    }
+
     private var looksPanel: some View {
-        VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    lookButton(id: "original", name: "Original", selected: recipe.look == nil) {
-                        commit { $0.look = nil }
-                    }
-                    ForEach(LookStore.builtIns) { b in
-                        lookButton(id: b.id, name: b.name, selected: recipe.look == b.id) {
-                            commit { $0.look = b.id; $0.strength = b.strength }
-                        }
-                    }
-                    ForEach(looks.user) { u in
-                        lookButton(id: u.id.uuidString, name: u.name,
-                                   selected: u.cubeFile != nil ? recipe.look == u.recipe.look : recipe.sameLook(as: u.recipe)) {
-                            commit { r in
-                                if u.cubeFile != nil {
-                                    r.look = u.recipe.look
-                                    r.strength = 1
-                                } else {
-                                    let raw = r.useRaw
-                                    let local = r.regions
-                                    let start = r.trimStart, end = r.trimEnd
-                                    r = u.recipe
-                                    r.useRaw = raw
-                                    r.regions = local
-                                    r.trimStart = start
-                                    r.trimEnd = end
-                                }
-                            }
-                        }
-                        .contextMenu {
-                            Button("Delete “\(u.name)”", role: .destructive) { looks.remove(u.id) }
-                        }
-                    }
-                    Button { importing = true } label: {
-                        VStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                                .frame(width: 72, height: 72)
-                                .overlay(Image(systemName: "plus").font(.title2).foregroundStyle(.secondary))
-                            Text("Import")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 76)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Import a .cube or .xmp look")
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                Button { showGrid = true } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 40, height: 28)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
                 }
-                .padding(.horizontal, 12)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show looks as a grid")
+                .padding(.leading, 12)
+                groupStrip
             }
-            .frame(height: 100)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) { lookTiles }
+                        .padding(.horizontal, 12)
+                }
+                .onChange(of: lookGroup, initial: true) { _, _ in
+                    let here = lookGroup == Self.ownLooks ? LookStore.builtIns.map(\.id) : cameraLooks.map(\.id)
+                    if let look = recipe.look, here.contains(look) {
+                        reader.scrollTo(look, anchor: .center)
+                    } else {
+                        reader.scrollTo("original", anchor: .leading)
+                    }
+                }
+            }
+            .frame(height: 106)
 
-            HStack(spacing: 12) {
-                Text("Strength")
-                    .font(.subheadline)
+            strengthRow
+        }
+        .sheet(isPresented: $showGrid) { lookGrid }
+    }
+
+    @ViewBuilder
+    private var lookTiles: some View {
+        lookButton(id: "original", name: "Original", selected: recipe.look == nil) {
+            commit { $0.look = nil }
+        }
+        .id("original")
+        if lookGroup == Self.ownLooks {
+            ownLookButtons
+        } else {
+            ForEach(cameraLooks) { cameraLookButton($0) }
+            if cameraLooks.isEmpty {
+                Text("No favorites yet")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
-                Slider(value: Binding(get: { recipe.strength }, set: { v in
-                    if !dragging { push(); dragging = true }
-                    recipe.strength = (v * 20).rounded() / 20
-                }), in: 0...1) { editing in
-                    if !editing { dragging = false }
-                }
-                .disabled(recipe.look == nil)
-                .accessibilityLabel("Look strength")
-                Text(EditControl.strength.text(recipe.strength))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .frame(width: 34, alignment: .trailing)
             }
-            .padding(.horizontal, 16)
-            .opacity(recipe.look == nil ? 0.4 : 1)
-
-            HStack(spacing: 10) {
-                Button {
-                    presetName = looks.name(of: recipe.look)
-                    naming = true
-                } label: {
-                    Label("Save as Preset", systemImage: "plus.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(recipe.isNeutral)
-                Button {
-                    commit { r in
-                        let raw = r.useRaw
-                        r = PhotoRecipe()
-                        r.useRaw = raw
-                    }
-                } label: {
-                    Label("Reset All", systemImage: "arrow.counterclockwise")
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(recipe.isNeutral)
-            }
-            .buttonStyle(.bordered)
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12)
         }
     }
 
-    private func lookButton(id: String, name: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    /// A whole group at a glance; the photo above stays visible and follows each tap.
+    private var lookGrid: some View {
+        VStack(spacing: 12) {
+            groupStrip
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 10) { lookTiles }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 20)
+            }
+        }
+        .padding(.top, 24)
+        .presentationDetents([.fraction(0.55), .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.55)))
+    }
+
+    /// Which variant of the film (B, NB, Linear, camera body). Same width as the word it replaces.
+    @ViewBuilder
+    private var variantMenu: some View {
+        if let look = CameraLooks.look(recipe.look), CameraLooks.variants(look).count > 1 {
+            Menu {
+                Picker("Variant", selection: Binding(get: { look.id }, set: { id in commit { $0.look = id } })) {
+                    ForEach(CameraLooks.variants(look)) { Text($0.variant).tag($0.id) }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(look.variant).lineLimit(1).minimumScaleFactor(0.6)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .accessibilityLabel("Variant \(look.variant)")
+        } else {
+            Text("Strength").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var strengthRow: some View {
+        HStack(spacing: 12) {
+            variantMenu.frame(width: 84, alignment: .leading)
+            Slider(value: Binding(get: { recipe.strength }, set: { v in
+                if !dragging { push(); dragging = true }
+                recipe.strength = (v * 20).rounded() / 20
+            }), in: 0...1) { editing in
+                if !editing { dragging = false }
+            }
+            .disabled(recipe.look == nil)
+            .accessibilityLabel("Look strength")
+            Text(EditControl.strength.text(recipe.strength))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .frame(width: 34, alignment: .trailing)
+            // Always there, so the slider keeps its width.
+            Button { explainFit = true } label: { Image(systemName: "info.circle") }
+                .opacity(CameraLooks.look(recipe.look) == nil ? 0 : 1)
+                .disabled(CameraLooks.look(recipe.look) == nil)
+                .accessibilityLabel("About ΔE00")
+        }
+        .frame(height: 32)
+        .padding(.horizontal, 16)
+        .opacity(recipe.look == nil ? 0.4 : 1)
+    }
+
+    private func resetAll() {
+        commit { r in
+            let raw = r.useRaw
+            r = PhotoRecipe()
+            r.useRaw = raw
+        }
+    }
+
+    private var groupStrip: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach([Self.ownLooks, Self.favoriteLooks] + CameraLooks.groups, id: \.self) { group in
+                        let selected = group == lookGroup
+                        Button { lookGroup = group } label: {
+                            Group {
+                                if group == Self.favoriteLooks { Image(systemName: selected ? "star.fill" : "star") } else { Text(group) }
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .background(selected ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(group) looks")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .id(group)
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            .onChange(of: lookGroup, initial: true) { _, new in withAnimation { reader.scrollTo(new, anchor: .center) } }
+        }
+        .frame(height: 28)
+    }
+
+    @ViewBuilder
+    private var ownLookButtons: some View {
+        ForEach(LookStore.builtIns) { b in
+            lookButton(id: b.id, name: b.name, selected: recipe.look == b.id) {
+                commit { $0.look = b.id; $0.strength = b.strength }
+            }
+        }
+        ForEach(looks.user) { u in
+            lookButton(id: u.id.uuidString, name: u.name,
+                       selected: u.cubeFile != nil ? recipe.look == u.recipe.look : recipe.sameLook(as: u.recipe)) {
+                commit { r in
+                    if u.cubeFile != nil {
+                        r.look = u.recipe.look
+                        r.strength = 1
+                    } else {
+                        let raw = r.useRaw
+                        let local = r.regions
+                        let start = r.trimStart, end = r.trimEnd
+                        r = u.recipe
+                        r.useRaw = raw
+                        r.regions = local
+                        r.trimStart = start
+                        r.trimEnd = end
+                    }
+                }
+            }
+            .contextMenu {
+                Button("Delete “\(u.name)”", role: .destructive) { looks.remove(u.id) }
+            }
+        }
+        Button { importing = true } label: {
+            VStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .frame(width: 72, height: 72)
+                    .overlay(Image(systemName: "plus").font(.title2).foregroundStyle(.secondary))
+                Text("Import")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 76)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Import a .cube or .xmp look")
+    }
+
+    private func cameraLookButton(_ look: CameraLook) -> some View {
+        let marked = looks.favorites.contains(look.id)
+        return lookButton(id: look.id, name: lookGroup == Self.favoriteLooks && !look.variant.isEmpty ? "\(look.title) \(look.variant)" : look.title,
+                          label: look.name, detail: look.brand, badge: "ΔE \(String(format: "%.1f", look.mean))", selected: recipe.look == look.id) {
+            commit { $0.look = look.id; $0.strength = 1 }
+        }
+        .overlay(alignment: .topTrailing) {
+            if marked {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.yellow)
+                    .shadow(radius: 1)
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contextMenu {
+            Section(look.name) {
+                Button(marked ? "Remove from Favorites" : "Add to Favorites", systemImage: marked ? "star.slash" : "star") {
+                    looks.toggleFavorite(look.id)
+                }
+            }
+        }
+    }
+
+    private func lookButton(id: String, name: String, label: String? = nil, detail: String? = nil, badge: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Group {
@@ -635,6 +1062,16 @@ struct PhotoEditorView: View {
                     }
                 }
                 .frame(width: 72, height: 72)
+                .overlay(alignment: .bottomLeading) {
+                    if let badge {
+                        Text(badge)
+                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+                            .padding(4)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5))
@@ -644,10 +1081,15 @@ struct PhotoEditorView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .frame(width: 76)
+                Text(detail ?? " ")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.top, -4)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name)
+        .accessibilityLabel(label ?? name)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -655,33 +1097,37 @@ struct PhotoEditorView: View {
 
     private var adjustPanel: some View {
         VStack(spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(control == .strength ? "Look strength" : control.title)
+                    Text(control.title)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
                         .textCase(.uppercase)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(EditControl.text(control, recipe))
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
-                .frame(minWidth: 80, alignment: .leading)
-                Spacer()
-                if !isVideo {
-                    Button(EditControl.detail.contains(control) ? "Basic" : "Detail") {
+                .frame(width: 88, alignment: .leading)
+                if isVideo { Spacer() } else {
+                    Picker("Settings", selection: $adjustPage) {
+                        ForEach(AdjustPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: adjustPage) { _, page in
                         accumulated = 0
                         dragging = false
-                        control = EditControl.detail.contains(control) ? .exposure : .whites
+                        if !page.controls.contains(control) { control = page.controls[0] }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
                 Button {
                     commit { $0[keyPath: control.keyPath] = control.neutral }
                 } label: {
-                    Label("Reset", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
+                    Image(systemName: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
+                .accessibilityLabel("Reset \(control.title)")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(recipe[keyPath: control.keyPath] == control.neutral)
@@ -703,12 +1149,72 @@ struct PhotoEditorView: View {
                 dragging = false
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                ForEach(EditControl.detail.contains(control) ? EditControl.detail : EditControl.allCases.filter { $0 != .strength && !EditControl.detail.contains($0) }) { c in cell(c) }
+                ForEach(isVideo ? EditControl.basic : adjustPage.controls) { c in cell(c) }
             }
+            // Sharpen has one row and its Auto button; the panel keeps its height.
+            .frame(height: 109, alignment: .top)
+            .overlay(alignment: .bottom) { if !isVideo && adjustPage == .sharpen { autoSharpenButton } }
         }
+        .task(id: "\(adjustPage.rawValue) \(recipe.useRaw) \(base != nil)") { await measureSharpness() }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 12)
+    }
+
+    private var autoSharpenOn: Bool {
+        guard let auto = autoSharpen, recipe.sharpen > 0 else { return false }
+        return recipe.sharpenRadius == auto.radius && recipe.sharpenMasking == auto.masking
+    }
+
+    private var autoSharpenButton: some View {
+        Button {
+            guard let auto = autoSharpen else { return }
+            commit { r in
+                r.sharpenRadius = auto.radius
+                r.sharpenMasking = auto.masking
+                if r.sharpen == 0 { r.sharpen = 40 }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "wand.and.stars").font(.subheadline.weight(.semibold))
+                Text("Auto").font(.subheadline.weight(.bold))
+                Text(autoSharpen.map { String(format: "Radius %.1f · Masking %.0f", $0.radius, $0.masking) } ?? "")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).opacity(autoSharpenOn ? 1 : 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+        .disabled(autoSharpen == nil)
+        .accessibilityLabel("Auto sharpening")
+        .accessibilityAddTraits(autoSharpenOn ? .isSelected : [])
+    }
+
+    /// Runs when the Sharpen page opens, once per photo and source (RAW and JPEG are not equally sharp).
+    private func measureSharpness() async {
+        guard adjustPage == .sharpen, tab == .adjust, base != nil, let shot, !shot.isVideo, autoSharpenRaw != recipe.useRaw else { return }
+        let raw = recipe.useRaw
+        guard let file = (raw ? shot.files.first(where: \.isRaw) : nil) ?? shot.previewFile else { return }
+        let url = library.url(of: file)
+        let develop = recipe.develop
+        let isRaw = file.isRaw
+        autoSharpen = nil
+        let found = await Task.detached(priority: .userInitiated) { Deconvolution.settings(for: url, raw: isRaw, develop: develop) }.value
+        guard !Task.isCancelled, let found else { return }
+        autoSharpen = found
+        autoSharpenRaw = raw
+        // Sharpen was turned up while the photo was still being read: only values nobody touched change.
+        if recipe.sharpen > 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, recipe.sharpen != initial.sharpen {
+            recipe.sharpenRadius = found.radius
+            recipe.sharpenMasking = found.masking
+        }
     }
 
     private func cell(_ c: EditControl) -> some View {
@@ -718,6 +1224,11 @@ struct PhotoEditorView: View {
             withAnimation(.snappy) { control = c }
         } label: {
             VStack(spacing: 1) {
+                Image(systemName: c.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(height: 14)
+                    .accessibilityHidden(true)
                 Text(c.title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -730,7 +1241,7 @@ struct PhotoEditorView: View {
                     .lineLimit(1)
                     .foregroundStyle(changed ? Color.accentColor : Color.primary)
             }
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
             .background(selected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -749,7 +1260,14 @@ struct PhotoEditorView: View {
         let snapped = (new * 100).rounded() / 100
         guard snapped != recipe[keyPath: kp] else { return }
         if !dragging { push(); dragging = true }
-        recipe[keyPath: kp] = snapped
+        var next = recipe
+        next[keyPath: kp] = snapped
+        // The first step of Sharpen starts from the values read from the photo.
+        if control == .sharpen, recipe.sharpen == 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, let auto = autoSharpen {
+            next.sharpenRadius = auto.radius
+            next.sharpenMasking = auto.masking
+        }
+        recipe = next
     }
 
     // MARK: Frame and signature
@@ -847,9 +1365,7 @@ struct PhotoEditorView: View {
             Group {
                 switch options.frame.mark {
                 case .off:
-                    Text("Camera writes the model, lens and exposure from the photo's EXIF.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear
                 case .exif:
                     VStack(alignment: .leading, spacing: 1) {
                         Text(signature.camera.isEmpty ? "No camera in EXIF" : signature.camera).font(.subheadline.weight(.semibold))
@@ -963,9 +1479,6 @@ struct PhotoEditorView: View {
             VStack(spacing: 0) {
                 Toggle("Remove location", isOn: $options.removeLocation)
                     .padding(.horizontal, 14).frame(height: 40)
-                Divider().padding(.leading, 14)
-                Toggle("Also save to Photos", isOn: $options.alsoToPhotos)
-                    .padding(.horizontal, 14).frame(height: 40)
             }
             .font(.subheadline)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -976,30 +1489,23 @@ struct PhotoEditorView: View {
                 } label: {
                     HStack {
                         if exporting { ProgressView().tint(.white) }
-                        Text(exporting ? "Exporting…" : "Export Copy")
+                        Text(exporting ? "Exporting…" : "Export")
                     }
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity, minHeight: 34)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(exporting || base == nil)
-                .accessibilityIdentifier("Export copy")
-                if let exported, let file = exported.files.first {
-                    ShareLink(item: library.url(of: file)) {
+                .accessibilityLabel("Export now")
+                if let exported {
+                    ShareLink(item: exported) {
                         Image(systemName: "square.and.arrow.up").frame(minWidth: 34, minHeight: 34)
                     }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Share the copy")
+                    .accessibilityLabel("Share the export")
                 }
             }
             .padding(.horizontal, 12)
-            Text(exported.map { "Saved as \($0.title) in Media. The original is unchanged." }
-                 ?? "Makes a new photo in Media. The original stays as the camera wrote it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
         }
     }
 
@@ -1008,8 +1514,11 @@ struct PhotoEditorView: View {
         exporting = true
         defer { exporting = false }
         do {
-            exported = try await library.exportEdit(of: shot, recipe: recipe, options: options)
-            note = "Copy saved in Media"
+            let o = options
+            let file = try await library.exportEdit(of: shot, recipe: recipe, options: o)
+            try await MediaLibrary.addToPhotos(file, video: false)
+            exported = file
+            note = o.size == .full ? "Saved to Photos" : "Saved to Photos · \(o.size.rawValue)"
         } catch {
             note = error.localizedDescription
         }
@@ -1047,7 +1556,9 @@ struct PhotoEditorView: View {
 
     // MARK: Color (8 bands × hue / saturation / luminance, same ring)
 
-    private var mixValue: Double { (recipe.mix ?? ColorMix())[band, part] }
+    private var mono: Bool { recipe.mix?.gray != nil }
+    /// Black and white keeps one value per colour: how bright it becomes.
+    private var mixValue: Double { recipe.mix?.gray?[band.rawValue] ?? (recipe.mix ?? ColorMix())[band, part] }
 
     private var colorPanel: some View {
         VStack(spacing: 8) {
@@ -1075,7 +1586,7 @@ struct PhotoEditorView: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("\(band.name) · \(part.rawValue)")
+                    Text(mono ? "\(band.name) · B&W" : "\(band.name) · \(part.rawValue)")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
                         .textCase(.uppercase)
@@ -1084,13 +1595,29 @@ struct PhotoEditorView: View {
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
-                .frame(width: 180, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 150, alignment: .leading)
                 Spacer()
+                Button {
+                    commit { r in
+                        var mix = r.mix ?? ColorMix()
+                        mix.gray = mix.gray == nil ? [Double](repeating: 0, count: 8) : nil
+                        r.mix = mix.isNeutral ? nil : mix
+                    }
+                } label: {
+                    Label("B&W", systemImage: "circle.lefthalf.filled").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(mono ? Color.accentColor : Color.secondary)
+                .accessibilityAddTraits(mono ? .isSelected : [])
                 Button {
                     commit { $0.mix = nil }
                 } label: {
-                    Label("Reset Colors", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
+                    Label("Reset", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
+                .accessibilityLabel("Reset Colors")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(recipe.mix?.isNeutral ?? true)
@@ -1112,8 +1639,8 @@ struct PhotoEditorView: View {
             }
             HStack(spacing: 5) {
                 ForEach(ColorMix.Part.allCases) { p in
-                    let on = part == p
-                    let v = (recipe.mix ?? ColorMix())[band, p]
+                    let on = part == p && !mono
+                    let v = mono ? 0 : (recipe.mix ?? ColorMix())[band, p]
                     Button {
                         withAnimation(.snappy) { part = p }
                     } label: {
@@ -1136,6 +1663,8 @@ struct PhotoEditorView: View {
                             .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
                     }
                     .buttonStyle(.plain)
+                    .disabled(mono)
+                    .opacity(mono ? 0.4 : 1)
                     .accessibilityLabel("\(p.rawValue) \(Int(v))")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -1148,10 +1677,10 @@ struct PhotoEditorView: View {
 
     private func nudgeMix(_ n: Int) {
         var mix = recipe.mix ?? ColorMix()
-        let new = min(100, max(-100, mix[band, part] + Double(n) * 2))
-        guard new != mix[band, part] else { return }
+        let new = min(100, max(-100, mixValue + Double(n) * 2))
+        guard new != mixValue else { return }
         if !dragging { push(); dragging = true }
-        mix[band, part] = new
+        if mono { mix.gray?[band.rawValue] = new } else { mix[band, part] = new }
         recipe.mix = mix.isNeutral ? nil : mix
     }
 
@@ -1242,9 +1771,6 @@ struct PhotoEditorView: View {
             VStack(spacing: 0) {
                 Toggle("Remove location", isOn: $videoOptions.removeLocation)
                     .padding(.horizontal, 14).frame(height: 40)
-                Divider().padding(.leading, 14)
-                Toggle("Also save to Photos", isOn: $videoOptions.alsoToPhotos)
-                    .padding(.horizontal, 14).frame(height: 40)
             }
             .font(.subheadline)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1262,31 +1788,24 @@ struct PhotoEditorView: View {
                     Button {
                         startVideoExport()
                     } label: {
-                        Text("Export Copy")
+                        Text("Export")
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(player == nil)
-                    .accessibilityIdentifier("Export copy")
-                    if let exported, let file = exported.files.first {
-                        ShareLink(item: library.url(of: file)) {
+                    .accessibilityLabel("Export now")
+                    if let exported {
+                        ShareLink(item: exported) {
                             Image(systemName: "square.and.arrow.up").frame(minWidth: 34, minHeight: 34)
                         }
                         .buttonStyle(.bordered)
-                        .accessibilityLabel("Share the copy")
+                        .accessibilityLabel("Share the export")
                     }
                 }
             }
             .frame(height: 40)
             .padding(.horizontal, 12)
-            Text(exported.map { "Saved as \($0.title) in Media. The original is unchanged." }
-                 ?? "Makes a new clip in Media with the look, colours and trim. Sound and orientation are kept.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
         }
     }
 
@@ -1300,8 +1819,10 @@ struct PhotoEditorView: View {
         exportJob = Task {
             defer { exporting = false }
             do {
-                exported = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
-                note = "Copy saved in Media"
+                let file = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
+                try await MediaLibrary.addToPhotos(file, video: true)
+                exported = file
+                note = "Saved to Photos"
             } catch is CancellationError {
                 note = "Export cancelled"
             } catch {
@@ -1331,7 +1852,7 @@ struct PhotoEditorView: View {
             return
         }
         applyTrimToPlayer()
-        await renderThumbs()
+        await renderThumbs(fresh: true)
         let count = 8
         frames = await VideoTools.frames(asset, at: (0..<count).map { info.duration * (Double($0) + 0.5) / Double(count) }, maxPixels: 160)
     }
@@ -1344,12 +1865,15 @@ struct PhotoEditorView: View {
 
     private func start() async {
         guard let shot else { return }
+        // Coming back to the tab runs this again: what is loaded stays, with its undo steps.
+        if kept != nil, base != nil { return }
         var r = shot.edit ?? PhotoRecipe()
+        hadEdit = shot.edit != nil
         if shot.edit == nil {
             r.useRaw = !shot.hasJPEG
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil {
-                r.look = "Japan_Daylight"
-                r.strength = 0.75
+                r.look = UserDefaults.standard.string(forKey: "demoLook") ?? "Japan_Daylight"
+                r.strength = CameraLooks.look(r.look) == nil ? 0.75 : 1
                 r.exposure = 0.3
                 if UserDefaults.standard.string(forKey: "demoEditor") == "Color" {
                     var mix = ColorMix()
@@ -1364,8 +1888,26 @@ struct PhotoEditorView: View {
         }
         initial = r
         recipe = r
+        kept = r
+        if let camera = CameraLooks.look(r.look) { lookGroup = camera.group }
+        if let first = adjustPage.controls.first, !shot.isVideo { control = first }
+        // Screenshots show the look they name, also on the demo photo that already has an edit.
+        if DemoMode.launched, let look = UserDefaults.standard.string(forKey: "demoLook"), CameraLooks.look(look) != nil {
+            recipe.look = look
+            recipe.strength = 1
+            initial = recipe
+            kept = recipe
+            lookGroup = CameraLooks.look(look)?.group ?? lookGroup
+        }
+        if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoFullScreen") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                fullScreen = after != nil
+            }
+        }
         if !shot.isVideo {
             var frame = FrameOptions.load()
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoLook") != nil { frame = FrameOptions() }
             if DemoMode.launched, let demo = UserDefaults.standard.string(forKey: "demoFrame") {
                 frame = FrameOptions()
                 frame.style = demo == "Border" ? .border : (demo == "Float" ? .floating : .float3D)
@@ -1393,7 +1935,7 @@ struct PhotoEditorView: View {
         let url = library.url(of: file)
         let isRaw = raw != nil
         let needOriginal = isRaw && originalRAW == nil
-        let (big, tiny, original, defaults) = await Task.detached(priority: .userInitiated) {
+        let (big, tiny, original, defaults, scale) = await Task.detached(priority: .userInitiated) {
             let src = PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600, develop: settings)
             let thumb = src.map { $0.transformed(by: CGAffineTransform(scaleX: 0.125,y: 0.125)) }
             let reference = needOriginal && settings != RawDevelopment()
@@ -1403,7 +1945,7 @@ struct PhotoEditorView: View {
             if needOriginal, let decoder = CIRAWFilter(imageURL:url) {
                 defaults = [Double(decoder.neutralTemperature),Double(decoder.neutralTint),Double(decoder.boostAmount)]
             }
-            return (src,thumb,unedited,defaults)
+            return (src,thumb,unedited,defaults,src.map { PhotoRenderer.shrink($0, of: url, raw: isRaw) } ?? 1)
         }.value
         guard token == reloadID, !Task.isCancelled else { return }
         guard let big else {
@@ -1420,12 +1962,13 @@ struct PhotoEditorView: View {
         failed = false
         base = big
         small = tiny
+        shrink = scale
         if let original {
             before = UIImage(cgImage:original)
             if isRaw { originalRAW = before }
         } else { before = originalRAW }
         render()
-        await renderThumbs()
+        await renderThumbs(fresh: true)
     }
 
     /// Latest-wins: a render that finishes after a newer change is dropped.
@@ -1448,6 +1991,7 @@ struct PhotoEditorView: View {
         let r = recipe
         let mask = visibleMask
         let graph = showGraph && mask == nil
+        let scale = shrink
         previewTask?.cancel()
         previewTask = Task {
             try? await Task.sleep(for:.milliseconds(55))
@@ -1457,7 +2001,7 @@ struct PhotoEditorView: View {
             let (output, chart, missing) = await Task.detached(priority: .userInitiated) {
                 let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
                 let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
-                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask)
+                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
                 let cg = PhotoRenderer.cgImage(result)
                 let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
                 return (cg,chart,missing)
@@ -1490,30 +2034,39 @@ struct PhotoEditorView: View {
         }
     }
 
-    private func renderThumbs() async {
+    /// Small pictures of this photo through the looks of the open group, each shown as soon as it is ready.
+    private func renderThumbs(fresh: Bool = false) async {
         guard let small else { return }
-        var out: [String: UIImage] = [:]
-        let plain = PhotoRecipe()
-        out["original"] = await Task.detached { PhotoRenderer.cgImage(small).map(UIImage.init(cgImage:)) }.value
-        var items: [(String, PhotoRecipe)] = LookStore.builtIns.map { b in
-            var r = plain
-            r.look = b.id
-            r.strength = b.strength
-            return (b.id, r)
+        if fresh { currentThumbs = [] }
+        thumbRun += 1
+        let run = thumbRun
+        var items: [(String, PhotoRecipe)] = [("original", PhotoRecipe())]
+        func add(_ id: String, _ strength: Double) {
+            var r = PhotoRecipe()
+            r.look = id
+            r.strength = strength
+            items.append((id, r))
+        }
+        if lookGroup == Self.ownLooks {
+            LookStore.builtIns.forEach { add($0.id, $0.strength) }
+            items += looks.user.map { ($0.id.uuidString, $0.recipe) }
+        } else {
+            cameraLooks.forEach { add($0.id, 1) }
         }
         let still = !isVideo
-        items += looks.user.map { ($0.id.uuidString, $0.recipe) }
-        for (id, r) in items {
-            guard !Task.isCancelled else { return }
+        for (id, r) in items where !currentThumbs.contains(id) {
             let cube = await looks.cube(for: r.look)
-            out[id] = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still)).map(UIImage.init(cgImage:)) }.value
+            let image = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
+            guard !Task.isCancelled, run == thumbRun else { return }
+            thumbs[id] = image
+            currentThumbs.insert(id)
         }
-        if !Task.isCancelled { thumbs = out }
     }
 
     private func importLook(_ url: URL) async {
         do {
             let (entry, ignored) = try await looks.importFile(url)
+            lookGroup = Self.ownLooks
             commit { r in
                 if entry.cubeFile != nil {
                     r.look = entry.recipe.look

@@ -5,6 +5,10 @@ on:
     branches: [main, "claude/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Tests to run again, e.g. GeopixProCaptureTests/PhotoEditTests (empty = everything)"
+        default: ""
 
 permissions:
   contents: write
@@ -48,6 +52,7 @@ jobs:
         run: python3 scripts/test_ble_link.py
 
       - name: Build for device (unsigned, catches device-only API issues)
+        if: ${{ !inputs.only }}
         run: |
           set -o pipefail
           xcodebuild -project GeopixProCapture.xcodeproj -target GeopixProCapture \
@@ -57,14 +62,22 @@ jobs:
           test -d build-device/Release-iphoneos/GeopixProCapture.app
 
       - name: Screenshots in the demo box
+        if: ${{ !inputs.only }}
         run: bash scripts/screenshots.sh build/Debug-iphonesimulator/GeopixProCapture.app screenshots
+
+      - name: Start the simulator (the screenshots do it otherwise)
+        if: ${{ inputs.only }}
+        run: ONLY_BOOT=1 bash scripts/screenshots.sh build/Debug-iphonesimulator/GeopixProCapture.app screenshots
 
       - name: Unit and UI tests on the iPhone Simulator
         id: tests
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for v in d.values() for x in v][0])')
+          ARGS=(); for t in $ONLY; do ARGS+=("-only-testing:$t"); done
           set +e
-          xcodebuild test -project GeopixProCapture.xcodeproj -scheme GeopixProCapture \
+          xcodebuild test ${ARGS[@]+"${ARGS[@]}"} -project GeopixProCapture.xcodeproj -scheme GeopixProCapture \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath dd \
             -resultBundlePath tests.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1
           CODE=$?
@@ -105,6 +118,7 @@ jobs:
   # Build there too so nothing slips in that only a newer Xcode accepts.
   # Same Xcode 26.3 on the macos-26 runners: macos-15 ones were not available for hours (2026-12-22).
   build-owner-xcode:
+    if: ${{ !inputs.only }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:

@@ -2,11 +2,15 @@ import SwiftUI
 import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
-/// from a camera card, from each new shot, or from iPhone Photos.
+/// from a camera card, from each new shot, or from iPhone Photos. Library and Edit are its two pages.
 struct MediaView: View {
     enum Filter: String, CaseIterable { case all = "All", raw = "RAW", notInPhotos = "Not in Photos", inPhotos = "In Photos" }
 
     private let library = MediaLibrary.shared
+    enum Page: String, CaseIterable { case library = "Library", edit = "Edit" }
+
+    @State private var page = UserDefaults.standard.bool(forKey: "demoMediaEdit") ? Page.edit : .library
+    @State private var editing: MediaShot.ID?
     @State private var filter = Filter.all
     @State private var selecting = false
     @State private var selection = Set<MediaShot.ID>()
@@ -49,7 +53,127 @@ struct MediaView: View {
         return out
     }
 
+    /// Both pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
+    private var pages: some View {
+        SwiftUI.Group {
+            switch page {
+            case .library: grid
+            case .edit: MediaEditView(current: $editing, tab: demoTab) { showImport = true }
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Media")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
+        .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Media page", selection: $page) {
+                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 150)
+                .disabled(selecting)
+            }
+            if page == .library { libraryTools }
+        }
+    }
+
     var body: some View {
+        pages
+        .sheet(isPresented: $showImport) { MediaImportSheet() }
+        .sheet(isPresented: $showInbox) {
+            NavigationStack {
+                FTPInboxView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showInbox = false } } }
+            }
+        }
+        .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
+            if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
+        }
+        .task {
+            // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, page == .library, demoEditor == nil {
+                // Trim opens the demo clip (it is written a moment after the library).
+                let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
+                for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                demoEditor = library.shots.first { $0.source == .demo && $0.isVideo == wantsClip }?.id
+            }
+            // Screenshots: -demoMediaDetail YES opens the first demo shot, shown with a look applied.
+            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoMediaDetail"), demoDetail == nil,
+               let shot = library.shots.first(where: { $0.source == .demo && !$0.isVideo }) {
+                var r = PhotoRecipe()
+                r.look = "Euro_Film"
+                r.strength = 0.7
+                library.setEdit(r, for: shot.id)
+                demoDetail = shot.id
+            }
+        }
+        .confirmationDialog("Replace global edits on \(selectedShots.filter { !$0.isVideo }.count) photos?",
+                            isPresented:$confirmPaste,titleVisibility:.visible) {
+            Button("Paste edits") {
+                guard let recipe = PhotoClipboard.shared.recipe else { return }
+                do {
+                    let changed = try library.pasteGlobal(recipe,to:selection)
+                    if !changed.isEmpty { lastPaste = changed }
+                    note = "Updated \(changed.count) photos"
+                } catch { note = error.localizedDescription }
+            }
+        } message: {
+            Text("Masks stay. Videos are skipped.")
+        }
+        .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove from Geopix", role: .destructive) {
+                library.remove(selection)
+                selection = []
+                selecting = false
+            }
+        } message: {
+            Text("Camera card and iPhone Photos are not touched.")
+        }
+        .overlay(alignment: .bottom) {
+            if let note {
+                Text(note)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, selecting ? 100 : 20)
+                    .task {
+                        try? await Task.sleep(for: .seconds(2.5))
+                        self.note = nil
+                    }
+            }
+        }
+    }
+
+    /// Screenshots: which panel -demoMediaEdit opens on.
+    private var demoTab: PhotoEditorView.Tab {
+        DemoMode.launched ? PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks : .looks
+    }
+
+    @ToolbarContentBuilder
+    private var libraryTools: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            if !library.shots.isEmpty {
+                Button(selecting ? "Done" : "Select") {
+                    selecting.toggle()
+                    selection = []
+                }
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showImport = true
+            } label: {
+                Label("Import", systemImage: "square.and.arrow.down")
+            }
+            .accessibilityIdentifier("Import photos")
+        }
+    }
+
+    private var grid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Filter", selection: $filter) {
@@ -92,101 +216,12 @@ struct MediaView: View {
             .padding(.top, 4)
             .padding(.bottom, selecting ? 90 : 24)
         }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle("Media")
-        .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
-        .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                if !library.shots.isEmpty {
-                    Button(selecting ? "Done" : "Select") {
-                        selecting.toggle()
-                        selection = []
-                    }
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showImport = true
-                } label: {
-                    Label("Import", systemImage: "square.and.arrow.down")
-                }
-                .accessibilityIdentifier("Import photos")
-            }
-        }
         .safeAreaInset(edge: .bottom) { if selecting { selectionBar } }
-        .sheet(isPresented: $showImport) { MediaImportSheet() }
-        .sheet(isPresented: $showInbox) {
-            NavigationStack {
-                FTPInboxView()
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showInbox = false } } }
-            }
-        }
-        .fullScreenCover(isPresented: Binding(get: { demoEditor != nil }, set: { if !$0 { demoEditor = nil } })) {
-            if let id = demoEditor { PhotoEditorView(shotID: id, tab: PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks) }
-        }
-        .task {
-            // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
-            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, demoEditor == nil {
-                // Trim opens the demo clip (it is written a moment after the library).
-                let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
-                for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-                demoEditor = library.shots.first { $0.source == .demo && $0.isVideo == wantsClip }?.id
-            }
-            // Screenshots: -demoMediaDetail YES opens the first demo shot, shown with a look applied.
-            if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoMediaDetail"), demoDetail == nil,
-               let shot = library.shots.first(where: { $0.source == .demo && !$0.isVideo }) {
-                var r = PhotoRecipe()
-                r.look = "Euro_Film"
-                r.strength = 0.7
-                library.setEdit(r, for: shot.id)
-                demoDetail = shot.id
-            }
-        }
-        .confirmationDialog("Replace global edits on \(selectedShots.filter { !$0.isVideo }.count) photos?",
-                            isPresented:$confirmPaste,titleVisibility:.visible) {
-            Button("Paste edits") {
-                guard let recipe = PhotoClipboard.shared.recipe else { return }
-                do {
-                    let changed = try library.pasteGlobal(recipe,to:selection)
-                    if !changed.isEmpty { lastPaste = changed }
-                    note = "Updated \(changed.count) photos"
-                } catch { note = error.localizedDescription }
-            }
-        } message: {
-            Text("Keeps each photo’s masks. Videos are skipped. Undo the last paste from Edits before leaving this screen.")
-        }
-        .confirmationDialog("Remove \(selection.count) shots from Geopix?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove from Geopix", role: .destructive) {
-                library.remove(selection)
-                selection = []
-                selecting = false
-            }
-        } message: {
-            Text("Only the copies in this app are deleted. The camera card and iPhone Photos are not touched.")
-        }
-        .overlay(alignment: .bottom) {
-            if let note {
-                Text(note)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, selecting ? 100 : 20)
-                    .task {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        self.note = nil
-                    }
-            }
-        }
     }
 
     private var empty: some View {
         ContentUnavailableView {
             Label("No photos yet", systemImage: "photo.on.rectangle")
-        } description: {
-            Text("Import from a camera card, your Live View shots or iPhone Photos. Only the photos you pick are saved here.")
         } actions: {
             Button("Import photos") { showImport = true }
                 .buttonStyle(.borderedProminent)

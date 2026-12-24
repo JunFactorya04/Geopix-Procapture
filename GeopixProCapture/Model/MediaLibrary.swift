@@ -273,6 +273,17 @@ final class MediaLibrary {
 
     // MARK: Export and removal
 
+    /// Adds an exported file to iPhone Photos under its own name.
+    nonisolated static func addToPhotos(_ file: URL, video: Bool) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { throw MediaError.noAccess }
+        try await PHPhotoLibrary.shared().performChanges {
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = file.lastPathComponent
+            PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, fileURL: file, options: options)
+        }
+    }
+
     /// Copies a shot into iPhone Photos (add-only permission). A RAW+JPEG pair becomes one photo with
     /// the RAW attached, like the Camera app's RAW+JPEG. The app keeps its own copy.
     func saveToPhotos(_ shot: MediaShot) async throws {

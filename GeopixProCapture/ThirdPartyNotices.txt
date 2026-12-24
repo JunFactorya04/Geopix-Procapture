@@ -226,3 +226,43 @@ affiliated with or endorsed by Sony.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+
+---- Camera looks ----
+
+The 166 camera and film looks in Media › Edit are made from colour files published by the
+sony-a7r5-custom-firmware project (github.com/Hearts-Ace/sony-a7r5-custom-firmware), with
+reference data from a7c2-tools (github.com/QAQLeonard/a7c2-tools) and the colour path described
+by Sony Look Bridge (github.com/751K/sony-look-bridge). All three parts are under the MIT License.
+Copyright (c) 2026 Hearts-Ace and R5 firmware research contributors
+Copyright (c) 2026 A7C II FL2/FL3 preview contributors
+Copyright (c) 2026 Sony Look Bridge contributors
+
+The looks imitate the named films and cameras. Fujifilm, Kodak, Nikon, Leica, Canon, Ricoh, Sony
+and their product names are trademarks of their owners, who have not made, checked or endorsed
+these looks. The ΔE00 shown on a look is its author's figure from a simulation, not a
+measurement on a camera.
+
+---- MIT License ----
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Scope: original host scripts, patch recipes and research documentation only.
+Third-party code, firmware, payloads, personal data and keys keep their own rights.
+See THIRD_PARTY_NOTICES.md.

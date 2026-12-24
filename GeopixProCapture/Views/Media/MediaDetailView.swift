@@ -112,7 +112,7 @@ struct MediaDetailView: View {
                 .card()
                 .padding(.horizontal)
 
-                Text("Kept exactly as the camera wrote it: original bytes, EXIF and GPS. \(shot.camera) · added \(shot.date.formatted(date: .abbreviated, time: .shortened)).")
+                Text("\(shot.camera) · \(shot.date.formatted(date: .abbreviated, time: .shortened))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 30)
@@ -171,7 +171,7 @@ struct MediaDetailView: View {
                 dismiss()
             }
         } message: {
-            Text("Only the copy in this app is deleted. The camera card and iPhone Photos are not touched.")
+            Text("Camera card and iPhone Photos are not touched.")
         }
     }
 
@@ -205,7 +205,8 @@ struct MediaDetailView: View {
         let cube = await LookStore.shared.cube(for: edit.look)
         return await Task.detached(priority: .userInitiated) {
             guard let src = PhotoRenderer.source(url, raw: raw != nil, maxPixels: 2400, develop: edit.develop) else { return nil }
-            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube)).map(UIImage.init(cgImage:))
+            let shrink = PhotoRenderer.shrink(src, of: url, raw: raw != nil)
+            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube, shrink: shrink)).map(UIImage.init(cgImage:))
         }.value
     }
 

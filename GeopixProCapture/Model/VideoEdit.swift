@@ -38,7 +38,6 @@ struct VideoExportOptions: Equatable {
     var size = Size.full
     var format = Format.mov
     var removeLocation = true
-    var alsoToPhotos = false
 }
 
 /// What the editor needs to know about a clip before it touches it.
@@ -107,10 +106,10 @@ extension MediaLibrary {
         await VideoTools.frames(AVURLAsset(url: url), at: [0.1], maxPixels: maxPixels).first
     }
 
-    /// Renders the edited clip (look, adjustments, trim; sound and orientation kept) into a new shot
-    /// linked to the original. `progress` gets 0…1; cancelling the task cancels the export.
+    /// Renders the edited clip (look, adjustments, trim; sound and orientation kept) into a file for
+    /// Photos. `progress` gets 0…1; cancelling the task cancels the export.
     func exportVideo(of shot: MediaShot, recipe: PhotoRecipe, options: VideoExportOptions,
-                     progress: @escaping @MainActor (Double) -> Void) async throws -> MediaShot {
+                     progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
         guard let file = shot.files.first(where: \.isVideo) else { throw EditError.unreadable }
         let asset = AVURLAsset(url: url(of: file))
         let box = RecipeBox()
@@ -118,7 +117,7 @@ extension MediaLibrary {
         let composition = try await VideoTools.composition(asset, box: box)
         guard let session = AVAssetExportSession(asset: asset, presetName: options.size.preset) else { throw EditError.export }
         let ext = options.format == .mp4 ? "MP4" : "MOV"
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext.lowercased())
+        let tmp = try Self.exportFile("\(shot.title)_GPX.\(ext)")
         session.outputURL = tmp
         session.outputFileType = options.format == .mp4 ? .mp4 : .mov
         session.videoComposition = composition
@@ -151,12 +150,7 @@ extension MediaLibrary {
             throw session.error ?? EditError.export
         }
         progress(1)
-        guard let added = try await add(fileAt: tmp, name: "\(shot.title)_GPX.\(ext)", camera: shot.camera,
-                                        source: .edited, byContent: true) else { throw EditError.export }
-        updateShot(added.id) { $0.parentID = shot.id }
-        let final = shots.first { $0.id == added.id } ?? added
-        if options.alsoToPhotos { try await saveToPhotos(final) }
-        return final
+        return tmp
     }
 }
 

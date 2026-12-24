@@ -11,6 +11,35 @@ final class DemoUITests: XCTestCase {
         app.launch()
     }
 
+    /// Waits for the note after an export; the first export on a device asks for access to Photos.
+    private func expectSavedToPhotos(within seconds: TimeInterval, line: UInt = #line) {
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved to Photos'")).firstMatch
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if saved.waitForExistence(timeout: 1) { return }
+            guard alert.exists else { continue }
+            for name in ["Allow", "OK", "Allow Full Access"] where alert.buttons[name].exists {
+                alert.buttons[name].tap()
+                break
+            }
+        }
+        XCTFail("the export did not reach Photos", line: line)
+    }
+
+    /// Scrolls the row that holds `neighbour` until `element` can be tapped.
+    private func reveal(_ element: XCUIElement, alongside neighbour: XCUIElement) {
+        XCTAssertTrue(neighbour.waitForExistence(timeout: 5))
+        let y = neighbour.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<10 {
+            // Asking an element outside the screen whether it can be tapped is an error.
+            if element.exists, element.frame.minX >= 0, element.frame.maxX <= app.frame.width { return }
+            origin.withOffset(CGVector(dx: 330, dy: y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 130, dy: y)))
+        }
+    }
+
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
@@ -47,7 +76,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
-    /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export makes a copy.
+    /// Media › photo › Edit: a built-in look, the Adjust ring cells, then Export saves to Photos.
     func testPhotoEditorLookAdjustExport() {
         app.tabBars.buttons["Media"].tap()
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01284'")).firstMatch
@@ -65,14 +94,59 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(exp.waitForExistence(timeout: 5), "Adjust shows the setting cells")
         XCTAssertTrue(app.descendants(matching: .any)["Dial"].exists, "and the ring")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 20), "export adds a copy to Media")
+        expectSavedToPhotos(within: 20)
     }
 
-    /// Frame: a 3D card with the camera signature, then a framed copy is exported.
+    /// Media › Edit opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
+    func testMediaEditPageKeepsEdits() {
+        app.tabBars.buttons["Media"].tap()
+        let edit = app.navigationBars.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has an Edit page")
+        edit.tap()
+        let group = app.buttons["Street looks"]
+        XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
+        reveal(group, alongside: app.buttons["Geopix looks"])
+        group.tap()
+        let look = app.buttons["Classic Chrome · X-E5"]
+        reveal(look, alongside: app.buttons["Original"])
+        XCTAssertTrue(look.waitForExistence(timeout: 5))
+        look.tap()
+        XCTAssertTrue(look.isSelected)
+        XCTAssertTrue(app.buttons["Undo"].isEnabled)
+        app.buttons["Export to Photos"].tap()
+        expectSavedToPhotos(within: 30)
+        app.buttons["Curve"].tap()
+        XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
+        app.buttons["Mask"].tap()
+        XCTAssertTrue(app.switches["Show mask"].waitForExistence(timeout: 5))
+        app.buttons["Adjust"].tap()
+        XCTAssertTrue(app.buttons["Sharpen"].waitForExistence(timeout: 5))
+        app.buttons["Sharpen"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Masking 0"].waitForExistence(timeout: 5), "sharpening has its own page")
+        XCTAssertTrue(app.buttons["Auto sharpening"].exists)
+        app.buttons["Full screen"].tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        app.buttons["Looks"].tap()
+        XCTAssertTrue(look.waitForExistence(timeout: 5))
+        let photos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit DSC'"))
+        XCTAssertGreaterThan(photos.count, 1, "the strip lists the photos")
+        let first = photos.matching(NSPredicate(format: "selected == YES")).firstMatch.label
+        photos.matching(NSPredicate(format: "selected == NO")).firstMatch.tap()
+        let kept = app.buttons.matching(NSPredicate(format: "label == %@", first.hasSuffix(", edited") ? first : first + ", edited")).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 5), "the first photo kept its look")
+        kept.tap()
+        XCTAssertTrue(look.waitForExistence(timeout: 10), "and opens on that look again")
+        XCTAssertTrue(look.isSelected)
+        app.navigationBars.buttons["Library"].tap()
+        XCTAssertTrue(app.buttons["Import photos"].waitForExistence(timeout: 5))
+    }
+
+    /// Frame: a 3D card with the camera signature, then the framed photo is exported.
     func testPhotoFrameAndSignatureExport() {
         app.tabBars.buttons["Media"].tap()
         let tile = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'DSC01283'")).firstMatch
@@ -94,11 +168,10 @@ final class DemoUITests: XCTestCase {
         let framed = app.images["Photo with frame"]
         XCTAssertTrue(framed.waitForExistence(timeout: 10), "preview shows the frame")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 30), "framed copy added to Media")
+        expectSavedToPhotos(within: 30)
     }
 
     /// The demo clip opens in the same editor with Trim, and Export writes a new clip.
@@ -114,11 +187,10 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(trim.waitForExistence(timeout: 10), "clips get a Trim tab")
         XCTAssertTrue(app.buttons["Color"].exists, "and the Color tab")
         app.buttons["Export"].tap()
-        let export = app.buttons["Export copy"]
+        let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
-        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Saved as'")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 60), "export adds a clip to Media")
+        expectSavedToPhotos(within: 60)
     }
 
     /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.
