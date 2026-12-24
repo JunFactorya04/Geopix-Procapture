@@ -27,6 +27,8 @@ struct CardSource: Identifiable {
     var browse: (@MainActor () -> () -> Void)?
     /// Changes when the camera reconnects (empty while it is away): the card must be listed again.
     var link: @MainActor () -> String = { "" }
+    /// The link reopens by itself after a drop, and half-copied files go on where they stopped.
+    var recovers = false
 
     @MainActor func pages() -> CardPages {
         pageFactory?() ?? CardPages.catalog { try await list(Int.max) }
@@ -56,6 +58,7 @@ struct CardSource: Identifiable {
             }
             source.link = { model.connection == .connected ? reader().session : "" }
             source.browse = { reader().browse() }
+            source.recovers = true
             if let sonySlot {
                 source.listsAll = true
                 source.pageFactory = { reader().sonyPages(slot: sonySlot) }
@@ -132,6 +135,39 @@ struct CardSource: Identifiable {
     }()
 }
 
+/// Waiting for a camera's link during an import.
+struct LinkWait {
+    /// Drops forgiven for one file.
+    static let drops = 5
+    /// Time for the drop to be noticed, and for the camera to be reached again.
+    var notice = 8.0
+    var patience = 60.0
+    /// Waited in vain once: the other files do not wait again.
+    private var gaveUp = false
+
+    init(notice: Double = 8, patience: Double = 60) {
+        self.notice = notice
+        self.patience = patience
+    }
+
+    /// True once there is another link than `old`; false when the link never dropped or stays away.
+    @MainActor
+    mutating func newLink(_ source: CardSource, after old: String) async -> Bool {
+        let start = Date()
+        while !Task.isCancelled {
+            let now = source.link()
+            if !now.isEmpty && now != old { return true }
+            let limit = now.isEmpty ? (gaveUp ? 0 : patience) : (gaveUp ? 0 : notice)
+            if Date().timeIntervalSince(start) >= limit {
+                if now.isEmpty { gaveUp = true }
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
+    }
+}
+
 extension MediaLibrary {
     func cardShot(_ file: CardFile, from source: CardSource) -> MediaShot? {
         guard file.versioned else { return nil }
@@ -156,6 +192,7 @@ extension MediaLibrary {
             var remaining = source.pending.union(files.map { source.key($0) })
             UserDefaults.standard.set(Array(remaining), forKey: source.queueKey)
             var completed = Set<MediaShot.ID>()
+            var waiting = LinkWait()
             for file in files {
                 if Task.isCancelled { break }
                 let identity = source.key(file)
@@ -165,7 +202,7 @@ extension MediaLibrary {
                     done += 1
                 } else {
                     do {
-                        let (url, expected) = try await source.original(file)
+                        let (url, expected) = try await original(file, from: source, waiting: &waiting)
                         let shot = try await add(fileAt: url, name: file.name, camera: source.camera,
                                                  source: .card, expectedBytes: expected ?? file.bytes,
                                                  cardKey: identity, cardGroup: source.group(file))
@@ -190,6 +227,22 @@ extension MediaLibrary {
             var message = failed == 0 ? "\(done) files in Media" : "\(done) imported, \(failed) failed. Import again to retry."
             if alsoToPhotos { message += " · \(savedShots.count) to Photos" }
             endTransfer(message: message)
+        }
+    }
+
+    /// One original. When the camera's link drops, waits for it to come back and goes on with the file.
+    private func original(_ file: CardFile, from source: CardSource, waiting: inout LinkWait) async throws -> (URL, Int64?) {
+        var drops = 0
+        while true {
+            let link = source.link()
+            do {
+                return try await source.original(file)
+            } catch {
+                guard source.recovers, !Task.isCancelled, drops < LinkWait.drops,
+                      await waiting.newLink(source, after: link) else { throw error }
+                drops += 1
+                CameraLog.add("Media import \(file.name): link is back, going on")
+            }
         }
     }
 

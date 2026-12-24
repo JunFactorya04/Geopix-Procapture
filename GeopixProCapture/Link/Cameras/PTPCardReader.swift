@@ -64,11 +64,21 @@ final class PTPCardReader {
     /// The card grid is on screen: live view, which nobody sees then, leaves it the link.
     private(set) var browsing = 0
     private var lastPicture = Date.distantPast
-    private var partialSupported: Bool?
+    private var lastBusy = Date.distantPast
+    /// Ways to read a part of a file, the next one tried when the camera refuses the first.
+    private var partialOps: [UInt16]
     init(_ client: PTPChannel, model: CameraModel?, sony: Bool) {
         self.client = client
         self.model = model
         self.sony = sony
+        partialOps = sony ? [0x101B, 0x9211] : [0x101B]
+    }
+
+    /// May the live stream run beside the card? Not while the grid is open; during a copy only when
+    /// somebody watches the picture.
+    func sharesLink(watched: Bool) -> Bool {
+        if busy > 0 { lastBusy = Date() }
+        return browsing == 0 && (watched || Date().timeIntervalSince(lastBusy) > 2)
     }
 
     /// Asked before each live picture: no while the card is being read, and once a second while the
@@ -107,7 +117,6 @@ final class PTPCardReader {
                 try await Task.sleep(for: .milliseconds(250 << attempt))
                 continue
             }
-            if op == 0x101B && [0x2005, 0x201D].contains(r.code) { partialSupported = false }
             if op == 0x923B && [0x201D, 0x2013].contains(r.code) {
                 throw SonyCard.Failure(String(format: "Sony 923B (0x%04X). No memory card in this slot, or it is unavailable. Check it and retry.", r.code))
             }
@@ -174,6 +183,16 @@ final class PTPCardReader {
         }
     }
 
+    /// The same file in this session: after a dropped link its old address is no longer valid.
+    private func found(_ file: CardFile) async throws -> CardFile {
+        let p = file.path.split(separator: "/")
+        guard p.count == 5, p[0] == "ptpcard", p[1] != session, let storage = UInt32(p[2]), let handle = UInt32(p[3]) else { return file }
+        _ = try await read(PTPIP.Op.getStorageIDs, [], "GetStorageIDs")
+        let handles = try SonyCard.ids(try await read(PTPIP.Op.getObjectHandles, [storage, 0, 0], "GetObjectHandles", timeout: 30))
+        guard handles.contains(handle) else { throw SonyCard.Failure("File changed. Reopen the card.") }
+        return file.moved(to: "ptpcard/\(session)/\(storage)/\(handle)/\(p[4])")
+    }
+
     private func address(_ file: CardFile) throws -> (UInt32, UInt32) {
         let p = file.path.split(separator: "/")
         guard p.count == 5, p[0] == "ptpcard", p[1] == session, let storage = UInt32(p[2]),
@@ -194,24 +213,27 @@ final class PTPCardReader {
 
     func original(_ file: CardFile) async throws -> (URL, Int64?) {
         if file.path.hasPrefix("remote/") { return try await sonyOriginal(file) }
+        let file = try await found(file)
         let (store, h) = try address(file)
         let raw = try await read(PTPIP.Op.getObjectInfo, [h], "GetObjectInfo")
         guard SonyCard.file(raw, storage: store, handle: h, session: session) == file,
               let bytes = file.bytes, bytes < Int64(UInt32.max) else {
             throw SonyCard.Failure("File changed or size unknown. Reopen the card or use USB transfer mode.")
         }
-        if partialSupported != false && bytes > 2_097_152 && file.versioned {
+        while let op = partialOps.first, bytes > 2_097_152, file.versioned {
             let key = (model?.mediaCameraName ?? label) + "|" + file.identity
             let url = try await CardCache.shared.url(key, ext: "ptp")
             do {
                 let result = try await CardChunks.download(to: url, size: bytes) { offset, length in
-                    let data = try await self.read(0x101B, [h, UInt32(offset), UInt32(length)], "GetPartialObject", timeout: 30)
-                    self.partialSupported = true
-                    return data
+                    // Below 4 GB (checked above), so the high half of the offset is 0.
+                    let params: [UInt32] = op == 0x101B ? [h, UInt32(offset), UInt32(length)] : [h, UInt32(offset), 0, UInt32(length)]
+                    return try await self.read(op, params, "GetPartialObject", timeout: 30)
                 }
                 return (result, bytes)
-            } catch {
-                guard partialSupported == false else { throw error }
+            } catch let error as SonyCard.Failure where [0x2005, 0x2009, 0x201D].contains(error.code) {
+                // The camera has just described this file, so "invalid handle" too means: not this way.
+                CameraLog.add(String(format: "%@ 0x%04X refused", label, op))
+                partialOps.removeFirst()
                 try? FileManager.default.removeItem(at: url)
             }
         }

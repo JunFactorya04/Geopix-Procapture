@@ -204,6 +204,11 @@ final class CameraModel {
     var smoothLiveView: Bool?
     /// Peaking/zebra/histogram analysis runs only while this camera's monitor is on screen.
     @ObservationIgnored var analysisEnabled = true
+    /// Viewfinders showing this camera right now.
+    @ObservationIgnored var viewers = 0
+    @ObservationIgnored private var lastAnalysis = Date.distantPast
+    /// The assists need no more than this, however fast the pictures come.
+    static let analysisGap = 0.07
     @ObservationIgnored private var fpsCount = 0
     @ObservationIgnored private var pendingSend: [Setting: Task<Void, Never>] = [:]
     @ObservationIgnored private var fpsWindowStart = Date()
@@ -245,7 +250,10 @@ final class CameraModel {
         }
         reconnectAttempt = 0
         countFrame()
-        if analysisEnabled, let cg = rawFrame { assist.submit(cg, options: analysisOptions) }
+        if analysisEnabled, Date().timeIntervalSince(lastAnalysis) >= Self.analysisGap, let cg = rawFrame {
+            lastAnalysis = Date()
+            assist.submit(cg, options: analysisOptions)
+        }
     }
 
     @ObservationIgnored private var decoding = false
@@ -391,6 +399,7 @@ final class CameraModel {
         pendingSend[s] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
+            self.pendingSend[s] = nil
             self.transport?.set(s, value: opts[index])
         }
     }
@@ -398,7 +407,8 @@ final class CameraModel {
     /// A transport reports a setting's current value and, optionally, what the camera accepts.
     func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
         if let ability, !ability.isEmpty { remoteOptions[s] = ability }
-        if let value, let i = options(s).firstIndex(of: value) { settings[s] = i }
+        guard let value, pendingSend[s] == nil else { return } // the dial is being turned: the finger wins
+        if let i = options(s).firstIndex(of: value) { settings[s] = i }
     }
 
     // MARK: Connection
@@ -775,7 +785,7 @@ final class CameraModel {
 
     /// Video: REC button. Demo / no transport just runs the timer.
     func toggleRecording() {
-        guard recording || !isOffline else { return }
+        guard recording || !isOffline, canCommand else { return }
         recording.toggle()
         recordStart = recording ? Date() : nil
         recPressedAt = Date()
@@ -790,8 +800,11 @@ final class CameraModel {
         magnification = levels[min(max(i + direction, 0), levels.count - 1)]
     }
 
+    /// While the link is being opened again a command would go nowhere: no shot counted, no flash.
+    var canCommand: Bool { connection != .connecting }
+
     func shoot() {
-        guard !isOffline else { return }
+        guard !isOffline, canCommand else { return }
         shots += 1
         flash.toggle()
         transport?.shoot(autofocus: focusMode != .mf)

@@ -90,6 +90,34 @@ final class SonyPTPParserTests: XCTestCase {
         }
     }
 
+    func testTextPropertyAndChangedOnlyList() {
+        let url = "http://localhost:60152/liveviewstream?x"
+        var text = Data()
+        text.appendLE(UInt16(0xD278))
+        text.appendLE(UInt16(0xFFFF))
+        text.append(contentsOf: [0, 2, 0]) // read only, display only, empty default
+        text.append(UInt8(url.utf16.count)) // Sony leaves out the closing NUL here
+        for unit in url.utf16 { text.appendLE(unit) }
+        text.append(0)
+        var d = Data()
+        d.appendLE(UInt64(2))
+        d.append(text)
+        d.append(desc(0xD213, type: 0x0002, current: 6))
+        let part = SonyPTP.changedProps(d)
+        XCTAssertEqual(part?[0xD278]?.text, url)
+        XCTAssertEqual(part?[0xD213]?.current, 6)
+        XCTAssertEqual(SonyPTP.changedProps(Data(count: 8)), [:], "nothing changed is an answer too")
+        XCTAssertNil(SonyPTP.changedProps(Data([1, 2])))
+        XCTAssertNil(SonyPTP.changedProps(d.dropLast(4)), "cut short")
+    }
+
+    func testWhenToReadTheSettings() {
+        XCTAssertTrue(SonyPTPTransport.shouldRead(changed: true, announces: true, sinceRead: 0.2))
+        XCTAssertFalse(SonyPTPTransport.shouldRead(changed: false, announces: true, sinceRead: 5))
+        XCTAssertTrue(SonyPTPTransport.shouldRead(changed: false, announces: false, sinceRead: 2.1), "a silent camera is still asked")
+        XCTAssertEqual([1, 2, 3, 5, 6].filter(SonyPTPTransport.focusSettled), [2, 3, 6])
+    }
+
     func testLiveViewPaceDoesNotWaitOnASlowReply() {
         XCTAssertEqual(LiveViewPace.pause(reply: 0.06, fresh: true), 0)
         XCTAssertEqual(LiveViewPace.pause(reply: 0.01, fresh: true), LiveViewPace.frame - 0.01, accuracy: 0.0001)

@@ -357,7 +357,24 @@ extension PTPCardReader {
         return try await read(Remote.preview, [a.content, a.packed, thumbnail ? 1 : 2], "923E Preview")
     }
 
+    /// The same file in this session, after a dropped link. The list is asked for the moment it was
+    /// taken, and name, size and dates must all match.
+    private func foundRemote(_ file: CardFile) async throws -> CardFile {
+        let p = file.path.split(separator: "/")
+        guard p.count == 6, p[1] != session, sony, !Self.oldestFirst, let slot = UInt32(p[2]),
+              let created = file.stamp.split(separator: "-").first.flatMap({ UInt64($0) }), created > 0 else { return file }
+        _ = try await read(Remote.dates, [slot], "923B Dates")
+        let from = created - 1
+        let raw = try await read(Remote.list, [UInt32(truncatingIfNeeded: from), UInt32(from >> 32), 100, slot, 0], "923C Contents", timeout: 30)
+        let page = try Remote.decode(raw, slot: slot, session: session, seen: [])
+        guard let same = page.files.first(where: { $0.identity == file.identity }) else {
+            throw SonyCard.Failure("File changed. Reopen the card.")
+        }
+        return same
+    }
+
     func sonyOriginal(_ file: CardFile) async throws -> (URL, Int64?) {
+        let file = try await foundRemote(file)
         let a = try Remote.Address(file, session: session)
         guard sony, let size = file.bytes, size > 0 else { throw Remote.invalid }
         let key = (model?.mediaCameraName ?? "Sony") + "|" + file.identity
