@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>GeoPix ProCapture · Lời mời tham gia buổi chụp</title>
+<meta property="og:title" content="GeoPix ProCapture · Lời mời tham gia buổi chụp">
+<meta property="og:description" content="Mở lời mời trong GeoPix để xem vùng Wi-Fi và thời gian kết thúc.">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101115;color:#f6f7fa;font:16px/1.5 system-ui}main{max-width:466px;margin:8vh auto;padding:22px}
+header{display:flex;align-items:center;gap:10px;font-weight:600;font-size:18px}svg{color:#ffca37}h1{font-size:32px;letter-spacing:-1px;line-height:1.16;margin:36px 0 20px}article{padding:21px;border-radius:22px;background:#202127;border:1px solid #34353b}
+strong{color:#ffca37;font-size:12px;letter-spacing:2px}p,small{color:#c4c6ce}small{display:block;margin:20px 4px}
+button,a{display:block;text-decoration:none;text-align:center;width:100%;font:600 16px system-ui;color:white;background:#36373f;border:0;border-radius:14px;padding:15px;cursor:pointer;margin:10px 0}
+a{color:#101115;background:#ffca37}input{background:#17181b;color:white;border:0;padding:12px;width:100%;font:14px monospace}details{margin-top:18px}summary{cursor:pointer}
+</style>
+<main><header><svg width="33" height="33" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="2" y="2" width="28" height="28" rx="9"/><circle cx="16" cy="16" r="7"/><circle cx="24" cy="8" r="1"/></svg>GeoPix ProCapture</header>
+<h1>Lời mời tham gia<br>buổi chụp</h1>
+<article><strong>GEOPIX TEAM</strong>
+<p id="state">Link chưa đầy đủ hoặc không hợp lệ. Hãy xin lại link hoặc quét QR của người mời.</p>
+<div id="valid" hidden>
+<a id="launch">Mở GeoPix</a><button id="copy">Sao chép mã mời</button>
+<details id="help"><summary>Nếu ứng dụng chưa mở</summary>
+<p>Mở GeoPix → Device → Network → Team, dán mã dưới đây rồi chọn Preview invitation.</p>
+<input id="link" aria-label="Mã mời" readonly></details>
+</div></article>
+<small>Xác nhận người mời trước khi tham gia. Chỉ nhập khóa Wi-Fi trong GeoPix và trên máy ảnh.</small></main>
+<script>
+const $=id=>document.getElementById(id);
+const current=/^\?code=(GPX-([2-6])-([A-Z0-9]{6,7})-[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12})$/.exec(location.search);
+const old=/^#v1\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.([2-6])\.(\d{10})$/i.exec(location.hash);
+const match=location.hash ? (!location.search && old) : current;
+if(match){
+ const until=current?parseInt(match[3],36):Number(match[3]);
+ const base=until.toString(36).toUpperCase();
+ const code=current?match[1]:'GPX-'+match[2]+'-'+base+'-'+match[1].toUpperCase();
+ const left=until*1000-Date.now();
+ if(left<=0)$('state').textContent='Lời mời đã hết hạn. Hãy xin link mới.';
+ else if(left<=86460000 && (!current || base===match[3])){
+ $('state').textContent='GPX-FIELD · Vùng '+match[2]+' · Hết hạn '+new Date(until*1000).toLocaleString('vi-VN');
+ $('link').value=code;
+ $('launch').href='geopix://invite/'+code;
+ $('valid').hidden=false;
+ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(code);$('copy').textContent='Đã sao chép'}catch{$('help').open=true;$('link').select();$('copy').textContent='Nhấn giữ mã để sao chép'}};
+ }}
+</script></html>

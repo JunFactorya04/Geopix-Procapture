@@ -13,6 +13,7 @@ enum Route: Hashable {
 @MainActor
 @Observable
 final class Navigator {
+    var teamLink: String?
     var tab: AppTab = .dashboard
     var path: [Route] = []
 
@@ -80,6 +81,11 @@ struct RootView: View {
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
+        .onOpenURL { url in
+            guard url.absoluteString.hasPrefix(TeamInvite.prefix) || url.absoluteString.hasPrefix(TeamInvite.web) else { return }
+            nav.teamLink = url.absoluteString
+            nav.tab = .device
+        }
         .onChange(of: nav.path) { _, newPath in
             switch newPath.last {
             case .section(let id): savedDetail = id
@@ -108,7 +114,7 @@ struct RootView: View {
     private func restorePlace() {
         guard !restored else { return }
         restored = true
-        nav.tab = AppTab(rawValue: savedTab) ?? .dashboard
+        nav.tab = nav.teamLink == nil ? (AppTab(rawValue: savedTab) ?? .dashboard) : .device
         if savedDetail == "_add" {
             nav.path = [.boxes]
         } else if !savedDetail.isEmpty {

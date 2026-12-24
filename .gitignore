@@ -7,3 +7,6 @@ screenshots/
 xcuserdata/
 *.ipa
 *.dSYM.zip
+# Team station secrets and the site file made from the signed app
+station-private.rsc
+TeamLab/web/.well-known/
