@@ -103,7 +103,7 @@ private struct SingleLandscape: View {
 
     var body: some View {
         ZStack {
-            Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store), fill: true, minimal: true)
+            Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store), fill: true, minimal: true, cover: true)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 MonitorTopBar(slot: slot)

@@ -12,11 +12,13 @@ struct Viewfinder: View {
     var fill = false
     /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
     var minimal = false
+    /// Fill the whole screen: a 3:2 picture loses a strip at the top and bottom, but there are no bars.
+    var cover = false
 
     /// Width over height of the picture, so that all of it shows, as on the camera's screen. nil = all
     /// the room (offline message).
     private var shape: CGFloat? {
-        if camera.isOffline { return nil }
+        if camera.isOffline || cover { return nil }
         if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
         return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
     }
