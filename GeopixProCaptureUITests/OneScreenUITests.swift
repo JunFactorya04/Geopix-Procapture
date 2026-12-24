@@ -36,11 +36,12 @@ final class OneScreenUITests: XCTestCase {
         let app = launch("tp", "TIMELAPSE", "-demoCamera", "sony")
         XCTAssertTrue(app.staticTexts["Video FPS"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Half Press G1"].exists)
-        let milky = app.buttons["Milky Way 12 s"]
+        let milky = app.buttons["Milky Way 13 s"]
         XCTAssertTrue(milky.waitForExistence(timeout: 5))
         for _ in 0..<3 where !milky.isHittable { app.buttons["Clouds 3 s"].swipeLeft() }
         milky.tap()
-        assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
+        assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode")
+        XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 5), "the camera times 13 s itself, no Bulb")
         let result = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'ISO 6400'")).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 15), "the camera took the preset")
     }

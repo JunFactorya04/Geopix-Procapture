@@ -108,7 +108,8 @@ struct TimelapsePreset: Identifiable {
     var id: String { name }
 
     /// Daylight scenes let the camera meter; night ones are fixed. Milky Way and night sky stay under the
-    /// time stars start to trail on a wide lens, with the ISO that exposure needs at f/2.8.
+    /// time stars start to trail on a wide lens, with the ISO that exposure needs at f/2.8. The camera
+    /// times them itself (no Bulb under 30 s), so the interval, start to start, leaves it 3 to 4 s to spare.
     static let all: [TimelapsePreset] = [
         .init(name: "Night city 2 s", values: [("tp.bulb", 0), ("tp.int", 2)],
               recipe: .init(shutter: .seconds(1), aperture: 8, iso: 100)),
@@ -116,10 +117,10 @@ struct TimelapsePreset: Identifiable {
               recipe: .init(shutter: .auto, aperture: 8, iso: 100)),
         .init(name: "Sunset 5 s", values: [("tp.bulb", 0), ("tp.int", 5)],
               recipe: .init(shutter: .auto, aperture: 8, iso: 100, ev: -0.7)),
-        .init(name: "Milky Way 12 s", values: [("tp.bulb", 1), ("tp.exp", 12), ("tp.settle", 2), ("tp.int", 2)],
-              recipe: .init(shutter: .bulb, aperture: 2.8, iso: 6400)),
-        .init(name: "Night sky 25 s", values: [("tp.bulb", 1), ("tp.exp", 25), ("tp.settle", 2), ("tp.int", 2)],
-              recipe: .init(shutter: .bulb, aperture: 2.8, iso: 3200)),
+        .init(name: "Milky Way 13 s", values: [("tp.bulb", 0), ("tp.int", 16)],
+              recipe: .init(shutter: .seconds(13), aperture: 2.8, iso: 6400)),
+        .init(name: "Night sky 25 s", values: [("tp.bulb", 0), ("tp.int", 29)],
+              recipe: .init(shutter: .seconds(25), aperture: 2.8, iso: 3200)),
         .init(name: "Building 60 s", values: [("tp.bulb", 0), ("tp.int", 60)],
               recipe: .init(shutter: .auto, aperture: 8, iso: 100)),
     ]
