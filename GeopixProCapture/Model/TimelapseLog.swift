@@ -93,7 +93,7 @@ final class TimelapseLog {
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private var waiting = 0
 
-    static let copyPixels = 1920
+    nonisolated static let copyPixels = 1920
     /// Fewer photos are a test, not a timelapse.
     static let fewest = 10
 
@@ -293,7 +293,8 @@ extension CardFile {
         if let ms = stamp.split(separator: "-").first.flatMap({ Double($0) }), ms > 1e11, ms < 1e14 { return Date(timeIntervalSince1970: ms / 1000) }
         // USB: seconds.
         if let s = Double(stamp), s > 1e8, s < 1e11 { return Date(timeIntervalSince1970: s) }
-        // PTP: "20261225T180311".
+        // PTP: "20261225T180311". A formatter makes a year 2000 of an empty text.
+        guard stamp.count >= 15 else { return nil }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd'T'HHmmss"

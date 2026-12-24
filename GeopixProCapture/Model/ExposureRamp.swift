@@ -50,11 +50,12 @@ struct ExposureRamp {
     /// Errors under this are left alone. More than half a 1/3 stop step on a contrasty picture style,
     /// or the exposure would swing back and forth.
     static let tolerance = 0.3
-    /// Sunset and sunrise go one way: go on early in the direction of the last change (the correction then
-    /// lands as far on the other side), turn back only for a clear reason. Halves the back and forth that
-    /// clouds and headlights cause; tuned on simulated twilight at 2 to 29 s intervals.
-    static let toleranceOnward = 0.22
-    static let toleranceBack = 0.5
+    /// Sunset and sunrise go one way: go on with the usual tolerance, turn back only for a clear reason.
+    /// Takes away most of the back and forth that clouds and headlights cause; tuned on simulated twilight
+    /// at 2 to 60 s intervals.
+    static let toleranceBack = 0.6
+    /// Right after Brighter or Darker: less than the 1/3 stop of one tap.
+    static let toleranceAsked = 0.2
     /// A photo this far off the last ones counts only when the next one agrees.
     static let oddPhoto = 0.6
     static let step = 1.0 / 3
@@ -96,9 +97,9 @@ struct ExposureRamp {
         max(interval - min(max(interval * 0.25, 1), 3), interval * 0.4)
     }
 
-    /// Photos to average: about 12 s of them, so a cloud or a car does not turn the exposure.
+    /// Photos to average: about 20 s of them, so a cloud or a car does not turn the exposure.
     static func window(interval: Double) -> Int {
-        min(max(Int((12 / max(interval, 0.5)).rounded()), 1), 5)
+        min(max(Int((20 / max(interval, 0.5)).rounded()), 1), 5)
     }
 
     mutating func add(_ reading: Reading, camera: Exposure, range: Range, interval: Double) -> Decision {
@@ -133,7 +134,7 @@ struct ExposureRamp {
         if recent.count > wanted { recent.removeFirst(recent.count - wanted) }
         error = recent.reduce(0, +) / Double(recent.count)
         let brighter = error < 0
-        let limit = asked ? Self.toleranceOnward : trend == 0 ? Self.tolerance : (brighter == (trend > 0) ? Self.toleranceOnward : Self.toleranceBack)
+        let limit = asked ? Self.toleranceAsked : trend == 0 || brighter == (trend > 0) ? Self.tolerance : Self.toleranceBack
         guard recent.count == wanted, abs(error) > limit else { return .hold }
 
         if brighter, reading.clipped > reference.clipped + Self.clipRoom, offset <= 0 { return .hold }

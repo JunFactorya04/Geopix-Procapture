@@ -106,8 +106,8 @@ struct StarFocusSearch {
         if bestIsBehind, after >= 2, hfd > best.hfd * 1.25 { return restart() }
         if after >= 2, hfd > best.hfd * 1.5 || after >= 8 && hfd > best.hfd * 1.25 { return finish() }
         // Hardly any change over many steps: take bigger ones.
-        if flat >= 5, stride < 8 {
-            let recent = points.suffix(5).map(\.hfd)
+        if flat >= 8, stride < 8 {
+            let recent = points.suffix(8).map(\.hfd)
             if let low = recent.min(), let high = recent.max(), high < low * 1.15 {
                 stride *= 2
                 flat = 0
@@ -137,7 +137,7 @@ struct StarFocusSearch {
 
     private mutating func finish() -> Action {
         guard let best = points.min(by: { $0.hfd < $1.hfd }) else { return .failed(.noStar) }
-        fit = Self.fit(points)
+        fit = Self.fit(Self.moving(points))
         var centre = Double(best.x)
         if let fit, abs(fit.centre - centre) <= Double(3 * stride) { centre = max(fit.centre, Double(points[0].x)) } else { fit = nil }
         target = Int(centre.rounded())
@@ -177,6 +177,13 @@ struct StarFocusSearch {
     var isFine: Bool {
         guard let low = points.map(\.hfd).min() else { return false }
         return points.filter { $0.hfd < low * 2 }.count >= 5
+    }
+
+    /// Without the first points while the gears took up their play: the lens had not moved yet.
+    static func moving(_ points: [Point]) -> [Point] {
+        var kept = points[...]
+        while kept.count > 5, let first = kept.first, abs(kept[kept.startIndex + 1].hfd / first.hfd - 1) < 0.05 { kept.removeFirst() }
+        return Array(kept)
     }
 
     /// Least squares of hfd² = a + b (x − c)², over the points within about twice the smallest size.

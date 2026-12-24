@@ -88,6 +88,8 @@ final class AutoRamp {
         startISO = 0
         sequence = stars
         starBreak = stars == nil ? .none : .planned
+        // The Milky Way needs what its own preset has.
+        if stars != nil, maxISO < 6400 { maxISO = 6400 }
         breaksLeft = 3
         nextBreak = .distantPast
         owed = nil

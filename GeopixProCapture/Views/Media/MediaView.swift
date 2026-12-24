@@ -274,7 +274,7 @@ struct MediaView: View {
 
     private var summary: some View {
         HStack {
-            Text("\(shown.count) shots")
+            Text(selecting ? "\(selection.count) of \(shown.count) picked" : "\(shown.count) shots")
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: library.totalBytes, countStyle: .file) + " in Geopix")
         }
