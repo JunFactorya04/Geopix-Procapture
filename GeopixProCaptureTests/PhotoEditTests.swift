@@ -328,6 +328,8 @@ final class PhotoEditTests: XCTestCase {
         var px = [UInt8](repeating: 0, count: 48 * 4)
         PhotoRenderer.context.render(out, toBitmap: &px, rowBytes: 48 * 4, bounds: CGRect(x: 1512, y: 20, width: 48, height: 1),
                                      format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+        print("sharpened stripes", (0..<48).map { px[$0 * 4] })
+        XCTAssertGreaterThan(px[0], 200, "the stripes are there")
         // The stripes repeat every 12 pixels, also across x = 1536.
         for x in 0..<36 { XCTAssertEqual(Double(px[x * 4]), Double(px[(x + 12) * 4]), accuracy: 3, "x \(1512 + x)") }
     }
@@ -361,9 +363,9 @@ final class PhotoEditTests: XCTestCase {
         var r = PhotoRecipe(); r.look = "x"
         XCTAssertNil(LightroomExport.profile(name: "x", recipe: r, cube: nil))
         let cube = try LUTCube(text: identity)
-        let table = LightroomExport.tableBytes(try XCTUnwrap(LightroomExport.Table(cube, strength: 1)), size: 2)
-        XCTAssertEqual(table.count, 16 + 8 * 6 + 12 + 16)
-        XCTAssertEqual([UInt8](table[16..<64]), [UInt8](repeating: 0, count: 48), "no change is all zeros")
+        let table = LightroomExport.tableBytes(try XCTUnwrap(LightroomExport.Table(cube, strength: 1)), size: 3)
+        XCTAssertEqual(table.count, 16 + 27 * 6 + 12 + 16)
+        XCTAssertEqual([UInt8](table[16..<178]), [UInt8](repeating: 0, count: 162), "no change is all zeros")
         let text = String(decoding: try XCTUnwrap(LightroomExport.profile(name: "x", recipe: r, cube: cube)), as: UTF8.self)
         XCTAssertTrue(text.contains("crs:PresetType=\"Look\""))
         XCTAssertTrue(text.contains("crs:RGBTable=\""))

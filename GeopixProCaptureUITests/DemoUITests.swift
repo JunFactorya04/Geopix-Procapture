@@ -27,6 +27,18 @@ final class DemoUITests: XCTestCase {
         XCTFail("the export did not reach Photos", line: line)
     }
 
+    /// Scrolls the row that holds `neighbour` until `element` can be tapped.
+    private func reveal(_ element: XCUIElement, alongside neighbour: XCUIElement) {
+        XCTAssertTrue(neighbour.waitForExistence(timeout: 5))
+        let y = neighbour.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<10 {
+            if element.exists && element.isHittable { return }
+            origin.withOffset(CGVector(dx: 330, dy: y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 130, dy: y)))
+        }
+    }
+
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
@@ -95,8 +107,10 @@ final class DemoUITests: XCTestCase {
         edit.tap()
         let group = app.buttons["Street looks"]
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
+        reveal(group, alongside: app.buttons["Geopix looks"])
         group.tap()
         let look = app.buttons["Classic Chrome · X-E5"]
+        reveal(look, alongside: app.buttons["Original"])
         XCTAssertTrue(look.waitForExistence(timeout: 5))
         look.tap()
         XCTAssertTrue(look.isSelected)
@@ -122,7 +136,7 @@ final class DemoUITests: XCTestCase {
         XCTAssertGreaterThan(photos.count, 1, "the strip lists the photos")
         let first = photos.matching(NSPredicate(format: "selected == YES")).firstMatch.label
         photos.matching(NSPredicate(format: "selected == NO")).firstMatch.tap()
-        let kept = app.buttons.matching(NSPredicate(format: "label == %@", first + ", edited")).firstMatch
+        let kept = app.buttons.matching(NSPredicate(format: "label == %@", first.hasSuffix(", edited") ? first : first + ", edited")).firstMatch
         XCTAssertTrue(kept.waitForExistence(timeout: 5), "the first photo kept its look")
         kept.tap()
         XCTAssertTrue(look.waitForExistence(timeout: 10), "and opens on that look again")

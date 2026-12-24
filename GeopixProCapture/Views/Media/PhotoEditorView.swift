@@ -1162,7 +1162,7 @@ struct PhotoEditorView: View {
     }
 
     private var autoSharpenOn: Bool {
-        guard let auto = autoSharpen else { return false }
+        guard let auto = autoSharpen, recipe.sharpen > 0 else { return false }
         return recipe.sharpenRadius == auto.radius && recipe.sharpenMasking == auto.masking
     }
 
@@ -1180,7 +1180,7 @@ struct PhotoEditorView: View {
                 Text("Auto").font(.subheadline.weight(.bold))
                 Text(autoSharpen.map { String(format: "Radius %.1f · Masking %.0f", $0.radius, $0.masking) } ?? "")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
@@ -1891,6 +1891,14 @@ struct PhotoEditorView: View {
         kept = r
         if let camera = CameraLooks.look(r.look) { lookGroup = camera.group }
         if let first = adjustPage.controls.first, !shot.isVideo { control = first }
+        // Screenshots show the look they name, also on the demo photo that already has an edit.
+        if DemoMode.launched, let look = UserDefaults.standard.string(forKey: "demoLook"), CameraLooks.look(look) != nil {
+            recipe.look = look
+            recipe.strength = 1
+            initial = recipe
+            kept = recipe
+            lookGroup = CameraLooks.look(look)?.group ?? lookGroup
+        }
         if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoFullScreen") {
             Task {
                 try? await Task.sleep(for: .seconds(2))
@@ -1899,6 +1907,7 @@ struct PhotoEditorView: View {
         }
         if !shot.isVideo {
             var frame = FrameOptions.load()
+            if DemoMode.launched, UserDefaults.standard.string(forKey: "demoLook") != nil { frame = FrameOptions() }
             if DemoMode.launched, let demo = UserDefaults.standard.string(forKey: "demoFrame") {
                 frame = FrameOptions()
                 frame.style = demo == "Border" ? .border : (demo == "Float" ? .floating : .float3D)

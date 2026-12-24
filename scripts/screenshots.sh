@@ -26,6 +26,7 @@ xcrun simctl boot "$UDID" || true
 xcrun simctl bootstatus "$UDID" -b
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
 xcrun simctl install "$UDID" "$APP"
+[ -z "${ONLY_BOOT:-}" ] || exit 0
 
 shot() { # name appearance tab detail demoMode [extra launch arguments]
   local name=$1 look=$2 tab=$3 detail=$4 mode=$5

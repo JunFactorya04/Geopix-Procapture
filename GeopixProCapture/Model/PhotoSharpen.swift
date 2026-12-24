@@ -12,15 +12,14 @@ enum Deconvolution {
         guard amount > 0, !whole.isInfinite, !whole.isEmpty else { return input }
         // Less than this is not a blur a pixel grid can show (small previews of a large photo).
         let arguments: [String: Any] = ["amount": min(1, amount), "radius": min(3, max(0.6, radius)),
-                                        "masking": min(1, max(0, masking))]
-        let endless = input.clampedToExtent()
+                                        "masking": min(1, max(0, masking)), "whole": CIVector(cgRect: whole)]
         // In squares: one pass over a 33 MP photo would need more than 1 GB.
         let side: CGFloat = 1536
         var result: CIImage?
         for y in stride(from: whole.minY, to: whole.maxY, by: side) {
             for x in stride(from: whole.minX, to: whole.maxX, by: side) {
                 let tile = CGRect(x: x, y: y, width: side, height: side).intersection(whole)
-                guard let done = try? DeconvolutionKernel.apply(withExtent: tile, inputs: [endless], arguments: arguments) else { return input }
+                guard let done = try? DeconvolutionKernel.apply(withExtent: tile, inputs: [input], arguments: arguments) else { return input }
                 result = result.map { done.composited(over: $0) } ?? done
             }
         }
@@ -233,7 +232,10 @@ final class DeconvolutionKernel: CIImageProcessorKernel {
 
     override class func roi(forInput input: Int32, arguments: [String: Any]?, outputRect: CGRect) -> CGRect {
         let margin = CGFloat(Deconvolution.margin(arguments?["radius"] as? Double ?? 1))
-        return outputRect.insetBy(dx: -margin, dy: -margin)
+        let wanted = outputRect.insetBy(dx: -margin, dy: -margin)
+        // Nothing beyond the photo is asked for: the blur repeats its edge pixels itself.
+        guard let whole = (arguments?["whole"] as? CIVector)?.cgRectValue else { return wanted }
+        return wanted.intersection(whole.integral)
     }
 
     override class func process(with inputs: [CIImageProcessorInput]?, arguments: [String: Any]?,
