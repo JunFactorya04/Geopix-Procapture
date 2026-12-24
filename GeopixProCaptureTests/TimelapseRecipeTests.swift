@@ -78,6 +78,6 @@ final class TimelapseRecipeTests: XCTestCase {
         }
         XCTAssertEqual(model.value(.iso), "6400")
         XCTAssertEqual(model.value(.aperture), "f/2.8")
-        XCTAssertEqual(runner.state, .done("Sony α7 IV: f/2.8 · ISO 6400. Set by hand: Bulb", complete: false))
+        XCTAssertEqual(runner.state, .done("Sony α7 IV: M · f/2.8 · ISO 6400. Set by hand: Bulb", complete: false))
     }
 }

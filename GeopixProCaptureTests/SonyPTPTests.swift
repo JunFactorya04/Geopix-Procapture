@@ -186,6 +186,11 @@ final class SonyCardReadTests: XCTestCase {
         let mode = SonyProp(code: 0x500E, dataType: 6, current: 1, enumeration: [1, 0x1_0002, 0x2_0003, 0x3_0004])
         XCTAssertEqual(SonyPTP.raw(.mode, "A", in: mode), 0x2_0003)
         XCTAssertEqual(SonyPTP.format(.mode, 0x3_0004), "S")
+        // The dial decides, so the camera lists only its own mode.
+        let locked = SonyProp(code: 0x500E, dataType: 6, current: 1, enumeration: [1])
+        XCTAssertEqual(["M", "P", "A", "S"].map { SonyPTP.raw(.mode, $0, in: locked) }, [1, 0x1_0002, 0x2_0003, 0x3_0004])
+        let older = SonyProp(code: 0x500E, dataType: 4, current: 1, enumeration: [1])
+        XCTAssertEqual(SonyPTP.raw(.mode, "A", in: older), 3)
         XCTAssertEqual(SonyPTP.raw(.drive, "Cont. Lo", in: nil), 0x8012, "older bodies: 16-bit values")
         XCTAssertNil(SonyPTP.format(.mode, 0x7_8053))
     }

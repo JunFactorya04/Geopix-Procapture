@@ -156,10 +156,11 @@ final class CameraRecipeRunner {
             for (name, model) in cameras {
                 guard let missing = await Self.set(recipe, on: model, settle: settle) else { return }
                 complete = complete && missing.isEmpty
-                let taken = [CameraModel.Setting.shutter, .aperture, .iso]
+                var taken = [CameraModel.Setting.shutter, .aperture, .iso]
                     .filter { recipe.shutter != .auto || $0 != .shutter }
                     .filter { !missing.contains($0) }
                     .map { $0 == .iso ? "ISO " + model.value($0) : model.value($0) }
+                if !missing.contains(.mode) { taken.insert(model.value(.mode), at: 0) }
                 var line = name + ": " + (taken.isEmpty ? "nothing changed" : taken.joined(separator: " · "))
                 if !missing.isEmpty { line += ". Set by hand: " + missing.map(recipe.byHand).joined(separator: ", ") }
                 lines.append(line)
