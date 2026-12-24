@@ -67,6 +67,19 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(counted.waitForExistence(timeout: 20), "photos are measured")
     }
 
+    /// Star Focus finds the star, focuses on it and checks a test photo, on one screen.
+    @MainActor
+    func testStarFocus() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoStars", "YES")
+        let auto = app.buttons["Auto focus"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Check photo"].isHittable)
+        auto.tap()
+        XCTAssertTrue(app.staticTexts["In focus"].waitForExistence(timeout: 90))
+        app.buttons["Check photo"].tap()
+        XCTAssertTrue(app.staticTexts["Sharp, round stars"].waitForExistence(timeout: 60))
+    }
+
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
     @MainActor
     func testLiveVideoFits() {

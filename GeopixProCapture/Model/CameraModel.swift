@@ -14,6 +14,10 @@ protocol CameraTransport: AnyObject {
     func focusNudgeEnded()
     /// Move by a known number of fine steps (back to a mark); nothing is dropped.
     func focusMove(steps: Int)
+    /// Star Focus: `count` equal motor commands (negative = near); returns when the camera took them all.
+    func focusDrive(strength: Int, count: Int) async
+    /// Star Focus: the camera's own magnifier around a unit point, nil = off. false = not offered.
+    func magnify(at point: CGPoint?) async -> Bool
     func setFocusMode(_ mode: CameraModel.FocusMode)
     func set(_ setting: CameraModel.Setting, value: String)
     func halfPress()

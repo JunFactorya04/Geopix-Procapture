@@ -366,6 +366,26 @@ final class SonyPTPTransport: CameraTransport {
         }
     }
 
+    // MARK: Star Focus
+
+    func focusDrive(strength: Int, count: Int) async {
+        let value = SonyPTP.encode(Int64(count < 0 ? -strength : strength), type: 0x0003)
+        for _ in 0..<abs(count) {
+            guard !Task.isCancelled else { return }
+            _ = try? await client.transaction(SonyOp.controlDevice, params: [UInt32(SonyPropCode.nearFar)], dataOut: value, name: "NearFar")
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+    }
+
+    func magnify(at point: CGPoint?) async -> Bool {
+        guard let prop = props[SonyPropCode.focusMagnifier],
+              let value = SonyMagnifier.value(at: point, offered: prop.enumeration) else { return false }
+        let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(SonyPropCode.focusMagnifier)],
+                                              dataOut: SonyPTP.encode(value, type: prop.dataType), name: "FocusMagnifier")
+        CameraLog.add("Sony magnifier \(SonyMagnifier.ratio(value)) of \(prop.enumeration.map(SonyMagnifier.ratio)): \(r?.ok == true ? "OK" : "refused")")
+        return r?.ok == true
+    }
+
     // MARK: Touch AF
 
     func moveAFFrame(to point: CGPoint, thenFocus: Bool) {
@@ -534,6 +554,7 @@ enum SonyPropCode {
     static let movieRec: UInt16 = 0xD2C8       // movie REC button: 2 = down, 1 = up
     static let focusArea: UInt16 = 0xD22C      // Wide, Zone, Center, Flexible Spot S/M/L, …
     static let focusFound: UInt16 = 0xD213     // focus state, see SonyPTPTransport.focusSettled
+    static let focusMagnifier: UInt16 = 0xD254 // u64: ratio × 10 << 32 | x << 16 | y, on the 640 × 480 grid
     static let liveViewURL: UInt16 = 0xD278    // text: address of the live-view stream
     static let liveViewQuality: UInt16 = 0xD26A // 1 = low (smaller pictures), 2 = high
     static let afAreaPosition: UInt16 = 0xD2DC // touch AF: x << 16 | y on a 640 × 480 grid
@@ -550,6 +571,19 @@ struct SonyProp: Equatable {
     var writable = false
     /// Value of a text property.
     var text: String?
+}
+
+/// The focus magnifier's value: how much, and where.
+enum SonyMagnifier {
+    static func ratio(_ value: Int64) -> Double { Double(value >> 32) / 10 }
+
+    /// The strongest magnification on offer at a unit point, or the "off" value for nil.
+    static func value(at point: CGPoint?, offered: [Int64]) -> Int64? {
+        let ratios = offered.map { $0 >> 32 }
+        guard let point else { return ratios.contains(0) ? 0 : ratios.min().map { $0 << 32 } }
+        guard let most = ratios.max(), most > 10 else { return nil }
+        return most << 32 | Int64(TouchAF.sonyValue(point))
+    }
 }
 
 /// Live-view timing: how long to wait before asking for the next picture, and a log line that tells
