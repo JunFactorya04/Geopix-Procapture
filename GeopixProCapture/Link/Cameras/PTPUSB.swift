@@ -300,5 +300,7 @@ enum DemoMode {
     static var homeNetwork: Bool { launched && UserDefaults.standard.string(forKey: "demoNetwork") == "home" }
     /// Screenshots: the Device tab scrolled to its Network card.
     static var networkCard: Bool { launched && UserDefaults.standard.bool(forKey: "demoNetworkCard") }
+    /// `-demoTeam owner|session|invite`: Network opens on Team with a simulated router.
+    static var team: String? { launched ? UserDefaults.standard.string(forKey: "demoTeam") : nil }
     static func cameraHost(_ n: Int) -> String { (homeNetwork ? "192.168.31." : "172.20.10.") + "\(n)" }
 }

@@ -46,4 +46,46 @@ final class NetworkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Join"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Join"].isEnabled)
     }
+
+    @MainActor
+    func testTeamOwnerRunsASession() {
+        let app = launch("-demoTeam", "owner")
+        let check = app.buttons["Check router"]
+        XCTAssertTrue(check.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Create session"].exists)
+        check.tap()
+        let verified = app.switches["I verified isolation using two devices"]
+        XCTAssertTrue(verified.waitForExistence(timeout: 10))
+        // No session before the owner confirms the two-phone test.
+        XCTAssertFalse(app.textFields["Shoot name"].exists)
+        verified.switches.firstMatch.tap()
+        XCTAssertTrue(app.textFields["Shoot name"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTeamSessionRemovesOneGuest() {
+        let app = launch("-demoTeam", "session")
+        let refresh = app.buttons["Check router"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 15))
+        refresh.tap()
+        XCTAssertTrue(app.buttons["Refresh station"].waitForExistence(timeout: 10))
+        app.staticTexts["Lan"].tap()
+        let remove = app.buttons["Remove guest"]
+        XCTAssertTrue(app.buttons["Copy web link"].waitForExistence(timeout: 5))
+        // Rows below the screen do not exist until the list scrolls to them.
+        for _ in 0..<4 where !(remove.exists && remove.isHittable) { app.swipeUp() }
+        remove.tap()
+        app.alerts.buttons["Remove"].tap()
+        for _ in 0..<4 where !app.staticTexts["Minh"].exists { app.swipeDown() }
+        XCTAssertTrue(app.staticTexts["Minh"].exists)
+        XCTAssertTrue(app.staticTexts["Lan"].waitForNonExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testTeamInvitationAsksForTheKey() {
+        let app = launch("-demoTeam", "invite")
+        XCTAssertTrue(app.buttons["Join Wi-Fi"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["Join Wi-Fi"].isEnabled)
+        XCTAssertFalse(app.buttons["Check router"].exists)
+    }
 }
