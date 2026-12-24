@@ -32,6 +32,23 @@ struct PhotoEditorView: View {
         }
     }
 
+    /// The settings of Adjust, eight at most at a time.
+    enum AdjustPage: String, CaseIterable {
+        case basic = "Basic", detail = "Detail", sharpen = "Sharpen"
+        var controls: [EditControl] {
+            switch self {
+            case .basic: return EditControl.basic
+            case .detail: return EditControl.detail
+            case .sharpen: return EditControl.sharpening
+            }
+        }
+    }
+
+    private struct SharedFiles: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
+
     let shotID: MediaShot.ID
     private let embedded: Bool
     private let library = MediaLibrary.shared
@@ -46,9 +63,14 @@ struct PhotoEditorView: View {
     @State private var dragging = false
     @State private var accumulated = 0.0
     @State private var control = EditControl.exposure
+    @State private var adjustPage = AdjustPage(rawValue: UserDefaults.standard.string(forKey: "demoAdjust") ?? "") ?? .basic
 
     @State private var base: CIImage?
     @State private var small: CIImage?
+    /// Preview size against the full-size photo: sharpening is set in full-size pixels.
+    @State private var shrink: CGFloat = 1
+    @State private var fullScreen = false
+    @State private var sharing: SharedFiles?
     @State private var before: UIImage?
     @State private var after: UIImage?
     @State private var thumbs: [String: UIImage] = [:]
@@ -193,8 +215,14 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 12)
     }
 
-    var body: some View {
+    private var presenting: some View {
         screen
+            .sheet(item: $sharing) { ShareFiles(urls: $0.urls).presentationDetents([.medium, .large]) }
+            .fullScreenCover(isPresented: $fullScreen) { fullScreenPhoto }
+    }
+
+    var body: some View {
+        presenting
         .task { await start() }
         .onChange(of: options.frame) { _, new in
             new.save()
@@ -413,6 +441,7 @@ struct PhotoEditorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
         .contentShape(Rectangle())
+        .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
         .overlay(alignment: .topTrailing) {
             VStack(alignment: .trailing, spacing: 6) {
                 HStack {
@@ -454,12 +483,88 @@ struct PhotoEditorView: View {
                 naming = true
             }
             .disabled(recipe.isNeutral)
+            if !isVideo {
+                Section("Lightroom (.xmp)") {
+                    Button("Export Preset · sliders, phone and desktop", systemImage: "slider.horizontal.3") { exportLightroom(.preset) }
+                        .disabled(recipe.isNeutral)
+                    Button("Export Profile · exact look, desktop", systemImage: "camera.filters") { exportLightroom(.profile) }
+                        .disabled(recipe.look == nil || recipe.strength == 0)
+                }
+            }
             Button("Reset All", systemImage: "arrow.counterclockwise", role: .destructive) { resetAll() }
                 .disabled(recipe.isNeutral)
         } label: {
             Image(systemName: "ellipsis").frame(height: 20)
         }
         .accessibilityLabel("More")
+    }
+
+    private func exportLightroom(_ kind: LightroomExport.Kind) {
+        let r = recipe
+        let name = r.look == nil ? "Geopix Edit" : looks.name(of: r.look)
+        Task {
+            let cube = await looks.cube(for: r.look)
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let data = kind == .preset ? LightroomExport.preset(name: name, recipe: r, cube: cube)
+                    : LightroomExport.profile(name: name, recipe: r, cube: cube)
+                guard let data else { return nil }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Lightroom", isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let file = folder.appendingPathComponent(LightroomExport.fileName(name, kind))
+                do { try data.write(to: file, options: .atomic) } catch { return nil }
+                return file
+            }.value
+            if let url { sharing = SharedFiles(urls: [url]) } else { note = "Could not write the Lightroom file" }
+        }
+    }
+
+    // MARK: Full screen
+
+    @ViewBuilder private var fullScreenPhoto: some View {
+        if let after {
+            PhotoFullScreen(title: recipe.look == nil ? "Edited" : looks.name(of: recipe.look),
+                            preview: .init(before: before ?? after, after: after), load: largePhoto)
+        }
+    }
+
+    /// Original and edit at up to 4096 pixels, both in the frame when there is one.
+    private func largePhoto() async -> PhotoFullScreen.Pair? {
+        guard let shot, let file = (recipe.useRaw ? shot.files.first(where: \.isRaw) : nil) ?? shot.previewFile else { return nil }
+        let url = library.url(of: file)
+        let raw = file.isRaw
+        let r = recipe
+        let cube = await looks.cube(for: r.look)
+        let frame = options.frame
+        let shape = options.size.hasShape
+        let size = options.size
+        let info = signature
+        let logo = logoImage?.cgImage
+        return await Task.detached(priority: .userInitiated) { () -> PhotoFullScreen.Pair? in
+            guard let source = PhotoRenderer.source(url, raw: raw, maxPixels: 4096, develop: r.develop) else { return nil }
+            let shrink = PhotoRenderer.shrink(source, of: url, raw: raw)
+            let plain = raw && r.develop != RawDevelopment() ? PhotoRenderer.source(url, raw: true, maxPixels: 4096) ?? source : source
+            func finish(_ image: CIImage) -> UIImage? {
+                guard let cg = PhotoRenderer.cgImage(image) else { return nil }
+                guard frame.isActive else { return UIImage(cgImage: cg) }
+                let box = shape ? size.box(for: CGSize(width: cg.width, height: cg.height)) : nil
+                return UIImage(cgImage: FrameRenderer.compose(cg, options: frame, info: info, logo: logo, shape: box) ?? cg)
+            }
+            guard let old = finish(plain), let new = finish(PhotoRenderer.apply(r, to: source, cube: cube, shrink: shrink)) else { return nil }
+            return PhotoFullScreen.Pair(before: old, after: new)
+        }.value
+    }
+
+    private var fullScreenButton: some View {
+        Button { fullScreen = true } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(.black.opacity(0.6), in: Circle())
+        }
+        .padding(8)
+        .disabled(after == nil)
+        .accessibilityLabel("Full screen")
     }
 
     @State private var panelOpen = true
@@ -975,33 +1080,37 @@ struct PhotoEditorView: View {
 
     private var adjustPanel: some View {
         VStack(spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(control == .strength ? "Look strength" : control.title)
+                    Text(control.title)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
                         .textCase(.uppercase)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(EditControl.text(control, recipe))
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
-                .frame(minWidth: 80, alignment: .leading)
-                Spacer()
-                if !isVideo {
-                    Button(EditControl.detail.contains(control) ? "Basic" : "Detail") {
+                .frame(width: 88, alignment: .leading)
+                if isVideo { Spacer() } else {
+                    Picker("Settings", selection: $adjustPage) {
+                        ForEach(AdjustPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: adjustPage) { _, page in
                         accumulated = 0
                         dragging = false
-                        control = EditControl.detail.contains(control) ? .exposure : .whites
+                        if !page.controls.contains(control) { control = page.controls[0] }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
                 Button {
                     commit { $0[keyPath: control.keyPath] = control.neutral }
                 } label: {
-                    Label("Reset", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
+                    Image(systemName: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
+                .accessibilityLabel("Reset \(control.title)")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(recipe[keyPath: control.keyPath] == control.neutral)
@@ -1023,8 +1132,10 @@ struct PhotoEditorView: View {
                 dragging = false
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                ForEach(EditControl.detail.contains(control) ? EditControl.detail : EditControl.allCases.filter { $0 != .strength && !EditControl.detail.contains($0) }) { c in cell(c) }
+                ForEach(isVideo ? EditControl.basic : adjustPage.controls) { c in cell(c) }
             }
+            // Sharpen has one row; the panel keeps its height.
+            .frame(height: 109, alignment: .top)
         }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1038,6 +1149,11 @@ struct PhotoEditorView: View {
             withAnimation(.snappy) { control = c }
         } label: {
             VStack(spacing: 1) {
+                Image(systemName: c.symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(height: 14)
+                    .accessibilityHidden(true)
                 Text(c.title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -1050,7 +1166,7 @@ struct PhotoEditorView: View {
                     .lineLimit(1)
                     .foregroundStyle(changed ? Color.accentColor : Color.primary)
             }
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
             .background(selected ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1367,7 +1483,9 @@ struct PhotoEditorView: View {
 
     // MARK: Color (8 bands × hue / saturation / luminance, same ring)
 
-    private var mixValue: Double { (recipe.mix ?? ColorMix())[band, part] }
+    private var mono: Bool { recipe.mix?.gray != nil }
+    /// Black and white keeps one value per colour: how bright it becomes.
+    private var mixValue: Double { recipe.mix?.gray?[band.rawValue] ?? (recipe.mix ?? ColorMix())[band, part] }
 
     private var colorPanel: some View {
         VStack(spacing: 8) {
@@ -1395,7 +1513,7 @@ struct PhotoEditorView: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("\(band.name) · \(part.rawValue)")
+                    Text(mono ? "\(band.name) · B&W" : "\(band.name) · \(part.rawValue)")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Color.accentColor)
                         .textCase(.uppercase)
@@ -1404,13 +1522,29 @@ struct PhotoEditorView: View {
                         .monospacedDigit()
                         .contentTransition(.numericText())
                 }
-                .frame(width: 180, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 150, alignment: .leading)
                 Spacer()
+                Button {
+                    commit { r in
+                        var mix = r.mix ?? ColorMix()
+                        mix.gray = mix.gray == nil ? [Double](repeating: 0, count: 8) : nil
+                        r.mix = mix.isNeutral ? nil : mix
+                    }
+                } label: {
+                    Label("B&W", systemImage: "circle.lefthalf.filled").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(mono ? Color.accentColor : Color.secondary)
+                .accessibilityAddTraits(mono ? .isSelected : [])
                 Button {
                     commit { $0.mix = nil }
                 } label: {
-                    Label("Reset Colors", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
+                    Label("Reset", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
+                .accessibilityLabel("Reset Colors")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(recipe.mix?.isNeutral ?? true)
@@ -1432,8 +1566,8 @@ struct PhotoEditorView: View {
             }
             HStack(spacing: 5) {
                 ForEach(ColorMix.Part.allCases) { p in
-                    let on = part == p
-                    let v = (recipe.mix ?? ColorMix())[band, p]
+                    let on = part == p && !mono
+                    let v = mono ? 0 : (recipe.mix ?? ColorMix())[band, p]
                     Button {
                         withAnimation(.snappy) { part = p }
                     } label: {
@@ -1456,6 +1590,8 @@ struct PhotoEditorView: View {
                             .strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
                     }
                     .buttonStyle(.plain)
+                    .disabled(mono)
+                    .opacity(mono ? 0.4 : 1)
                     .accessibilityLabel("\(p.rawValue) \(Int(v))")
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -1468,10 +1604,10 @@ struct PhotoEditorView: View {
 
     private func nudgeMix(_ n: Int) {
         var mix = recipe.mix ?? ColorMix()
-        let new = min(100, max(-100, mix[band, part] + Double(n) * 2))
-        guard new != mix[band, part] else { return }
+        let new = min(100, max(-100, mixValue + Double(n) * 2))
+        guard new != mixValue else { return }
         if !dragging { push(); dragging = true }
-        mix[band, part] = new
+        if mono { mix.gray?[band.rawValue] = new } else { mix[band, part] = new }
         recipe.mix = mix.isNeutral ? nil : mix
     }
 
@@ -1689,6 +1825,13 @@ struct PhotoEditorView: View {
         recipe = r
         kept = r
         if let camera = CameraLooks.look(r.look) { lookGroup = camera.group }
+        if let first = adjustPage.controls.first, !shot.isVideo { control = first }
+        if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoFullScreen") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                fullScreen = after != nil
+            }
+        }
         if !shot.isVideo {
             var frame = FrameOptions.load()
             if DemoMode.launched, let demo = UserDefaults.standard.string(forKey: "demoFrame") {
@@ -1718,7 +1861,7 @@ struct PhotoEditorView: View {
         let url = library.url(of: file)
         let isRaw = raw != nil
         let needOriginal = isRaw && originalRAW == nil
-        let (big, tiny, original, defaults) = await Task.detached(priority: .userInitiated) {
+        let (big, tiny, original, defaults, scale) = await Task.detached(priority: .userInitiated) {
             let src = PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600, develop: settings)
             let thumb = src.map { $0.transformed(by: CGAffineTransform(scaleX: 0.125,y: 0.125)) }
             let reference = needOriginal && settings != RawDevelopment()
@@ -1728,7 +1871,7 @@ struct PhotoEditorView: View {
             if needOriginal, let decoder = CIRAWFilter(imageURL:url) {
                 defaults = [Double(decoder.neutralTemperature),Double(decoder.neutralTint),Double(decoder.boostAmount)]
             }
-            return (src,thumb,unedited,defaults)
+            return (src,thumb,unedited,defaults,src.map { PhotoRenderer.shrink($0, of: url, raw: isRaw) } ?? 1)
         }.value
         guard token == reloadID, !Task.isCancelled else { return }
         guard let big else {
@@ -1745,6 +1888,7 @@ struct PhotoEditorView: View {
         failed = false
         base = big
         small = tiny
+        shrink = scale
         if let original {
             before = UIImage(cgImage:original)
             if isRaw { originalRAW = before }
@@ -1773,6 +1917,7 @@ struct PhotoEditorView: View {
         let r = recipe
         let mask = visibleMask
         let graph = showGraph && mask == nil
+        let scale = shrink
         previewTask?.cancel()
         previewTask = Task {
             try? await Task.sleep(for:.milliseconds(55))
@@ -1782,7 +1927,7 @@ struct PhotoEditorView: View {
             let (output, chart, missing) = await Task.detached(priority: .userInitiated) {
                 let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
                 let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
-                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask)
+                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
                 let cg = PhotoRenderer.cgImage(result)
                 let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
                 return (cg,chart,missing)
@@ -1837,7 +1982,7 @@ struct PhotoEditorView: View {
         let still = !isVideo
         for (id, r) in items where !currentThumbs.contains(id) {
             let cube = await looks.cube(for: r.look)
-            let image = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still)).map(UIImage.init(cgImage:)) }.value
+            let image = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
             guard !Task.isCancelled, run == thumbRun else { return }
             thumbs[id] = image
             currentThumbs.insert(id)

@@ -205,7 +205,8 @@ struct MediaDetailView: View {
         let cube = await LookStore.shared.cube(for: edit.look)
         return await Task.detached(priority: .userInitiated) {
             guard let src = PhotoRenderer.source(url, raw: raw != nil, maxPixels: 2400, develop: edit.develop) else { return nil }
-            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube)).map(UIImage.init(cgImage:))
+            let shrink = PhotoRenderer.shrink(src, of: url, raw: raw != nil)
+            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube, shrink: shrink)).map(UIImage.init(cgImage:))
         }.value
     }
 

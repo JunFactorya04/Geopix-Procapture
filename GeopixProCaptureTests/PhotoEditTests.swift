@@ -241,6 +241,101 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(info.size, CGSize(width: 960, height: 540))
     }
 
+    func testEverySettingAndToolHasItsSymbol() {
+        for name in EditControl.allCases.map(\.symbol) + PhotoEditorView.Tab.allCases.map(\.symbol) {
+            XCTAssertNotNil(UIImage(systemName: name), name)
+        }
+        XCTAssertEqual(Set(EditControl.basic + EditControl.detail + EditControl.sharpening).count, EditControl.allCases.count - 1,
+                       "every setting but the look strength sits on one page of Adjust")
+    }
+
+    func testFadeLiftsBlackAndBlackAndWhiteHasNoColour() {
+        func pixel(_ r: PhotoRecipe, _ color: CIColor) -> [UInt8] {
+            let input = CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+            var px = [UInt8](repeating: 0, count: 4)
+            PhotoRenderer.context.render(PhotoRenderer.apply(r, to: input, cube: nil), toBitmap: &px, rowBytes: 4,
+                                         bounds: CGRect(x: 1, y: 1, width: 1, height: 1), format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+            return px
+        }
+        var fade = PhotoRecipe(); fade.fade = 100
+        XCTAssertEqual(Double(pixel(fade, .black)[0]), 0.16 * 255, accuracy: 3)
+        XCTAssertEqual(Double(pixel(fade, .white)[0]), 0.96 * 255, accuracy: 3)
+        var mono = PhotoRecipe(); var mix = ColorMix()
+        mix.gray = [40, 0, 0, 0, 0, 0, 0, 0]
+        XCTAssertFalse(mix.isNeutral)
+        mono.mix = mix
+        let red = pixel(mono, CIColor(red: 0.8, green: 0.2, blue: 0.2))
+        XCTAssertEqual(Double(red[0]), Double(red[1]), accuracy: 2)
+        XCTAssertEqual(Double(red[1]), Double(red[2]), accuracy: 2)
+        mix.gray = [-40, 0, 0, 0, 0, 0, 0, 0]
+        mono.mix = mix
+        XCTAssertLessThan(pixel(mono, CIColor(red: 0.8, green: 0.2, blue: 0.2))[0], red[0])
+    }
+
+    /// A blurred edge gets steeper, without a halo and without touching the flat areas.
+    func testSharpeningTakesBlurBackWithoutHalos() {
+        let w = 64, h = 24
+        let row = (0..<w).map { x in Float(0.1 + 0.6 / (1 + exp(-Double(x - 32) / 0.9))) }
+        let light = [Float]((0..<h).map { _ in row }.joined())
+        let gain = Deconvolution.gains(light, width: w, height: h, radius: 1.2, masking: 0)
+        let out = zip(light, gain).map { $0 * $1 }
+        let at = 12 * w
+        XCTAssertGreaterThan(out[at + 34] - out[at + 30], light[at + 34] - light[at + 30] + 0.02)
+        XCTAssertEqual(out[at + 5], light[at + 5], accuracy: 0.001)
+        XCTAssertLessThan(out.max() ?? 1, 0.7 * 1.06)
+    }
+
+    /// The same through Core Image, over the border between two tiles.
+    func testSharpeningKeepsSizeAndHasNoSeams() throws {
+        let rect = CGRect(x: 0, y: 0, width: 1700, height: 40)
+        let bars = try XCTUnwrap(CIFilter(name: "CIStripesGenerator", parameters: ["inputWidth": 6, "inputSharpness": 0.5])?.outputImage).cropped(to: rect)
+        let out = Deconvolution.apply(to: bars, amount: 1, radius: 1, masking: 0)
+        XCTAssertEqual(out.extent, rect)
+        var px = [UInt8](repeating: 0, count: 48 * 4)
+        PhotoRenderer.context.render(out, toBitmap: &px, rowBytes: 48 * 4, bounds: CGRect(x: 1512, y: 20, width: 48, height: 1),
+                                     format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+        // The stripes repeat every 12 pixels, also across x = 1536.
+        for x in 0..<36 { XCTAssertEqual(Double(px[x * 4]), Double(px[(x + 12) * 4]), accuracy: 3, "x \(1512 + x)") }
+    }
+
+    func testLightroomPresetReadsBackWithItsSettings() async throws {
+        let look = try XCTUnwrap(CameraLooks.look("cam:NC-XE5"))
+        var r = PhotoRecipe()
+        r.look = look.id; r.contrast = 12; r.dehaze = -10; r.exposure = 0.35; r.sharpen = 40; r.sharpenRadius = 1.4; r.sharpenMasking = 30; r.fade = 50
+        let data = LightroomExport.preset(name: "A & <B>", recipe: r, cube: CameraLooks.cube(look))
+        let (back, ignored, name) = try XMPPreset.read(data)
+        XCTAssertEqual(name, "A & <B>")
+        XCTAssertEqual(ignored, 0)
+        XCTAssertEqual(back.contrast, 12)
+        XCTAssertEqual(back.dehaze, -10)
+        XCTAssertEqual(back.exposure, 0.35, accuracy: 0.001)
+        XCTAssertEqual(back.sharpen, 40, accuracy: 0.5)
+        XCTAssertEqual(back.sharpenRadius, 1.4, accuracy: 0.01)
+        XCTAssertEqual(back.sharpenMasking, 30)
+        XCTAssertGreaterThan(back.imported?.curves["ToneCurvePV2012"]?.first?.y ?? 0, 15, "Fade sits in the curve")
+        XCTAssertNotNil(back.mix, "the look's colours sit in the mixer")
+    }
+
+    func testLightroomPresetOfAMonochromeLookIsBlackAndWhite() throws {
+        let look = try XCTUnwrap(CameraLooks.look("cam:NGRAPH"))
+        var r = PhotoRecipe(); r.look = look.id
+        let (back, _, _) = try XMPPreset.read(LightroomExport.preset(name: "x", recipe: r, cube: CameraLooks.cube(look)))
+        XCTAssertEqual(back.mix?.gray?.count, 8)
+    }
+
+    func testLightroomProfileHoldsTheTable() throws {
+        var r = PhotoRecipe(); r.look = "x"
+        XCTAssertNil(LightroomExport.profile(name: "x", recipe: r, cube: nil))
+        let cube = try LUTCube(text: identity)
+        let table = LightroomExport.tableBytes(try XCTUnwrap(LightroomExport.Table(cube, strength: 1)), size: 2)
+        XCTAssertEqual(table.count, 16 + 8 * 6 + 12 + 16)
+        XCTAssertEqual([UInt8](table[16..<64]), [UInt8](repeating: 0, count: 48), "no change is all zeros")
+        let text = String(decoding: try XCTUnwrap(LightroomExport.profile(name: "x", recipe: r, cube: cube)), as: UTF8.self)
+        XCTAssertTrue(text.contains("crs:PresetType=\"Look\""))
+        XCTAssertTrue(text.contains("crs:RGBTable=\""))
+        XCTAssertEqual(LightroomExport.fileName("Portra 400 · A/B", .profile), "Portra 400 · A-B Profile.xmp")
+    }
+
     func testProtectedFlagFromPTPObjectInfo() {
         var d = Data(count: 52)
         d[4] = 0x01; d[5] = 0x38

@@ -7,7 +7,7 @@
 
 - [sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware/tree/a6dec4bce5acfb8f12c6cd87169fda7704564b2a/m4-filters) · MIT. The 166 A7 IV colour files are baked into GeopixProCapture/Looks/CameraLooks.bin by Tools/looks/bake.py; their published ΔE00 figures are in CameraLooks.json.
 - [a7c2-tools](https://github.com/QAQLeonard/a7c2-tools/tree/781c369768e5b7ea005c168700d1eb7e832e2ca9/src/looks) · src/looks is MIT. Its Standard baseline and grid response are read while baking and are not in the app.
-- [sony-look-bridge](https://github.com/751K/sony-look-bridge/tree/02cec23dd48efeb5f9c7a951fd8aca90331dd423) · MIT. Description of the colour path that Tools/looks/convert_looks.py follows.
+- [sony-look-bridge](https://github.com/751K/sony-look-bridge/tree/02cec23dd48efeb5f9c7a951fd8aca90331dd423) · MIT. Description of the colour path that Tools/looks/convert_looks.py follows, and of the table format in Lightroom profiles (LightroomExport.swift, written anew).
 
 Licences are in ThirdParty/looks. Camera and film names say which look a file imitates. They are trademarks of their owners, who have no part in this app.
 
