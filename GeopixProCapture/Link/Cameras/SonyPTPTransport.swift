@@ -234,12 +234,16 @@ final class SonyPTPTransport: CameraTransport {
             CameraLog.add("Sony cannot send changed settings only")
             deltas = false
         }
-        guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, name: "GetAllProps", timeout: 5), r.ok else { return false }
+        // The 0 matters: without it the a7 IV repeats the last question's "only what changed".
+        var everything: [UInt32] = []
+        if case .ip = client { everything = [0] }
+        guard let r = try? await client.transaction(SonyOp.getAllExtDevicePropInfo, params: everything, name: "GetAllProps", timeout: 5),
+              r.ok else { return false }
         lastFullRead = Date()
         // Some bodies list over 360 properties: parsed off the main thread so the picture keeps moving.
         let all = await Task.detached(priority: .userInitiated) { SonyPTP.parseAllProps(r.data) }.value
         guard !all.isEmpty else { return false }
-        props = all
+        props = SonyPTP.updated(props, with: all)
         let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
         CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
                        + known.map(\.rawValue).joined(separator: " "))
@@ -656,6 +660,12 @@ enum SonyPTP {
         guard let count = d.le(UInt64.self, at: 0), count <= 1000 else { return nil }
         let part = parseAllProps(d)
         return part.count == Int(count) ? part : nil
+    }
+
+    /// A list far shorter than the known one is a partial answer: it adds to what is known instead of
+    /// replacing it, or settings and the focus state would be forgotten.
+    static func updated(_ known: [UInt16: SonyProp], with list: [UInt16: SonyProp]) -> [UInt16: SonyProp] {
+        list.count * 2 < known.count ? known.merging(list) { $1 } : list
     }
 
     static func readText(_ d: Data, at o: Int) -> String? {

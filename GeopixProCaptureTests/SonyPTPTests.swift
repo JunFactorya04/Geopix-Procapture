@@ -111,6 +111,19 @@ final class SonyPTPParserTests: XCTestCase {
         XCTAssertNil(SonyPTP.changedProps(d.dropLast(4)), "cut short")
     }
 
+    func testAShortListDoesNotForgetTheOtherSettings() {
+        func list(_ codes: Range<UInt16>, _ value: Int64) -> [UInt16: SonyProp] {
+            Dictionary(uniqueKeysWithValues: codes.map { ($0, SonyProp(code: $0, dataType: 2, current: value, enumeration: [])) })
+        }
+        // Seen on an a7 IV: 362 properties, then 11 for the same question.
+        let known = list(0xD200..<0xD36A, 1)
+        let after = SonyPTP.updated(known, with: list(0xD200..<0xD20B, 2))
+        XCTAssertEqual(after.count, 362)
+        XCTAssertEqual(after[0xD20A]?.current, 2)
+        XCTAssertEqual(after[0xD213]?.current, 1)
+        XCTAssertEqual(SonyPTP.updated(known, with: list(0xD200..<0xD350, 3)).count, 336, "a full list replaces the old one")
+    }
+
     func testWhenToReadTheSettings() {
         XCTAssertTrue(SonyPTPTransport.shouldRead(changed: true, announces: true, sinceRead: 0.2))
         XCTAssertFalse(SonyPTPTransport.shouldRead(changed: false, announces: true, sinceRead: 5))
