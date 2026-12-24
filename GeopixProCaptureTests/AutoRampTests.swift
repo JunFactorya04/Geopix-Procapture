@@ -66,6 +66,24 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(gap.end.stops, whole.end.stops, accuracy: 0.7)
     }
 
+    func testDarkerCountsRightAfterALongerExposure() {
+        var ramp = ExposureRamp(), camera = Exposure(shutter: 1.0 / 100, iso: 100), light = 5.0
+        ramp.start(with: .init(level: light + camera.stops, clipped: 0), at: camera)
+        func shoot() {
+            for _ in 0..<6 {
+                let photo = ExposureRamp.Reading(level: light + camera.stops, clipped: 0, exposure: camera)
+                if case .change(let next) = ramp.add(photo, camera: camera, range: range(interval: 16), interval: 16) { camera = next }
+            }
+        }
+        light = 4.6
+        shoot()
+        let evening = camera
+        XCTAssertGreaterThan(evening.stops, log2(1.0 / 100))
+        ramp.offset -= ExposureRamp.step
+        shoot()
+        XCTAssertLessThan(camera.stops, evening.stops, "one tap on Darker is one step")
+    }
+
     /// Headlights in one photo, then clouds that come and go: neither turns the exposure back and forth.
     func testPassingLightsAndCloudsAreLeftAlone() {
         let start = Exposure(shutter: 1.0 / 200, iso: 100)

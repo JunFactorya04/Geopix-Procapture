@@ -71,7 +71,10 @@ struct ExposureRamp {
     private(set) var reference: Reading?
     private var referenceStops = 0.0
     /// The person's own correction of the target, in stops.
-    var offset = 0.0
+    var offset = 0.0 {
+        // Asked for by hand: a third of a stop has to count in either direction.
+        didSet { asked = true }
+    }
     /// Average distance to the target, in stops; positive = too bright.
     private(set) var error = 0.0
     private var recent: [Double] = []
@@ -80,6 +83,7 @@ struct ExposureRamp {
     /// Direction of the last change: +1 = more exposure, −1 = less, 0 = none yet.
     private var trend = 0.0
     private var odd: Double?
+    private var asked = false
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         self = ExposureRamp()
@@ -129,7 +133,7 @@ struct ExposureRamp {
         if recent.count > wanted { recent.removeFirst(recent.count - wanted) }
         error = recent.reduce(0, +) / Double(recent.count)
         let brighter = error < 0
-        let limit = trend == 0 ? Self.tolerance : (brighter == (trend > 0) ? Self.toleranceOnward : Self.toleranceBack)
+        let limit = asked ? Self.toleranceOnward : trend == 0 ? Self.tolerance : (brighter == (trend > 0) ? Self.toleranceOnward : Self.toleranceBack)
         guard recent.count == wanted, abs(error) > limit else { return .hold }
 
         if brighter, reading.clipped > reference.clipped + Self.clipRoom, offset <= 0 { return .hold }
@@ -138,6 +142,7 @@ struct ExposureRamp {
         // A camera set to 1/2 or whole stops: wait until the step helps more than it overshoots.
         guard abs(next.stops - camera.stops) < abs(error) * 1.8 else { return .hold }
         trend = brighter ? 1 : -1
+        asked = false
         return changed(to: next)
     }
 
