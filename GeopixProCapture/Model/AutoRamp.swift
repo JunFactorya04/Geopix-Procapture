@@ -52,6 +52,19 @@ final class AutoRamp {
     }
     private(set) var bulb: BulbBox?
 
+    var kind: RampShoot.Kind {
+        switch bulb?.mode {
+        case nil: return .timelapse
+        case "TRAIL MODE": return .trail
+        default: return .multi
+        }
+    }
+    /// What this shoot measured so far, for Auto Ramp AI.
+    private(set) var shoot: RampShoot?
+    @ObservationIgnored var book = RampBook.shared
+    /// The live view at the last photo, and the settings it was seen with.
+    @ObservationIgnored private var lastLive: (level: Double, settings: String)?
+
     static let isoChoices: [Double] = [800, 1600, 3200, 6400, 12800]
     var maxISO: Double = UserDefaults.standard.object(forKey: "ramp.maxISO") as? Double ?? 3200 {
         didSet { UserDefaults.standard.set(maxISO, forKey: "ramp.maxISO") }
@@ -102,6 +115,8 @@ final class AutoRamp {
         self.interval = interval
         ramp = ExposureRamp()
         photos = 0
+        shoot = nil
+        lastLive = nil
         startISO = 0
         sequence = stars
         self.bulb = bulb
@@ -128,6 +143,7 @@ final class AutoRamp {
 
     func stop() {
         guard isOn else { return }
+        if let shoot { book.keep(shoot) }
         phase = .off
         starBreak = .none
         camera?.onPhoto = nil
@@ -142,20 +158,41 @@ final class AutoRamp {
         // A burst arrives faster than it is measured: the next photo is as good.
         guard isOn, !measuring else { return }
         measuring = true
+        let frame = camera.flatMap { $0.isLive ? $0.rawFrame : nil }, settings = camera.map(Self.settings) ?? ""
         Task { [weak self] in
-            let reading = await Task.detached(priority: .userInitiated) { PhotoMeter.read(data) }.value
+            let (reading, live) = await Task.detached(priority: .userInitiated) {
+                (PhotoMeter.read(data), frame.flatMap { PhotoMeter.read($0)?.level })
+            }.value
             guard let self else { return }
             self.measuring = false
-            if let reading { self.take(reading) }
+            // Only the change counts, and only between two looks with the same settings.
+            let change = live.flatMap { now in self.lastLive.flatMap { $0.settings == settings ? now - $0.level : nil } }
+            self.lastLive = live.map { ($0, settings) }
+            if let reading { self.take(reading, live: change) }
         }
     }
 
-    func take(_ reading: ExposureRamp.Reading) {
+    /// Kept for Auto Ramp AI, from the photo that set the brightness on.
+    private func record(_ reading: ExposureRamp.Reading, at exposure: ExposureRamp.Exposure, live: Double?, on camera: CameraModel) {
+        if shoot == nil {
+            shoot = RampShoot(kind: kind, interval: interval(), maxISO: isoCeiling,
+                              shutters: camera.options(.shutter).compactMap(CameraRecipe.seconds).sorted(),
+                              isos: camera.options(.iso).compactMap { Double($0) }.sorted(), tuning: ramp.tuning)
+        }
+        guard let started = shoot?.started else { return }
+        shoot?.samples.append(.init(t: Date().timeIntervalSince(started), level: reading.level, clipped: reading.clipped,
+                                    shutter: exposure.shutter, iso: exposure.iso, live: live, ev: ramp.offset))
+        if let shoot, shoot.samples.count % 50 == 0 { book.keep(shoot) }
+    }
+
+    func take(_ reading: ExposureRamp.Reading, live: Double? = nil) {
         guard isOn, phase != .switching, phase != .focusing, let camera else { return }
         photos += 1
         keepAwake()
+        // Also when it is changed during the shoot.
+        ramp.tuning = book.tuning(kind)
         if let bulb {
-            take(reading, held: bulb, on: camera)
+            take(reading, held: bulb, live: live, on: camera)
             return
         }
         if let owed {
@@ -169,6 +206,7 @@ final class AutoRamp {
             ramp.start(with: reading, at: now)
             ramp.offset = offset
             startISO = now.iso
+            record(reading, at: now, live: nil, on: camera)
             CameraLog.add("Auto Ramp: first photo, level \(Self.text(reading.level))")
             takeOver(at: now)
             return
@@ -178,7 +216,8 @@ final class AutoRamp {
             return
         }
         guard let now = exposure(of: camera) else { return }
-        switch ramp.add(reading, camera: now, range: range(of: camera), interval: interval()) {
+        record(reading, at: reading.exposure ?? now, live: live, on: camera)
+        switch ramp.add(reading, camera: now, range: range(of: camera), interval: interval(), live: live) {
         case .skipped: break
         case .hold: phase = .running
         case .limit: phase = .limit
@@ -192,7 +231,7 @@ final class AutoRamp {
     }
 
     /// The box holds the shutter: mode and shutter stay as they are, the ISO follows.
-    private func take(_ reading: ExposureRamp.Reading, held bulb: BulbBox, on camera: CameraModel) {
+    private func take(_ reading: ExposureRamp.Reading, held bulb: BulbBox, live: Double?, on camera: CameraModel) {
         // A shutter time of its own: the camera is not on Bulb. The simulated one has no box.
         if !camera.isSimulated, CameraRecipe.seconds(camera.value(.shutter)) != nil, !CameraRecipe.isBulb(camera.value(.mode)) {
             phase = .needsManual
@@ -208,12 +247,14 @@ final class AutoRamp {
             ramp.start(with: reading, at: first)
             ramp.offset = offset
             startISO = first.iso
+            record(reading, at: first, live: nil, on: camera)
             phase = .running
             CameraLog.add("Auto Ramp: first photo, \(Int(first.shutter.rounded())) s ISO \(Int(first.iso)), level \(Self.text(reading.level))")
             return
         }
+        if let taken = reading.exposure { record(reading, at: taken, live: live, on: camera) }
         let isos = camera.options(.iso).compactMap { Double($0) }
-        switch ramp.add(bulb: reading, iso: iso, isos: isos, maxISO: isoCeiling, interval: interval()) {
+        switch ramp.add(bulb: reading, iso: iso, isos: isos, maxISO: isoCeiling, interval: interval(), live: live) {
         case .skipped: break
         case .hold: phase = .running
         case .limit: phase = .limit

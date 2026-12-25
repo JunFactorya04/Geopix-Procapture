@@ -7,6 +7,7 @@ enum AppTab: String {
 enum Route: Hashable {
     case section(String)
     case boxes
+    case autoRamp
 }
 
 /// Shared navigation state so any screen can switch tab or push a section / the Boxes page.
@@ -51,6 +52,8 @@ struct RootView: View {
                             SectionDetailView(sectionID: id).zoomDestination(id: id, in: zoom)
                         case .boxes:
                             BoxesView()
+                        case .autoRamp:
+                            AutoRampAIView().zoomDestination(id: "autoRamp", in: zoom)
                         }
                     }
             }
@@ -92,6 +95,7 @@ struct RootView: View {
             switch newPath.last {
             case .section(let id): savedDetail = id
             case .boxes: savedDetail = "_add"
+            case .autoRamp: savedDetail = "_ramp"
             case nil: savedDetail = ""
             }
         }
@@ -130,6 +134,8 @@ struct RootView: View {
         nav.tab = nav.teamLink == nil ? (AppTab(rawValue: savedTab) ?? .dashboard) : .device
         if savedDetail == "_add" {
             nav.path = [.boxes]
+        } else if savedDetail == "_ramp" {
+            nav.path = [.autoRamp]
         } else if !savedDetail.isEmpty {
             nav.path = [.section(savedDetail)]
         }

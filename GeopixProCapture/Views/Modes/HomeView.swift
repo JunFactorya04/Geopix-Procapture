@@ -5,27 +5,27 @@ struct HomeView: View {
     @Environment(Navigator.self) private var nav
     @Environment(\.zoomNamespace) private var zoomNamespace
 
+    /// Shooting first, in the order it is used; the box's own pages are small.
+    private static let order = ["as", "tr", "tp", "tl", "mb"]
+    private static let small = ["sw", "st", "ota"]
+    private static let gap: CGFloat = 12, smallHeight: CGFloat = 80
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                BoxHeader { nav.show(.boxes) }
-                if store.current > 0 && !store.box.hasSnapshot {
-                    MemberStatusCard()
-                } else {
-                    OnTheBoxRow()
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(visibleSections) { section in
-                            NavigationLink(value: Route.section(section.id)) {
-                                SectionCard(section: section)
-                                    .zoomSource(id: section.id, in: zoomNamespace)
-                            }
-                            .buttonStyle(.plain)
-                        }
+        GeometryReader { page in
+            ScrollView {
+                VStack(spacing: Self.gap) {
+                    BoxHeader { nav.show(.boxes) }
+                    if store.current > 0 && !store.box.hasSnapshot {
+                        MemberStatusCard()
+                    } else {
+                        OnTheBoxRow()
+                        cards(room: page.size.height)
                     }
                 }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal)
-            .padding(.bottom, 24)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Control")
@@ -38,6 +38,42 @@ struct HomeView: View {
             }
             ToolbarItem(placement: .topBarTrailing) { StatusCluster() }
         }
+    }
+
+    /// Everything on one screen: the big cards share what the header and the small ones leave.
+    private func cards(room: CGFloat) -> some View {
+        let all = visibleSections
+        let big = Self.order.compactMap { id in all.first { $0.id == id } }
+            + all.filter { !Self.order.contains($0.id) && !Self.small.contains($0.id) }
+        let small = Self.small.compactMap { id in all.first { $0.id == id } }
+        let rows = CGFloat((big.count + 2) / 2)
+        // Box chips and "On the box" take about 150.
+        let free = room - 150 - Self.smallHeight - Self.gap * (rows + 1)
+        let height = min(max(free / max(rows, 1), 84), 116)
+        let column = GridItem(.flexible(), spacing: Self.gap)
+        return VStack(spacing: Self.gap) {
+            LazyVGrid(columns: [column, column], spacing: Self.gap) {
+                ForEach(big) { section in
+                    link(section) { SectionCard(section: section, height: height) }
+                }
+                NavigationLink(value: Route.autoRamp) {
+                    AutoRampAICard(height: height).zoomSource(id: "autoRamp", in: zoomNamespace)
+                }
+                .buttonStyle(.plain)
+            }
+            HStack(spacing: Self.gap) {
+                ForEach(small) { section in
+                    link(section) { SmallSectionCard(section: section, height: Self.smallHeight) }
+                }
+            }
+        }
+    }
+
+    private func link<Card: View>(_ section: BoxSection, @ViewBuilder card: () -> Card) -> some View {
+        NavigationLink(value: Route.section(section.id)) {
+            card().zoomSource(id: section.id, in: zoomNamespace)
+        }
+        .buttonStyle(.plain)
     }
 
     private var visibleSections: [BoxSection] {
@@ -113,37 +149,91 @@ struct OnTheBoxRow: View {
     }
 }
 
+/// Icon and name in one line, what is set under it.
+private struct ModeCard<Icon: View>: View {
+    let title: String
+    let summary: String
+    let height: CGFloat
+    @ViewBuilder var icon: Icon
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                icon
+                Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+            }
+            Text(summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+        .card()
+    }
+}
+
 struct SectionCard: View {
     @Environment(BoxStore.self) private var store
     let section: BoxSection
+    let height: CGFloat
 
     var body: some View {
         let box = store.box
         let isOpen = section.mode == box.mode
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                IconTile(symbol: section.symbol, color: section.color, size: 36)
-                Spacer()
-                if isOpen { Chip(text: box.running ? "Running" : "On box", tone: box.running ? .green : .blue) }
-            }
-            Text(section.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-            Text(box.summary(section.id) ?? " ")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
+        ModeCard(title: section.title, summary: box.summary(section.id) ?? " ", height: height) {
+            IconTile(symbol: section.symbol, color: section.color, size: 32)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
-        .card()
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isOpen ? Color.green : Color.clear, lineWidth: 2)
+                .strokeBorder(isOpen ? (box.running ? Color.green : Color.blue) : Color.clear, lineWidth: 2)
         )
         .accessibilityElement(children: .combine)
+        .accessibilityValue(isOpen ? (box.running ? "Running" : "On box") : "")
         .accessibilityHint("Opens \(section.title)")
+    }
+}
+
+/// Sleep & Wake, Setting, Update.
+struct SmallSectionCard: View {
+    let section: BoxSection
+    let height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 6) {
+            IconTile(symbol: section.symbol, color: section.color, size: 32)
+            Text(section.title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .card()
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens \(section.title)")
+    }
+}
+
+struct AutoRampAICard: View {
+    @Environment(CameraRig.self) private var rig
+    let height: CGFloat
+
+    var body: some View {
+        let book = RampBook.shared, on = rig.ramps.contains(where: \.isOn)
+        let tuned = book.tunings.isEmpty ? "Standard" : "Tuned"
+        ModeCard(title: "Auto Ramp AI", summary: on ? "Running" : "\(tuned) · \(book.shoots.count) shoots", height: height) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(LinearGradient(colors: [.orange, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 7.7, style: .continuous))
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Auto Ramp AI")
     }
 }

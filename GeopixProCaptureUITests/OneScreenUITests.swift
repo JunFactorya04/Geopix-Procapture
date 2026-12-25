@@ -183,4 +183,30 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["EV"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ISO '")).count, 2)
     }
+
+    /// Every mode, Auto Ramp AI and the box's pages without scrolling.
+    @MainActor
+    func testControlFits() {
+        let app = launch("", "AUTO SHOOT")
+        for name in ["Auto Shoot", "Trigger", "Timelapse", "Trail Mode", "Multi Box", "Sleep & Wake", "Setting", "Update"] {
+            assertAboveTabBar(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch, in: app, name)
+        }
+        let ai = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Auto Ramp AI'")).firstMatch
+        assertAboveTabBar(ai, in: app, "Auto Ramp AI")
+        ai.tap()
+        XCTAssertTrue(app.sliders["Reaction"].waitForExistence(timeout: 8))
+    }
+
+    /// Learns from the demo's shoots, and the tuning is used with one tap.
+    @MainActor
+    func testAutoRampAIFitsAndLearns() {
+        let app = launch("_ramp", "TIMELAPSE")
+        let use = app.buttons["Use tuned"]
+        XCTAssertTrue(use.waitForExistence(timeout: 60))
+        assertAboveTabBar(use, in: app, "Use tuned")
+        let reset = app.buttons["Reset"]
+        XCTAssertFalse(reset.isEnabled)
+        use.tap()
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: reset)], timeout: 8)
+    }
 }
