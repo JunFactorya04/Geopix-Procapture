@@ -74,11 +74,10 @@ final class OneScreenUITests: XCTestCase {
         // simulator (26 of 288 measured; presses of 0.12 s: 0 of 48).
         bulb.coordinate(withNormalizedOffset: end).press(forDuration: 0.12)
         assertAboveTabBar(app.staticTexts["Settle Delay"], in: app, "Settle Delay")
-        XCTAssertFalse(app.buttons["Brighter"].exists)
+        XCTAssertFalse(app.buttons["EV"].exists)
         toggle.tap()
         XCTAssertTrue(app.staticTexts["Settle Delay"].waitForNonExistence(timeout: 8), "Bulb goes off")
-        let brighter = app.buttons["Brighter"]
-        assertAboveTabBar(brighter, in: app, "Brighter")
+        assertAboveTabBar(app.buttons["EV"], in: app, "EV")
         assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
         let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
         wait(for: [counted], timeout: 20)
@@ -93,7 +92,7 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(preset.waitForExistence(timeout: 15))
         for _ in 0..<3 where !preset.isHittable { app.buttons["Clouds 3 s"].swipeLeft() }
         preset.tap()
-        assertAboveTabBar(app.buttons["Brighter"], in: app, "Brighter")
+        assertAboveTabBar(app.buttons["EV"], in: app, "EV")
         assertAboveTabBar(app.staticTexts["Bulb Mode"], in: app, "Bulb Mode, ramp on")
         let stars = app.buttons["Star Focus"], ramp = app.buttons["Auto Ramp"]
         func wait(_ element: XCUIElement, _ value: String, _ time: TimeInterval) {
@@ -156,5 +155,63 @@ final class OneScreenUITests: XCTestCase {
         assertAboveTabBar(app.staticTexts["End Delay"], in: app, "End Delay")
         XCTAssertFalse(app.staticTexts["Min Signal"].exists)
         XCTAssertFalse(app.staticTexts["Half Press G1"].exists)
+    }
+
+    /// Off it is one row; on, the exposures make room for it. EV is chosen beside it.
+    @MainActor
+    func testTrailAutoRampFits() {
+        let app = launch("tl", "TRAIL MODE", "-demoCamera", "sony")
+        let toggle = app.buttons["Auto Ramp"]
+        assertAboveTabBar(app.staticTexts["End Delay"], in: app, "End Delay, ramp off")
+        settle(toggle)
+        toggle.press(forDuration: 0.12)
+        let ev = app.buttons["EV"]
+        XCTAssertTrue(ev.waitForExistence(timeout: 8))
+        settle(app.staticTexts["End Delay"])
+        assertAboveTabBar(app.staticTexts["End Delay"], in: app, "End Delay, ramp on")
+        let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
+        wait(for: [counted], timeout: 20)
+        ev.tap()
+        let choice = app.buttons["+0.7 EV"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 8))
+        settle(choice)
+        for value in ["+2.0 EV", "0 EV", "-2.0 EV"] { XCTAssertTrue(app.buttons[value].isHittable, value) }
+        choice.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == '+0.7'"), evaluatedWith: ev)], timeout: 8)
+    }
+
+    /// Two cameras: each has its own ISO.
+    @MainActor
+    func testMultiBoxRampsBothCameras() {
+        let app = launch("mb", "MULTI BOX", "-demoCamera", "two", "-demoRamp", "YES")
+        for _ in 0..<3 where !app.buttons["EV"].exists { app.swipeUp() }
+        XCTAssertTrue(app.buttons["EV"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ISO '")).count, 2)
+    }
+
+    /// Every mode, Auto Ramp AI and the box's pages without scrolling.
+    @MainActor
+    func testControlFits() {
+        let app = launch("", "AUTO SHOOT")
+        for name in ["Auto Shoot", "Trigger", "Timelapse", "Trail Mode", "Multi Box", "Sleep & Wake", "Setting", "Update"] {
+            assertAboveTabBar(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch, in: app, name)
+        }
+        let ai = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Auto Ramp AI'")).firstMatch
+        assertAboveTabBar(ai, in: app, "Auto Ramp AI")
+        ai.tap()
+        XCTAssertTrue(app.sliders["Reaction"].waitForExistence(timeout: 8))
+    }
+
+    /// Learns from the demo's shoots, and the tuning is used with one tap.
+    @MainActor
+    func testAutoRampAIFitsAndLearns() {
+        let app = launch("_ramp", "TIMELAPSE")
+        let use = app.buttons["Use tuned"]
+        XCTAssertTrue(use.waitForExistence(timeout: 60))
+        assertAboveTabBar(use, in: app, "Use tuned")
+        let reset = app.buttons["Reset"]
+        XCTAssertFalse(reset.isEnabled)
+        use.tap()
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: reset)], timeout: 8)
     }
 }

@@ -85,6 +85,7 @@ struct TrailCard: View {
 /// The sensor values are fixed (`ModeDefaults.trail`) and the outputs belong to Trigger.
 struct TrailSections: View {
     @Environment(BoxStore.self) private var store
+    @Environment(CameraRig.self) private var rig
     let section: BoxSection
 
     private static let pairs = [("tl.minb", "tl.maxb"), ("tl.rest", "tl.edly")]
@@ -98,10 +99,14 @@ struct TrailSections: View {
             if box.sensorOn {
                 Section { SensorChart(detectCm: box.cfg["tl.det"], compact: true).plainListRow() }
             }
-            Section { ExposureChart(exposures: Exposure.list(box.trail?.arr("h")), compact: true).plainListRow() }
+            // Auto Ramp takes its place, so the page still fits one screen.
+            if BulbRampCard.active(rig, "TRAIL MODE").isEmpty {
+                Section { ExposureChart(exposures: Exposure.list(box.trail?.arr("h")), compact: true).plainListRow() }
+            }
         } else {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
+        Section { BulbRampCard(mode: "TRAIL MODE").plainListRow() }
         Section {
             ForEach(["tl.single", "tl.int"], id: \.self) { key in
                 if let item = item(key) { SettingRow(item: item) }

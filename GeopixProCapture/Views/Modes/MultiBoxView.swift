@@ -62,6 +62,8 @@ struct MultiBoxSections: View {
             .plainListRow()
         }
 
+        Section { BulbRampCard(mode: "MULTI BOX").plainListRow() }
+
         let box = store.box
         if box.mode == "MULTI BOX" {
             let role = MultiRole(rawValue: box.multi?.int("role") ?? Int(box.cfg["mb.role"] ?? 0)) ?? .none

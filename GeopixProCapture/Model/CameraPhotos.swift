@@ -86,6 +86,7 @@ extension CameraModel {
             TimelapseLog.shared.take(data, name: name, from: self)
         }
         shotHint = nil
+        rawOnly = false
         if photos.count > Self.keptPhotos { photos.removeFirst(photos.count - Self.keptPhotos) }
     }
 

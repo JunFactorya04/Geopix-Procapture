@@ -822,6 +822,8 @@ final class CameraModel {
 
     /// Why the last shot did not show up for review (camera setting, RAW only …); nil when fine.
     var shotHint: String?
+    /// The last shot came without a JPEG, so nothing can be measured.
+    var rawOnly = false
     @ObservationIgnored private var shotWatch: Task<Void, Never>?
     static let shotWaitSeconds = 8.0
 
@@ -850,6 +852,7 @@ final class CameraModel {
 
     /// The camera sent a RAW file only: there is no JPEG to show.
     func receivedRawOnly() {
+        rawOnly = true
         CameraLog.add("Shot is RAW only: no preview")
         shotHint = "RAW shot: no preview here. Shoot RAW+JPEG and set PC Remote Function › RAW+J PC Save Img › JPEG Only."
     }
