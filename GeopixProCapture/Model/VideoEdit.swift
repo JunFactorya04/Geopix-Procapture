@@ -266,10 +266,23 @@ enum VideoTools {
 
     /// Loudness of a file from start to end in `count` steps, the loudest = 1. Empty without sound.
     static func levels(_ url: URL, count: Int) async -> [Float] {
+        let loud = await rms(url) { _ in count }
+        let top = max(loud.max() ?? 0, 1.0 / 32768)
+        return loud.map { Float($0 / top) }
+    }
+
+    /// Loudness in dB below the loudest possible, one value per tenth of a second.
+    static func loudness(_ url: URL) async -> [Double] {
+        await rms(url) { max(1, Int(($0 * 10).rounded(.up))) }.map { 20 * log10(max($0, 0.00001)) }
+    }
+
+    /// Loudness 0…1 in even steps, as many as `count` says for the length in seconds.
+    private static func rms(_ url: URL, steps: (Double) -> Int) async -> [Double] {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
               let seconds = try? await asset.load(.duration).seconds, seconds > 0,
               let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let count = steps(seconds)
         let rate = 8000.0
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
@@ -292,9 +305,33 @@ enum VideoTools {
             }
         }
         reader.cancelReading()
-        let loud = zip(sums, counts).map { $1 > 0 ? ($0 / $1).squareRoot() : 0 }
-        let top = max(loud.max() ?? 0, 1)
-        return loud.map { Float($0 / top) }
+        return zip(sums, counts).map { $1 > 0 ? ($0 / $1).squareRoot() / 32768 : 0 }
+    }
+
+    /// Writes the file; a cancelled or failed export leaves none.
+    @MainActor
+    static func run(_ session: AVAssetExportSession, to file: URL, progress: @escaping @MainActor (Double) -> Void) async throws {
+        let poll = Task { @MainActor in
+            while !Task.isCancelled {
+                progress(Double(session.progress))
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        await withTaskCancellationHandler {
+            await session.export()
+        } onCancel: {
+            session.cancelExport()
+        }
+        poll.cancel()
+        if session.status == .cancelled {
+            try? FileManager.default.removeItem(at: file)
+            throw CancellationError()
+        }
+        guard session.status == .completed else {
+            try? FileManager.default.removeItem(at: file)
+            throw session.error ?? EditError.export
+        }
+        progress(1)
     }
 
     static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 60000) }
@@ -337,27 +374,7 @@ extension MediaLibrary {
         session.audioTimePitchAlgorithm = .spectral
         let facts = (try? await asset.load(.metadata)) ?? []
         session.metadata = options.removeLocation ? AVMetadataItem.metadataItems(from: facts, filteredBy: .forSharing()) : facts
-        let poll = Task { @MainActor in
-            while !Task.isCancelled {
-                progress(Double(session.progress))
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-        }
-        await withTaskCancellationHandler {
-            await session.export()
-        } onCancel: {
-            session.cancelExport()
-        }
-        poll.cancel()
-        if session.status == .cancelled {
-            try? FileManager.default.removeItem(at: tmp)
-            throw CancellationError()
-        }
-        guard session.status == .completed else {
-            try? FileManager.default.removeItem(at: tmp)
-            throw session.error ?? EditError.export
-        }
-        progress(1)
+        try await VideoTools.run(session, to: tmp, progress: progress)
         return tmp
     }
 }

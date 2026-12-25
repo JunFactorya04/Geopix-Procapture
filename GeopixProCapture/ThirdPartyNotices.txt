@@ -243,6 +243,12 @@ and their product names are trademarks of their owners, who have not made, check
 these looks. The ΔE00 shown on a look is its author's figure from a simulation, not a
 measurement on a camera.
 
+---- Sound effects ----
+
+The 60 sound effects of Media › Video (whooshes, risers, impacts, glitches, pops) come from the
+OpenStar project (github.com/xiiisix/OpenStar), under the MIT License below.
+Copyright (c) 2026 OpenStar Contributors
+
 ---- MIT License ----
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

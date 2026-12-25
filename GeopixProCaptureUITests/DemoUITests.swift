@@ -312,6 +312,45 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Control"].waitForExistence(timeout: 5), "Back brings the tab bar back")
     }
 
+    /// Media › Video › Timeline: a transition, a template, sounds on the cuts, one piece in the clip editor, then the export.
+    func testTimelineOfSeveralClips() {
+        app.terminate()
+        app.launchArguments += ["-demoTimelineEdit", "Timeline"]
+        app.launch()
+        app.tabBars.buttons["Media"].tap()
+        let page = app.navigationBars.buttons["Video"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        page.tap()
+        let cut = app.buttons["Transition 1, Dissolve"]
+        XCTAssertTrue(cut.waitForExistence(timeout: 60), "the demo clip lies there in three pieces")
+        cut.tap()
+        app.buttons["Whip"].tap()
+        XCTAssertTrue(app.buttons["Transition 1, Whip"].waitForExistence(timeout: 5))
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(cut.waitForExistence(timeout: 5))
+        app.buttons["Volume"].tap()
+        XCTAssertTrue(app.buttons["Auto duck"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Detach"].isEnabled, "the demo clip has no sound")
+        app.buttons["Template"].tap()
+        let night = app.buttons["Template Night Drive"]
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        night.tap()
+        XCTAssertTrue(night.isSelected)
+        app.buttons["Sound"].tap()
+        app.buttons["Riser"].tap()
+        app.buttons["Riser 2"].tap()
+        app.buttons["Add at every cut"].tap()
+        XCTAssertTrue(app.staticTexts["2 × Riser 2"].waitForExistence(timeout: 5), "three pieces, two cuts")
+        app.buttons["Looks"].tap()
+        XCTAssertTrue(app.buttons["Original"].waitForExistence(timeout: 20), "one piece opens in the clip editor")
+        app.buttons["Timeline"].tap()
+        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Split"].isHittable && app.buttons["Export"].isHittable, "all on one screen")
+        app.buttons["Export"].tap()
+        app.buttons["Export now"].tap()
+        expectSavedToPhotos(within: 120, most: 300)
+    }
+
     /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.
     func testWiFiInboxStarts() {
         app.tabBars.buttons["Media"].tap()

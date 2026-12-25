@@ -13,6 +13,12 @@ struct MediaEditView: View {
     let openLog: (TimelapseSession) -> Void
     /// Picks photos in the library for a timelapse video.
     let makeVideo: () -> Void
+    /// Clips only: the page of the timeline that is open, nil = one clip at a time.
+    @State private var timeline: TimelinePage?
+    /// The piece of the timeline that is open in the clip editor.
+    @State private var piece: Piece?
+    private struct Piece: Equatable { let id: UUID; let tab: PhotoEditorView.Tab }
+    private let store = TimelineStore.shared
     private let library = MediaLibrary.shared
     @Environment(\.verticalSizeClass) private var verticalSize
 
@@ -27,13 +33,66 @@ struct MediaEditView: View {
     }
 
     var body: some View {
+        Group {
+            if kind == .video, let page = timeline { timelineView(page) } else { single }
+        }
+        .task {
+            guard kind == .video, timeline == nil else { return }
+            // Screenshots: -demoTimelineEdit Timeline|Template|Sound|Export opens the demo clip in three pieces.
+            if DemoMode.launched, let page = UserDefaults.standard.string(forKey: "demoTimelineEdit") { await demo(TimelinePage(rawValue: page) ?? .timeline) }
+            // Work goes on where it was left.
+            if !store.project.segments.isEmpty { timeline = timeline ?? .timeline }
+        }
+    }
+
+    @ViewBuilder private func timelineView(_ page: TimelinePage) -> some View {
+        if let piece, let clip = store.clip(piece.id) {
+            PhotoEditorView(shotID: clip.shot, tab: piece.tab, embedded: true, segment: piece.id) { page in
+                self.piece = nil
+                timeline = page
+            }
+            .id(piece.id)
+        } else {
+            TimelineEditor(page: Binding(get: { timeline ?? page }, set: { timeline = $0 }), library: library,
+                           edit: { piece = Piece(id: $0, tab: $1) }, close: { timeline = nil })
+        }
+    }
+
+    /// Opens the timeline; an empty one begins with the clip on the screen.
+    private func openTimeline(_ page: TimelinePage) {
+        Task {
+            if store.project.segments.isEmpty, let shot = pickShot(shots) {
+                let first = await TimelineStore.segments(of: [shot], in: library)
+                store.change { $0.insert(first, after: nil) }
+            }
+            timeline = page
+        }
+    }
+
+    private func demo(_ page: TimelinePage) async {
+        for _ in 0..<200 where shots.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+        guard store.project.segments.isEmpty, let shot = shots.first, let one = await TimelineStore.segments(of: [shot], in: library).first else { return }
+        store.change { p in
+            p.insert([one], after: nil)
+            p.split(nil, at: 0.7)
+            p.split(nil, at: 1.3)
+            p.segments[1].into = .init(kind: .dissolve, length: 0.3)
+            var over = one
+            over.id = UUID(); over.recipe.trimEnd = 0.6
+            p.addOverlay(over, at: 0.2)
+            p.addAtCuts("sfx_whoosh_01", title: "Whoosh 1", length: 0.45, peak: 0.4)
+        }
+        timeline = page
+    }
+
+    @ViewBuilder private var single: some View {
         let shots = shots
         let shot = pickShot(shots)
         VStack(spacing: 0) {
             // On its side the phone has no height to spare for the strip.
             if verticalSize != .compact, shot != nil || !logs.isEmpty { strip(shots, shot?.id) }
             if let shot {
-                PhotoEditorView(shotID: shot.id, tab: tab, embedded: true).id(shot.id)
+                PhotoEditorView(shotID: shot.id, tab: tab, embedded: true, openTimeline: kind == .video ? { openTimeline($0) } : nil).id(shot.id)
                     .onAppear { pick(shot.id) }
             } else {
                 empty.frame(maxHeight: .infinity)

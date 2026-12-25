@@ -65,6 +65,10 @@ struct PhotoEditorView: View {
     }
 
     let shotID: MediaShot.ID
+    /// A piece of the timeline instead of the clip in the library: its own edit is changed.
+    private let segment: UUID?
+    /// Clips: opens the timeline. Tools that work on the whole timeline are pages of it.
+    private let openTimeline: ((TimelinePage) -> Void)?
     private let embedded: Bool
     private let library: MediaLibrary
     private let looks = LookStore.shared
@@ -155,8 +159,11 @@ struct PhotoEditorView: View {
     @State private var choosingLogo = false
     @State private var pickedLogo: PhotosPickerItem?
 
-    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false, library: MediaLibrary = .shared) {
+    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false, segment: UUID? = nil, openTimeline: ((TimelinePage) -> Void)? = nil,
+         library: MediaLibrary = .shared) {
         self.library = library
+        self.segment = segment
+        self.openTimeline = openTimeline
         self.shotID = shotID
         self.embedded = embedded
         _tab = State(initialValue: tab)
@@ -166,6 +173,7 @@ struct PhotoEditorView: View {
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
     private var tabs: [Tab] {
+        if segment != nil { return [.looks, .effect, .adjust, .speed, .crop] }
         if isVideo { return [.looks, .effect, .adjust, .trim, .speed, .crop, .sound, .export] }
         return [.looks, .effect, .adjust, .color] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
     }
@@ -227,26 +235,24 @@ struct PhotoEditorView: View {
 
     private var toolRow: some View {
         HStack(spacing: 0) {
+            if let openTimeline {
+                ForEach(TimelinePage.allCases.filter { $0.leads && (segment != nil || $0 == .timeline) }) { p in
+                    ToolButton(p.rawValue, p.symbol, on: false) { openTimeline(p) }
+                }
+            }
             ForEach(tabs, id: \.self) { t in
                 let on = home(tab) == t
-                Button {
+                ToolButton(t.rawValue, t.symbol, on: on) {
                     withAnimation(.snappy) {
                         if on { panelOpen.toggle() } else { tab = t; panelOpen = true }
                     }
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: t.symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
-                        Text(t.rawValue).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.rawValue)
-                .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityHint(on ? (panelOpen ? "Hides the panel" : "Shows the panel") : "")
+            }
+            if let openTimeline, segment != nil {
+                ForEach(TimelinePage.allCases.filter { !$0.leads }) { p in
+                    ToolButton(p.rawValue, p.symbol, on: false) { openTimeline(p) }
+                }
             }
         }
         .padding(.horizontal, 6)
@@ -405,6 +411,7 @@ struct PhotoEditorView: View {
         keeping?.cancel()
         guard embedded, let last = kept, last != recipe else { return }
         kept = recipe
+        if let segment { TimelineStore.shared.setRecipe(recipe, for: segment); return }
         library.setEdit(recipe == initial && !hadEdit ? nil : recipe, for: shotID)
     }
 
@@ -568,7 +575,8 @@ struct PhotoEditorView: View {
                         Button { showGraph.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .accessibilityLabel("RGB histogram")
                     }
-                    exportButton
+                    // The timeline is written as a whole, from its own Export.
+                    if segment == nil { exportButton }
                     moreMenu
                 }
                 .buttonStyle(.bordered)
@@ -2177,9 +2185,10 @@ struct PhotoEditorView: View {
         guard let shot else { return }
         // Coming back to the tab runs this again: what is loaded stays, with its undo steps.
         if kept != nil, base != nil { return }
-        var r = shot.edit ?? PhotoRecipe()
+        let own = segment.flatMap { TimelineStore.shared.clip($0)?.recipe }
+        var r = own ?? shot.edit ?? PhotoRecipe()
         hadEdit = shot.edit != nil
-        if shot.edit == nil {
+        if shot.edit == nil, own == nil {
             r.useRaw = !shot.hasJPEG
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil {
                 r.look = UserDefaults.standard.string(forKey: "demoLook") ?? "Japan_Daylight"
@@ -2534,5 +2543,32 @@ struct TrimBar: View {
             .frame(width: handle)
             .overlay(Capsule().fill(.black.opacity(0.6)).frame(width: 3, height: 18))
             .contentShape(Rectangle().inset(by: -10))
+    }
+}
+
+/// One tool of the row under the picture.
+struct ToolButton: View {
+    let name: String, symbol: String
+    let on: Bool
+    let tap: () -> Void
+
+    init(_ name: String, _ symbol: String, on: Bool, tap: @escaping () -> Void) {
+        self.name = name; self.symbol = symbol; self.on = on; self.tap = tap
+    }
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
+                Text(name).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(on ? Color.accentColor : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
