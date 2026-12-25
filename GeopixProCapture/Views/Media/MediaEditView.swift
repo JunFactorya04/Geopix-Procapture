@@ -103,7 +103,6 @@ struct MediaEditView: View {
 private struct StripLogTile: View {
     let session: TimelapseSession
     @State private var image: UIImage?
-    @State private var length: String?
 
     var body: some View {
         Color(.tertiarySystemFill)
@@ -147,6 +146,7 @@ private struct StripTile: View {
     let shot: MediaShot
     let selected: Bool
     @State private var image: UIImage?
+    @State private var length: String?
 
     var body: some View {
         Color(.tertiarySystemFill)

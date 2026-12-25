@@ -239,13 +239,13 @@ struct SpeedPanel: View {
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
                     guard let ramp = clip.ramp else { return }
-                    let at = min(1, max(0, g.location.x / max(1, area.width)))
+                    let at = Double(min(1, max(0, g.location.x / max(1, area.width))))
                     if held == nil {
-                        held = ramp.indices.min { abs(ramp[$0].at - at) < abs(ramp[$1].at - at) }
+                        held = ramp.indices.min { (a: Int, b: Int) -> Bool in abs(ramp[a].at - at) < abs(ramp[b].at - at) }
                         picked = held ?? 1
                     }
                     guard let held, hypot(g.translation.width, g.translation.height) > 3 else { return }
-                    let up = min(1, max(0, 1 - g.location.y / max(1, area.height)))
+                    let up = Double(min(1, max(0, 1 - g.location.y / max(1, area.height))))
                     change.apply(true) { $0.movePoint(held, at: at, speed: pow(2, up * 5 - 2)) }
                 }
                 .onEnded { _ in held = nil; change.done() })
