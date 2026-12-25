@@ -344,7 +344,10 @@ struct PhotoEditorView: View {
             } else { render() }
         }
         .onChange(of: tab) { old, new in
-            guard isVideo else { return }
+            guard isVideo else {
+                if new == .skin { showFace() } else if old == .skin { leaveFace() }
+                return
+            }
             if new == .crop { openCrop() }
             // Trim shows the whole clip, the others what is kept of it.
             if new == .trim || old == .trim || old == .crop { refreshPlayer() }
@@ -384,6 +387,7 @@ struct PhotoEditorView: View {
         .sensoryFeedback(.selection, trigger: recipe)
         .onDisappear {
             previewTask?.cancel()
+            previewTask = nil
             baseTask?.cancel()
             exportJob?.cancel()
             followJob?.cancel()
@@ -545,10 +549,13 @@ struct PhotoEditorView: View {
                     .simultaneousGesture(MagnifyGesture()
                         .onChanged { g in
                             if pinch == 1, zoom == 1 { zoomAnchor = g.startAnchor }
+                            face = nil
                             pinch = min(5 / zoom, max(1 / zoom, g.magnification))
                         }
                         .onEnded { _ in zoom *= pinch; pinch = 1 })
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        if tab == .skin, zoom == 1, face == nil { showFace(); return }
+                        face = nil
                         withAnimation(.snappy) {
                             if zoom == 1 { zoomAnchor = .center }
                             zoom = zoom > 1 ? 1 : 2
@@ -557,6 +564,10 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self, of: \.size) {
+            stageSize = $0
+            if face != nil { fitFace() }
+        }
         .clipped()
         .contentShape(Rectangle())
         .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
@@ -717,6 +728,9 @@ struct PhotoEditorView: View {
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
     @State private var zoomAnchor = UnitPoint.center
+    @State private var stageSize = CGSize.zero
+    /// The face the picture is zoomed to; nil once the zoom is the person's own.
+    @State private var face: CGRect?
     @State private var channel = 0
     @State private var anchor: Int?
     @State private var wheel = "Midtone"
@@ -727,6 +741,7 @@ struct PhotoEditorView: View {
     @State private var reloadID = 0
     @State private var baseTask: Task<Void,Never>?
     @State private var previewTask: Task<Void,Never>?
+    @State private var frameTask: Task<Void, Never>?
     @State private var editingPro = false
     @State private var nativeTemperature = 5500.0
     @State private var nativeTint = 0.0
@@ -1755,6 +1770,31 @@ struct PhotoEditorView: View {
         recipe.depth = new
     }
 
+    /// Skin is judged up close: the largest face fills the stage, with the line of Before and after on it.
+    private func showFace() {
+        guard let photo = base else { return }
+        Task {
+            let found = await Task.detached(priority: .userInitiated) { SkinRenderer.mainFace(in: photo) }.value
+            guard tab == .skin, base === photo, let found else { return }
+            face = found
+            split = found.midX
+            withAnimation(.snappy) { fitFace() }
+        }
+    }
+
+    private func fitFace() {
+        guard let face, let base else { return }
+        let fit = FaceZoom(face: face, photo: base.extent.size, stage: stageSize)
+        zoom = fit.zoom
+        zoomAnchor = fit.anchor
+    }
+
+    private func leaveFace() {
+        guard face != nil else { return }
+        face = nil
+        withAnimation(.snappy) { zoom = 1 }
+    }
+
     private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
         var skin = recipe.skin ?? SkinEdit()
         edit(&skin)
@@ -2390,64 +2430,84 @@ struct PhotoEditorView: View {
             if isRaw { originalRAW = before }
         } else { before = originalRAW }
         render()
+        if tab == .skin { showFace() }
         await renderThumbs(fresh: true)
     }
 
-    /// Latest-wins: a render that finishes after a newer change is dropped.
+    /// Draws the photo again. One picture at a time, each with the newest settings and shown at once, so
+    /// it follows a finger that keeps moving; what changed meanwhile is drawn right after.
     private func render() {
         if isVideo {
             if tab == .crop { renderCrop() }
             refreshPlayer()
             return
         }
-        guard let base else { return }
         generation += 1
-        let g = generation
+        guard previewTask == nil else { return }
+        previewTask = Task {
+            var drawn: Int?
+            while !Task.isCancelled, drawn != generation {
+                drawn = generation
+                await renderOnce()
+            }
+            // Cancelled: the page has closed, and a newer one may be drawing.
+            if !Task.isCancelled { previewTask = nil }
+        }
+    }
+
+    private func renderOnce() async {
+        guard let base else { return }
         let r = recipe
         let mask = visibleMask
         let graph = showGraph && mask == nil
         let scale = shrink
-        previewTask?.cancel()
-        previewTask = Task {
-            try? await Task.sleep(for:.milliseconds(55))
-            guard !Task.isCancelled, g == generation else { return }
-            let cube = await looks.cube(for: r.look)
-            guard !Task.isCancelled, g == generation else { return }
-            let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
-                let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
-                let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
-                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
-                let cg = PhotoRenderer.cgImage(result)
-                let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
-                return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
-            }.value
-            guard !Task.isCancelled, g == generation, let output else { return }
-            if missing { note = "No subject detected. Reset Subject before exporting." }
-            if faceless, tab == .skin { note = "No face found" }
-            if let chart { stats = chart }
-            after = UIImage(cgImage:output)
+        let cube = await looks.cube(for: r.look)
+        let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
+            let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
+            let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
+            let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
+            let cg = PhotoRenderer.cgImage(result)
+            let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
+            return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
+        }.value
+        // Another photo or development was opened meanwhile.
+        guard !Task.isCancelled, base === self.base, let output else { return }
+        if missing { note = "No subject detected. Reset Subject before exporting." }
+        if faceless, tab == .skin { note = "No face found" }
+        if let chart { stats = chart }
+        after = UIImage(cgImage:output)
+    }
+
+    /// The preview with its frame and signature (same renderer as the export, at preview size). Like
+    /// `render`, one at a time.
+    private func renderFrame() {
+        frameGeneration += 1
+        guard frameTask == nil else { return }
+        frameTask = Task {
+            var drawn: Int?
+            while drawn != frameGeneration {
+                drawn = frameGeneration
+                await renderFrameOnce()
+            }
+            frameTask = nil
         }
     }
 
-    /// The preview with its frame and signature (same renderer as the export, at preview size).
-    private func renderFrame() {
-        guard !isVideo, options.frame.isActive, let cg = after?.cgImage else {
+    private func renderFrameOnce() async {
+        guard !isVideo, options.frame.isActive, let after, let cg = after.cgImage else {
             framed = nil
             return
         }
-        frameGeneration += 1
-        let g = frameGeneration
         let o = options.frame
         let info = signature
         let logo = logoImage?.cgImage
-        let shape = options.size.hasShape ? options.size.box(for: after?.size ?? .zero) : nil
-        Task {
-            let image = await Task.detached(priority: .userInitiated) {
-                FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))
-            }.value
-            guard g == frameGeneration else { return }
-            framed = image
-        }
+        let shape = options.size.hasShape ? options.size.box(for: after.size) : nil
+        let image = await Task.detached(priority: .userInitiated) {
+            FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))
+        }.value
+        // Taken off or another photo meanwhile: the next round shows that.
+        guard options.frame.isActive, self.after != nil else { return }
+        framed = image
     }
 
     /// Small pictures of this photo through the looks of the open group, each shown as soon as it is ready.
@@ -2471,8 +2531,11 @@ struct PhotoEditorView: View {
         }
         let still = !isVideo
         for (id, r) in items where !currentThumbs.contains(id) {
+            // The large picture goes first.
+            while previewTask != nil, run == thumbRun, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(40)) }
+            guard !Task.isCancelled, run == thumbRun else { return }
             let cube = await looks.cube(for: r.look)
-            let image = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
+            let image = await Task.detached(priority: .utility) { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
             guard !Task.isCancelled, run == thumbRun else { return }
             thumbs[id] = image
             currentThumbs.insert(id)
@@ -2520,6 +2583,26 @@ struct PhotoEditorView: View {
 extension EditControl {
     static func text(_ c: EditControl, _ r: PhotoRecipe) -> String {
         c == .strength && r.look == nil ? "No look" : c.text(r[keyPath: c.keyPath])
+    }
+}
+
+/// How far and from where a photo fitted into the stage is enlarged so that a face fills it.
+struct FaceZoom: Equatable {
+    var zoom: CGFloat = 1
+    var anchor = UnitPoint.center
+
+    /// `face`: 0…1 of the photo from its top left.
+    init(face: CGRect, photo: CGSize, stage: CGSize) {
+        guard photo.width > 0, photo.height > 0, stage.width > 0, stage.height > 0, face.width > 0, face.height > 0 else { return }
+        let shown = AVMakeRect(aspectRatio: photo, insideRect: CGRect(origin: .zero, size: stage))
+        // Beyond 4 the preview has no more detail to show.
+        let z = min(4, stage.width / (face.width * shown.width), stage.height / (face.height * shown.height))
+        guard z > 1.05 else { return }
+        zoom = z
+        // The place that stays still, chosen so that the middle of the face lands in the middle.
+        func still(_ middle: CGFloat) -> CGFloat { min(1, max(0, (z * middle - 0.5) / (z - 1))) }
+        anchor = UnitPoint(x: still((shown.minX + face.midX * shown.width) / stage.width),
+                           y: still((shown.minY + face.midY * shown.height) / stage.height))
     }
 }
 
