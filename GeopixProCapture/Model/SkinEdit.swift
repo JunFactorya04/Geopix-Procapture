@@ -5,7 +5,7 @@ struct SkinEdit: Codable, Hashable, Sendable {
     /// Evens out patches between the size of a pore and the shape of the face.
     var smooth = 0.0
     /// How much of the pores and fine lines stays while smoothing.
-    var texture = 80.0
+    var texture = 40.0
     /// Brings red and yellow patches to the colour of the skin around them.
     var tone = 0.0
     var spots = 0.0
@@ -17,6 +17,32 @@ struct SkinEdit: Codable, Hashable, Sendable {
 
     /// Nothing visible is set.
     var isIdle: Bool { [smooth, tone, spots, eyes, teeth].allSatisfy { $0 <= 0 } }
+
+    /// All tools at once, for one tap.
+    enum Preset: String, CaseIterable, Sendable {
+        case light = "Light", natural = "Natural", strong = "Strong"
+
+        var edit: SkinEdit {
+            switch self {
+            case .light: return SkinEdit(smooth: 55, texture: 50, tone: 35, spots: 60, eyes: 35, teeth: 20)
+            case .natural: return SkinEdit(smooth: 80, texture: 30, tone: 50, spots: 85, eyes: 55, teeth: 40)
+            case .strong: return SkinEdit(smooth: 100, texture: 10, tone: 70, spots: 100, eyes: 75, teeth: 60)
+            }
+        }
+    }
+
+    /// The preset these amounts are, whichever faces they are for.
+    var preset: Preset? {
+        var all = self
+        all.allFaces = true
+        return Preset.allCases.first { $0.edit == all }
+    }
+
+    mutating func set(_ preset: Preset?) {
+        let faces = allFaces
+        self = preset?.edit ?? SkinEdit()
+        allFaces = faces
+    }
 }
 
 /// One face cut out of the photo, about 320 pixels wide, and what each tool would change in it.
@@ -116,9 +142,9 @@ struct SkinMap: Sendable {
 
         // Smooth: a guided filter that only sees skin, so neither hair nor lips bleed in. Edges such
         // as the nose differ more than patches do and stay.
-        let r = max(2, Int(size * 0.045))
+        let r = max(2, Int(size * 0.05))
         smooth = mid.map { plane in
-            let low = Self.guided(plane, clean, w, h, r, 0.0016)
+            let low = Self.guided(plane, clean, w, h, r, 0.005)
             return (0..<n).map { (low[$0] - plane[$0]) * m[$0] }
         }
 

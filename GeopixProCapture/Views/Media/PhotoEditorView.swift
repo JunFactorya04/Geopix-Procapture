@@ -344,7 +344,10 @@ struct PhotoEditorView: View {
             } else { render() }
         }
         .onChange(of: tab) { old, new in
-            guard isVideo else { return }
+            guard isVideo else {
+                if new == .skin { showFace() } else if old == .skin { leaveFace() }
+                return
+            }
             if new == .crop { openCrop() }
             // Trim shows the whole clip, the others what is kept of it.
             if new == .trim || old == .trim || old == .crop { refreshPlayer() }
@@ -545,10 +548,13 @@ struct PhotoEditorView: View {
                     .simultaneousGesture(MagnifyGesture()
                         .onChanged { g in
                             if pinch == 1, zoom == 1 { zoomAnchor = g.startAnchor }
+                            face = nil
                             pinch = min(5 / zoom, max(1 / zoom, g.magnification))
                         }
                         .onEnded { _ in zoom *= pinch; pinch = 1 })
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        if tab == .skin, zoom == 1, face == nil { showFace(); return }
+                        face = nil
                         withAnimation(.snappy) {
                             if zoom == 1 { zoomAnchor = .center }
                             zoom = zoom > 1 ? 1 : 2
@@ -557,6 +563,10 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self, of: \.size) {
+            stageSize = $0
+            if face != nil { fitFace() }
+        }
         .clipped()
         .contentShape(Rectangle())
         .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
@@ -717,6 +727,9 @@ struct PhotoEditorView: View {
     @State private var zoom: CGFloat = 1
     @State private var pinch: CGFloat = 1
     @State private var zoomAnchor = UnitPoint.center
+    @State private var stageSize = CGSize.zero
+    /// The face the picture is zoomed to; nil once the zoom is the person's own.
+    @State private var face: CGRect?
     @State private var channel = 0
     @State private var anchor: Int?
     @State private var wheel = "Midtone"
@@ -1755,6 +1768,31 @@ struct PhotoEditorView: View {
         recipe.depth = new
     }
 
+    /// Skin is judged up close: the largest face fills the stage, with the line of Before and after on it.
+    private func showFace() {
+        guard let photo = base else { return }
+        Task {
+            let found = await Task.detached(priority: .userInitiated) { SkinRenderer.mainFace(in: photo) }.value
+            guard tab == .skin, base === photo, let found else { return }
+            face = found
+            split = found.midX
+            withAnimation(.snappy) { fitFace() }
+        }
+    }
+
+    private func fitFace() {
+        guard let face, let base else { return }
+        let fit = FaceZoom(face: face, photo: base.extent.size, stage: stageSize)
+        zoom = fit.zoom
+        zoomAnchor = fit.anchor
+    }
+
+    private func leaveFace() {
+        guard face != nil else { return }
+        face = nil
+        withAnimation(.snappy) { zoom = 1 }
+    }
+
     private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
         var skin = recipe.skin ?? SkinEdit()
         edit(&skin)
@@ -2390,6 +2428,7 @@ struct PhotoEditorView: View {
             if isRaw { originalRAW = before }
         } else { before = originalRAW }
         render()
+        if tab == .skin { showFace() }
         await renderThumbs(fresh: true)
     }
 
@@ -2520,6 +2559,26 @@ struct PhotoEditorView: View {
 extension EditControl {
     static func text(_ c: EditControl, _ r: PhotoRecipe) -> String {
         c == .strength && r.look == nil ? "No look" : c.text(r[keyPath: c.keyPath])
+    }
+}
+
+/// How far and from where a photo fitted into the stage is enlarged so that a face fills it.
+struct FaceZoom: Equatable {
+    var zoom: CGFloat = 1
+    var anchor = UnitPoint.center
+
+    /// `face`: 0…1 of the photo from its top left.
+    init(face: CGRect, photo: CGSize, stage: CGSize) {
+        guard photo.width > 0, photo.height > 0, stage.width > 0, stage.height > 0, face.width > 0, face.height > 0 else { return }
+        let shown = AVMakeRect(aspectRatio: photo, insideRect: CGRect(origin: .zero, size: stage))
+        // Beyond 4 the preview has no more detail to show.
+        let z = min(4, stage.width / (face.width * shown.width), stage.height / (face.height * shown.height))
+        guard z > 1.05 else { return }
+        zoom = z
+        // The place that stays still, chosen so that the middle of the face lands in the middle.
+        func still(_ middle: CGFloat) -> CGFloat { min(1, max(0, (z * middle - 0.5) / (z - 1))) }
+        anchor = UnitPoint(x: still((shown.minX + face.midX * shown.width) / stage.width),
+                           y: still((shown.minY + face.midY * shown.height) / stage.height))
     }
 }
 
