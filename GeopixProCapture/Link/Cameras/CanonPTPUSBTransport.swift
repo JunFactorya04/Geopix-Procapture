@@ -18,6 +18,8 @@ final class CanonPTPUSBTransport: CameraTransport {
     private var fetching = false
     private var nudgeRemainder = 0.0
     private var lastEvent = Date.distantPast
+    /// When the camera last told its time.
+    private var clockListed: ContinuousClock.Instant?
 
     init(usbDevice: PTPUSBClient, model: CameraModel) {
         self.model = model
@@ -64,6 +66,7 @@ final class CanonPTPUSBTransport: CameraTransport {
                 if Date().timeIntervalSince(lastEvent) > 0.4 {
                     await pollEvents()
                     if !newObjects.isEmpty { await fetchNewShots() }
+                    await CameraClock.tick(model, key: "canon usb \(name)", port: clockPort)
                 }
                 try? await Task.sleep(for: .milliseconds(30))
             }
@@ -92,6 +95,25 @@ final class CanonPTPUSBTransport: CameraTransport {
         model?.showJPEG(jpeg)
     }
 
+    // MARK: Clock
+
+    /// The digits only: over the cable the time zone stays as it is on the camera. The camera lists its
+    /// time once when the link opens and again after a change, so that one is moved on to now.
+    private var clockPort: ClockPort {
+        ClockPort(read: { [weak self] in
+            guard let self, let digits = self.values[CanonClock.digits], let at = self.clockListed else { return nil }
+            return ClockReading(wall: Date(timeIntervalSince1970: Double(digits) + (ContinuousClock.now - at).seconds), offset: nil)
+        }, write: { [weak self] time in
+            guard let self else { return false }
+            let digits = UInt32(time.wall.timeIntervalSince1970.rounded())
+            let r = try await self.client.transaction(EOSOp.setDevicePropValueEx, dataOut: EOS.propPayload(CanonClock.digits, digits), name: "SetClock")
+            guard r.ok else { return false }
+            self.values[CanonClock.digits] = nil
+            await self.pollEvents()
+            return true
+        }, takesZone: false)
+    }
+
     // MARK: Events
 
     private func pollEvents() async {
@@ -99,7 +121,9 @@ final class CanonPTPUSBTransport: CameraTransport {
         guard let r = try? await client.transaction(EOSOp.getEvent, name: "GetEvent", timeout: 5), r.ok else { return }
         for event in EOS.parseEvents(r.data) {
             switch event {
-            case .propValue(let code, let value): values[code] = value
+            case .propValue(let code, let value):
+                values[code] = value
+                if code == CanonClock.digits { clockListed = .now }
             case .propList(let code, let list): lists[code] = list
             case .objectAdded(let handle): newObjects.append(handle)
             }

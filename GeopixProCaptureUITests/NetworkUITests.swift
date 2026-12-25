@@ -30,6 +30,20 @@ final class NetworkUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Live View"].wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
+    /// Device shows the time to the second, the place, and that the camera's clock agrees.
+    @MainActor
+    func testDeviceShowsTheClock() {
+        let app = launch("-demoCamera", "sony")
+        let time = app.staticTexts["clock.time"]
+        XCTAssertTrue(time.waitForExistence(timeout: 15))
+        let before = time.label
+        XCTAssertNotNil(before.range(of: "^[0-9]{2}:[0-9]{2}:[0-9]{2}$", options: .regularExpression), before)
+        let turns = expectation(for: NSPredicate(format: "label != %@", before), evaluatedWith: time)
+        wait(for: [turns], timeout: 5)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Taipei, Taiwan'")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Clock synced'")).firstMatch.exists)
+    }
+
     @MainActor
     func testAnotherCameraWaitsForTheUser() {
         let app = launch("-demoCamera", "stranger", "-demoNetworkOpen", "YES")

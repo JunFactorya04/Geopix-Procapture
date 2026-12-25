@@ -187,6 +187,13 @@ final class CameraModel {
     var cameraInMovieMode: Bool?
     /// Digital zoom steps of the live picture.
     static let zoomLevels: [Double] = [1, 2, 5, 10]
+    /// The camera's own clock against the real time (see CameraClock.swift).
+    var clock: CameraClock.State = .unknown
+    /// Compared on this link already.
+    @ObservationIgnored var clockChecked = false
+    /// A timelapse or another long shoot runs: its photos must not jump in time.
+    @ObservationIgnored var shootRuns: () -> Bool = { false }
+    func clockHeld() -> Bool { recording || transfers > 0 || shootRuns() }
     var shots = 0
     var flash = false
     /// Latest live-view frame from a real camera (nil in demo).
@@ -363,6 +370,7 @@ final class CameraModel {
         transport = t
         cameraName = name
         identified = true
+        clock = .right
         connection = .connected
         focusPosition = DemoScene.foreground.depth
         if name.contains("Sony") {
@@ -562,6 +570,8 @@ final class CameraModel {
         }
         lastFrameAt = nil
         lastActivity = nil
+        clock = .unknown
+        clockChecked = false
         identified = false
         stranger = nil
         transport?.stop()

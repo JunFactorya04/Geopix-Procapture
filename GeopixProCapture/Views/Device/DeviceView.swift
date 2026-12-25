@@ -25,6 +25,7 @@ struct DeviceView: View {
                         .padding()
                         .card()
                 }
+                ClockCard()
                 ConnectionCard()
                 NetworkCard()
                 AppearanceCard()
