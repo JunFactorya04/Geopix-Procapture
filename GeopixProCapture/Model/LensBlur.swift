@@ -64,6 +64,34 @@ struct DepthMap: Sendable {
     }
 }
 
+/// What was measured in the last photos. An NSCache may drop any of them, also the newest one, and then
+/// everything is measured again at the next touch of a slider.
+final class RecentPhotos<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var kept: [(photo: CIImage, value: Value)] = []
+
+    init(limit: Int = 2) { self.limit = limit }
+
+    func value(of photo: CIImage, measure: () -> Value) -> Value {
+        lock.lock()
+        let hit = kept.first { $0.photo === photo }
+        lock.unlock()
+        if let hit { return hit.value }
+        let new = measure()
+        keep(new, of: photo)
+        return new
+    }
+
+    func keep(_ value: Value, of photo: CIImage) {
+        lock.lock()
+        defer { lock.unlock() }
+        kept.removeAll { $0.photo === photo }
+        kept.append((photo, value))
+        if kept.count > limit { kept.removeFirst() }
+    }
+}
+
 /// Depth Anything V2 Small (Apache License 2.0) on the iPhone's Neural Engine.
 enum DepthFinder {
     static let name = "DepthAnythingV2SmallF16"
@@ -115,22 +143,12 @@ enum DepthFinder {
 
     // MARK: Photos
 
-    private final class Box { let map: DepthMap?; init(_ m: DepthMap?) { map = m } }
-    private static let known: NSCache<CIImage, Box> = {
-        let store = NSCache<CIImage, Box>()
-        store.countLimit = 2
-        return store
-    }()
+    private static let known = RecentPhotos<DepthMap?>()
 
     /// The same photo is measured once.
-    static func map(of photo: CIImage) -> DepthMap? {
-        if let hit = known.object(forKey: photo) { return hit.map }
-        let map = find(in: photo)
-        known.setObject(Box(map), forKey: photo)
-        return map
-    }
+    static func map(of photo: CIImage) -> DepthMap? { known.value(of: photo) { find(in: photo) } }
     /// For tests: a photo with a depth that is given.
-    static func remember(_ map: DepthMap, of photo: CIImage) { known.setObject(Box(map), forKey: photo) }
+    static func remember(_ map: DepthMap, of photo: CIImage) { known.keep(map, of: photo) }
 }
 
 /// The depth of a playing clip: measured often enough for the eye, and steadied from picture to picture.
@@ -154,6 +172,15 @@ final class DepthStream: @unchecked Sendable {
 }
 
 enum LensBlurRenderer {
+    /// The depth over `rect`, along the edges of `picture` itself: the map is far coarser.
+    static func depth(_ map: DepthMap, along picture: CIImage, _ rect: CGRect) -> CIImage? {
+        guard let coarse = PhotoRenderer.numbers(map.values.flatMap { [$0, $0, $0, 1] }, map.width, map.height, over: CGRect(x: 0, y: 0, width: map.width, height: map.height)) else { return nil }
+        let fine = CIFilter(name: "CIEdgePreserveUpsampleFilter", parameters: [
+            kCIInputImageKey: picture, "inputSmallImage": coarse, "inputSpatialSigma": 3, "inputLumaSigma": 0.12,
+        ])?.outputImage?.cropped(to: rect)
+        return fine ?? coarse.transformed(by: CGAffineTransform(scaleX: rect.width / CGFloat(map.width), y: rect.height / CGFloat(map.height)))
+    }
+
     /// `focus` in pixels of `image`. `long`: pixels of the copy the blur is made on.
     static func apply(_ blur: LensBlur, _ map: DepthMap, focus: CGPoint, to image: CIImage, long: CGFloat) -> CIImage {
         let rect = image.extent
@@ -163,12 +190,7 @@ enum LensBlurRenderer {
         let small = LightRenderer.Small(rect: rect, scale: min(1, long / max(rect.width, rect.height)))
         let picture = small.shrink(image)
         let wide = small.rect
-        guard let coarse = PhotoRenderer.numbers(map.values.flatMap { [$0, $0, $0, 1] }, map.width, map.height, over: CGRect(x: 0, y: 0, width: map.width, height: map.height)) else { return image }
-        // Along the edges of the picture itself: the depth is far coarser.
-        let fine = CIFilter(name: "CIEdgePreserveUpsampleFilter", parameters: [
-            kCIInputImageKey: picture, "inputSmallImage": coarse, "inputSpatialSigma": 3, "inputLumaSigma": 0.12,
-        ])?.outputImage?.cropped(to: wide)
-        let depth = fine ?? coarse.transformed(by: CGAffineTransform(scaleX: wide.width / CGFloat(map.width), y: wide.height / CGFloat(map.height)))
+        guard let depth = Self.depth(map, along: picture, wide) else { return image }
         let sharp = map.near((focus.x - rect.minX) / rect.width, (rect.maxY - focus.y) / rect.height)
         let level = CIImage(color: CIColor(red: sharp, green: sharp, blue: sharp, alpha: 1, colorSpace: linear) ?? CIColor(red: sharp, green: sharp, blue: sharp)).cropped(to: wide)
         let away = depth.applyingFilter("CIColorAbsoluteDifference", parameters: ["inputImage2": level])
