@@ -1,5 +1,5 @@
-import CoreGraphics
 import CoreImage
+import UIKit
 
 /// Old film and tape, and things that float through the picture. Everything comes from the second of the
 /// clip alone, so the preview, the export and a clip played twice show the same.

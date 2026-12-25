@@ -1705,9 +1705,18 @@ struct PhotoEditorView: View {
     }
 
     /// What the ring on the picture stands for.
-    private var mark: (at: (Double) -> (spot: LightEffect.Spot, strength: Double)?, follows: Bool, name: String)? {
-        if blurOpen { return recipe.blur.map { b in ({ (b.focus(at: $0), 1) }, b.track != nil, "Focus") } }
-        return recipe.lights[lightKind].map { l in ({ l.light(at: $0) }, l.track != nil, "Light") }
+    private struct Mark {
+        let at: (Double) -> (spot: LightEffect.Spot, strength: Double)?
+        let follows: Bool
+        let name: String
+    }
+    private var mark: Mark? {
+        if blurOpen {
+            guard let blur = recipe.blur else { return nil }
+            return Mark(at: { time in (spot: blur.focus(at: time), strength: 1) }, follows: blur.track != nil, name: "Focus")
+        }
+        guard let light = recipe.lights[lightKind] else { return nil }
+        return Mark(at: { time in light.light(at: time) }, follows: light.track != nil, name: "Light")
     }
 
     private func changeBlur(_ live: Bool, _ edit: (inout LensBlur?) -> Void) {
@@ -1769,7 +1778,7 @@ struct PhotoEditorView: View {
         let kind = lightKind
         let blur = blurOpen
         if (blur ? recipe.blur?.track : recipe.lights[kind]?.track) != nil {
-            commit { if blur { $0.blur?.track = nil } else { $0.lights[kind]?.track = nil } }
+            if blur { commit { $0.blur?.track = nil } } else { commit { $0.lights[kind]?.track = nil } }
             return
         }
         guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
@@ -1786,7 +1795,7 @@ struct PhotoEditorView: View {
                     Task { @MainActor in if following != nil { following = min(1, max(following ?? 0, share)) } }
                 }
                 try Task.checkCancellation()
-                commit { if blur { $0.blur?.track = track } else { $0.lights[kind]?.track = track } }
+                if blur { commit { $0.blur?.track = track } } else { commit { $0.lights[kind]?.track = track } }
             } catch {
                 if !(error is CancellationError), !Task.isCancelled { note = error.localizedDescription }
             }
