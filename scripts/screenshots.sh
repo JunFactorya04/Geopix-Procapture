@@ -128,4 +128,11 @@ shot 49_media_video_speed     light media ""   "AUTO SHOOT" -demoMediaEdit YES -
 shot 49b_media_video_crop     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Crop
 shot 49c_media_video_sound    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Sound
 shot 49d_media_video_trim     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Trim
+# Effect: each light on the demo photo, two on the demo clip.
+n=0
+for light in "Black Mist" "Light Mist" Anamorphic Rays Star Leak; do
+  n=$((n + 1))
+  shot "50_${n}_effect_photo"  light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoLight "$light"
+done
+shot 50_7_effect_clip         dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoEditor Effect -demoLight "Black Mist,Anamorphic"
 shot 42_media_inbox_steps    dark  media ""   "AUTO SHOOT" -demoInbox YES -demoMediaImport YES -demoInboxSteps YES

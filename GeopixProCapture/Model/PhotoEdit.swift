@@ -119,6 +119,7 @@ extension PhotoRecipe {
         r.trimStart = nil
         r.trimEnd = nil
         r.clip = nil
+        r.dropTracks()
         r.regions = [:]
         return r
     }
@@ -178,11 +179,13 @@ struct PhotoRecipe: Codable, Hashable {
     /// Video only: the part of the clip to keep, in seconds (nil = from the start / to the end).
     var trimStart: Double?
     var trimEnd: Double?
+    /// Mist, streaks, rays and leaks (Effect tab), for photos and clips.
+    var lights: [LightEffect] = []
     /// Video only: speed, framing and sound.
     var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -192,7 +195,7 @@ struct PhotoRecipe: Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case develop, regions
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights
     }
 
     init(from decoder: Decoder) throws {
@@ -226,6 +229,12 @@ struct PhotoRecipe: Codable, Hashable {
         trimStart = try c.decodeIfPresent(Double.self, forKey: .trimStart)
         trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEnd)
         clip = try c.decodeIfPresent(ClipEdit.self, forKey: .clip)
+        lights = try c.decodeIfPresent([LightEffect].self, forKey: .lights) ?? []
+    }
+
+    /// What a light follows belongs to its own clip; elsewhere the light stands still.
+    mutating func dropTracks() {
+        for i in lights.indices { lights[i].track = nil }
     }
 
     /// Same adjustments, ignoring which file it is developed from and how a clip is cut.
@@ -638,6 +647,7 @@ final class LookStore {
         r.trimStart = nil
         r.trimEnd = nil
         r.clip = nil
+        r.dropTracks()
         let entry = UserLook(name: name, recipe: r)
         user.append(entry)
         save()
@@ -1023,7 +1033,7 @@ enum PhotoRenderer {
 
     /// `shrink`: size of `input` against the full-size photo, so that a preview sharpens like the export.
     static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?, photo: Bool = true, overlay: PhotoRegion? = nil,
-                      shrink: CGFloat = 1) -> CIImage {
+                      shrink: CGFloat = 1, moment: LightMoment = LightMoment()) -> CIImage {
         var image = input
         if r.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: r.exposure])
@@ -1055,6 +1065,8 @@ enum PhotoRenderer {
             ])
         }
         if photo && r.hasDetail { image = detail(r, image, shrink: shrink) }
+        // Light of the scene and the lens, so before the colours of the look.
+        if !r.lights.isEmpty { image = LightRenderer.apply(r.lights, to: image, moment: moment) }
         if let mix = r.mix, !mix.isNeutral {
             let c = ColorMix.cube(for: mix)
             image = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [

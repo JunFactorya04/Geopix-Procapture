@@ -14,6 +14,7 @@ struct MediaEditView: View {
     /// Picks photos in the library for a timelapse video.
     let makeVideo: () -> Void
     private let library = MediaLibrary.shared
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     private var lastKey: String { kind == .photo ? "media.edit.last" : "media.edit.lastClip" }
     private var shots: [MediaShot] { library.shots.filter { $0.isVideo == (kind == .video) } }
@@ -29,7 +30,8 @@ struct MediaEditView: View {
         let shots = shots
         let shot = pickShot(shots)
         VStack(spacing: 0) {
-            if shot != nil || !logs.isEmpty { strip(shots, shot?.id) }
+            // On its side the phone has no height to spare for the strip.
+            if verticalSize != .compact, shot != nil || !logs.isEmpty { strip(shots, shot?.id) }
             if let shot {
                 PhotoEditorView(shotID: shot.id, tab: tab, embedded: true).id(shot.id)
                     .onAppear { pick(shot.id) }

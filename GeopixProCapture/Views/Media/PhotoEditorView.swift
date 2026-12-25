@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// Cancel or Done: every change is kept as it is made, and Undo sits on the picture.
 struct PhotoEditorView: View {
     enum Tab: String, CaseIterable {
-        case looks = "Looks", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
+        case looks = "Looks", effect = "Effect", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
         case frame = "Frame", trim = "Trim", speed = "Speed", crop = "Crop", sound = "Sound", export = "Export"
         /// Tools only a clip has.
         static let clipOnly: [Tab] = [.trim, .speed, .crop, .sound]
@@ -21,6 +21,7 @@ struct PhotoEditorView: View {
         var symbol: String {
             switch self {
             case .looks: return "camera.filters"
+            case .effect: return "sparkles"
             case .adjust: return "slider.horizontal.3"
             case .color: return "paintpalette"
             case .curve: return "point.topleft.down.to.point.bottomright.curvepath"
@@ -34,6 +35,15 @@ struct PhotoEditorView: View {
             case .sound: return "music.note"
             case .export: return "square.and.arrow.up"
             }
+        }
+    }
+
+    /// Tools that share one button of the row: Curve and Grade sit in Color; for a clip Color sits in Adjust.
+    private func home(_ t: Tab) -> Tab {
+        switch t {
+        case .curve, .grade: return .color
+        case .color: return isVideo ? .adjust : .color
+        default: return t
         }
     }
 
@@ -59,6 +69,7 @@ struct PhotoEditorView: View {
     private let library: MediaLibrary
     private let looks = LookStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     @State private var tab: Tab
     @State private var recipe = PhotoRecipe()
@@ -120,6 +131,10 @@ struct PhotoEditorView: View {
     /// Framing and sound the player has now.
     @State private var playedFraming: [Double] = []
     @State private var playedSound: [Double] = []
+    @State private var lightKind = LightEffect.Kind.blackMist
+    @State private var lightThumbs: [LightEffect.Kind: UIImage] = [:]
+    @State private var following: Double?
+    @State private var followJob: Task<Void, Never>?
     @State private var cropImage: UIImage?
     @State private var cropFrame: CIImage?
     @State private var cropJob: Task<Void, Never>?
@@ -151,26 +166,52 @@ struct PhotoEditorView: View {
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
     private var tabs: [Tab] {
-        if isVideo { return [.looks, .adjust, .color, .trim, .speed, .crop, .sound, .export] }
-        return [.looks, .adjust, .color, .curve, .grade] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
+        if isVideo { return [.looks, .effect, .adjust, .trim, .speed, .crop, .sound, .export] }
+        return [.looks, .effect, .adjust, .color] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
     }
     /// Tools that work on the picture itself: shown without its frame.
-    private var finePicture: Bool { [.curve, .grade, .raw, .mask].contains(tab) }
-    private var panelHeight: CGFloat { panelOpen ? (tab == .looks ? 186 : 236) : 0 }
+    private var finePicture: Bool { [.effect, .curve, .grade, .raw, .mask].contains(tab) }
+    private var panelHeight: CGFloat { panelOpen || sideways ? openHeight : 0 }
+    private var openHeight: CGFloat {
+        switch tab {
+        case .looks: return 186
+        // One row more: the switch between the pages.
+        case .color, .curve, .grade: return 278
+        default: return 236
+        }
+    }
+    /// The phone lies on its side: tools beside the picture instead of under it.
+    private var sideways: Bool { verticalSize == .compact }
 
     /// The screen itself; `body` adds what reacts to changes. In one expression the compiler gives up.
     private var screen: some View {
         VStack(spacing: 0) {
             if !embedded { topBar }
-            stage
-            if isVideo { playBar }
-            toolRow
-            panel
-                .frame(height: panelHeight, alignment: .top)
-                .clipped()
-                .opacity(panelOpen ? 1 : 0)
-                .allowsHitTesting(panelOpen)
-                .accessibilityHidden(!panelOpen)
+            if sideways {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        stage
+                        if isVideo { playBar }
+                    }
+                    VStack(spacing: 0) {
+                        toolRow
+                        // Only a small iPhone is too low for the tallest panel.
+                        ScrollView { panel.frame(height: panelHeight, alignment: .top) }
+                            .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(width: 370)
+                }
+            } else {
+                stage
+                if isVideo { playBar }
+                toolRow
+                panel
+                    .frame(height: panelHeight, alignment: .top)
+                    .clipped()
+                    .opacity(panelOpen ? 1 : 0)
+                    .allowsHitTesting(panelOpen)
+                    .accessibilityHidden(!panelOpen)
+            }
         }
         .background(Color(.systemGroupedBackground))
         .toolbar { if embedded { embeddedTools } }
@@ -187,7 +228,7 @@ struct PhotoEditorView: View {
     private var toolRow: some View {
         HStack(spacing: 0) {
             ForEach(tabs, id: \.self) { t in
-                let on = tab == t
+                let on = home(tab) == t
                 Button {
                     withAnimation(.snappy) {
                         if on { panelOpen.toggle() } else { tab = t; panelOpen = true }
@@ -216,10 +257,14 @@ struct PhotoEditorView: View {
     private var panel: some View {
         switch tab {
         case .looks: looksPanel
+        case .effect:
+            EffectPanel(lights: recipe.lights, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo, following: following,
+                        change: lightChange, follow: follow)
+                .task(id: small == nil) { await renderLightThumbs() }
         case .adjust: adjustPanel
-        case .color: colorPanel
-        case .curve: card { curvePanel }
-        case .grade: card { wheels }
+        case .color: VStack(spacing: 6) { colorPages; colorPanel }
+        case .curve: VStack(spacing: 6) { colorPages; card { curvePanel } }
+        case .grade: VStack(spacing: 6) { colorPages; card { wheels } }
         case .raw: card { rawPanel }
         case .mask: card { maskPanel }
         case .trim: trimPanel
@@ -231,6 +276,22 @@ struct PhotoEditorView: View {
         case .frame: framePanel
         case .export: if isVideo { videoExportPanel } else { exportPanel }
         }
+    }
+
+    /// The pages of Color; for a clip the way back to the other settings.
+    private var colorPages: some View {
+        Picker("Color page", selection: $tab) {
+            if isVideo {
+                Text("Basic").tag(Tab.adjust)
+                Text("Color").tag(Tab.color)
+            } else {
+                Text("Mixer").tag(Tab.color)
+                Text("Curve").tag(Tab.curve)
+                Text("Grade").tag(Tab.grade)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -315,6 +376,7 @@ struct PhotoEditorView: View {
             previewTask?.cancel()
             baseTask?.cancel()
             exportJob?.cancel()
+            followJob?.cancel()
             clipPlayer.pause()
             keep()
         }
@@ -422,6 +484,12 @@ struct PhotoEditorView: View {
                         }
                     }
                     .accessibilityLabel("Clip")
+                    .overlay {
+                        if tab == .effect, let light = recipe.lights[lightKind] {
+                            LightMarker(light: light, size: shownClip, place: clipPlace, clip: clipPlayer, map: timeline?.map,
+                                        move: moveLight, done: lightChange.done)
+                        }
+                    }
             } else if !finePicture, options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
@@ -448,6 +516,11 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if !isVideo, tab == .effect, let after, let light = recipe.lights[lightKind] {
+                LightMarker(light: light, size: after.size, move: moveLight, done: lightChange.done)
+            }
+        }
     }
 
     private var stage: some View {
@@ -1152,7 +1225,7 @@ struct PhotoEditorView: View {
                         .contentTransition(.numericText())
                 }
                 .frame(width: 88, alignment: .leading)
-                if isVideo { Spacer() } else {
+                if isVideo { colorPages } else {
                     Picker("Settings", selection: $adjustPage) {
                         ForEach(AdjustPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
@@ -1595,6 +1668,90 @@ struct PhotoEditorView: View {
 
     // MARK: Loading and rendering
 
+    // MARK: Effect
+
+    private var lightChange: LightChange {
+        LightChange(apply: { live, edit in
+            var lights = recipe.lights
+            edit(&lights)
+            guard lights != recipe.lights else { return }
+            if live {
+                if !dragging { push(); dragging = true }
+                recipe.lights = lights
+            } else {
+                commit { $0.lights = lights }
+            }
+        }, done: { dragging = false })
+    }
+
+    /// Moving a light by hand ends what it followed.
+    private func moveLight(_ spot: LightEffect.Spot) {
+        followJob?.cancel()
+        lightChange.apply(true) { l in
+            l[lightKind]?.spot = spot
+            l[lightKind]?.track = nil
+        }
+    }
+
+    /// The clip as shown, and from its untouched picture (0…1, top left) to that.
+    private var shownClip: CGSize {
+        let size = clipEdit.outputSize(info.size.width, info.size.height, long: 1920, short: 1080)
+        return CGSize(width: size.width, height: size.height)
+    }
+    private var clipPlace: CGAffineTransform {
+        let out = shownClip
+        guard out.width > 0, out.height > 0 else { return .identity }
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 1)
+        return flip.concatenating(CGAffineTransform(scaleX: info.size.width, y: info.size.height))
+            .concatenating(ClipFraming.transform(from: CGRect(origin: .zero, size: info.size), clip: recipe.clip, into: out))
+            .concatenating(CGAffineTransform(scaleX: 1 / out.width, y: 1 / out.height))
+            .concatenating(flip)
+    }
+
+    /// Follows what is under the light from the frame the player stands on; tapped again, stops.
+    private func follow() {
+        if following != nil { followJob?.cancel(); return }
+        let kind = lightKind
+        if recipe.lights[kind]?.track != nil {
+            commit { $0.lights[kind]?.track = nil }
+            return
+        }
+        guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
+        clipPlayer.pause()
+        let at = timeline.map.source(at: clipPlayer.position)
+        guard let spot = recipe.lights[kind]?.light(at: at)?.spot else { return }
+        let asset = AVURLAsset(url: library.url(of: file)), info = info
+        let range = (recipe.trimStart ?? 0)...max(recipe.trimEnd ?? info.duration, (recipe.trimStart ?? 0) + 0.1)
+        following = 0
+        followJob = Task {
+            defer { following = nil }
+            do {
+                let track = try await ObjectTracker.follow(asset, info: info, spot: spot, at: at, in: range) { share in
+                    Task { @MainActor in if following != nil { following = min(1, max(following ?? 0, share)) } }
+                }
+                try Task.checkCancellation()
+                commit { $0.lights[kind]?.track = track }
+            } catch {
+                if !(error is CancellationError), !Task.isCancelled { note = error.localizedDescription }
+            }
+        }
+    }
+
+    /// The photo or the clip's first frame through each effect.
+    private func renderLightThumbs() async {
+        guard let small else { return }
+        for kind in LightEffect.Kind.allCases {
+            let image = await Task.detached(priority: .utility) { () -> UIImage? in
+                var light = LightEffect(kind)
+                light.amount = 80
+                if kind.takesPoint { light.spot = .start }
+                return PhotoRenderer.cgImage(LightRenderer.apply([light], to: small)).map(UIImage.init(cgImage:))
+            }.value
+            guard !Task.isCancelled else { return }
+            lightThumbs[kind] = image
+        }
+    }
+
     // MARK: Color (8 bands × hue / saturation / luminance, same ring)
 
     private var mono: Bool { recipe.mix?.gray != nil }
@@ -1999,6 +2156,7 @@ struct PhotoEditorView: View {
         let r = recipe
         var clip = clipEdit
         clip.crop = CropBox()
+        let at = timeline?.map.source(at: clipPlayer.position) ?? 0
         cropJob?.cancel()
         cropJob = Task {
             let cube = await looks.cube(for: r.look)
@@ -2006,8 +2164,10 @@ struct PhotoEditorView: View {
             let shown = clip
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 let size = shown.turned(frame.extent.width, frame.extent.height)
-                let placed = ClipFraming.place(frame, clip: shown, into: CGSize(width: size.width, height: size.height)).image
-                return PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: placed, cube: cube, photo: false)).map(UIImage.init(cgImage:))
+                let out = CGSize(width: size.width, height: size.height)
+                let placed = ClipFraming.place(frame, clip: shown, into: out).image
+                let moment = LightMoment(time: at, from: frame.extent, clip: shown, into: out)
+                return PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: placed, cube: cube, photo: false, moment: moment)).map(UIImage.init(cgImage:))
             }.value
             if !Task.isCancelled, let image { cropImage = image }
         }
@@ -2034,6 +2194,16 @@ struct PhotoEditorView: View {
                     band = .orange
                     part = .saturation
                 }
+            }
+        }
+        // Screenshots: -demoLight "Black Mist,Anamorphic" puts these on, the last one open.
+        if DemoMode.launched, let names = UserDefaults.standard.string(forKey: "demoLight") {
+            for kind in names.split(separator: ",").compactMap({ LightEffect.Kind(rawValue: String($0)) }) {
+                var light = LightEffect(kind)
+                light.amount = 70
+                if kind.takesPoint { light.spot = .start }
+                r.lights[kind] = light
+                lightKind = kind
             }
         }
         initial = r

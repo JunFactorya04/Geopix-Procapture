@@ -64,9 +64,18 @@ enum ClipFraming {
     /// Turns, mirrors, straightens and crops `image` into a picture of `size` at the origin, sampled once.
     /// `scale` = pixels of the result per pixel of the clip, at most 1.
     static func place(_ image: CIImage, clip: ClipEdit?, into size: CGSize) -> (image: CIImage, scale: CGFloat) {
-        let clip = clip ?? ClipEdit()
         let from = image.extent
         guard from.width > 0, from.height > 0, !from.isInfinite else { return (image, 1) }
+        let t = transform(from: from, clip: clip, into: size)
+        let rect = CGRect(origin: .zero, size: size)
+        if t.isIdentity, from == rect { return (image, 1) }
+        let turned = (clip ?? ClipEdit()).turned(from.width, from.height)
+        return (image.clampedToExtent().transformed(by: t).cropped(to: rect), min(1, size.width / (turned.width * (clip?.crop.w ?? 1))))
+    }
+
+    /// From the untouched picture to the framed one.
+    static func transform(from: CGRect, clip: ClipEdit?, into size: CGSize) -> CGAffineTransform {
+        let clip = clip ?? ClipEdit()
         var w = from.width, h = from.height
         var t = CGAffineTransform(translationX: -from.minX, y: -from.minY)
         // Core Image counts y upwards: clockwise sends (x, y) to (y, width − x).
@@ -85,11 +94,8 @@ enum ClipFraming {
         }
         let c = clip.crop
         let sx = size.width / (w * c.w), sy = size.height / (h * c.h)
-        t = t.concatenating(CGAffineTransform(translationX: -w * c.x, y: -h * (1 - c.y - c.h)))
+        return t.concatenating(CGAffineTransform(translationX: -w * c.x, y: -h * (1 - c.y - c.h)))
             .concatenating(CGAffineTransform(scaleX: sx, y: sy))
-        let rect = CGRect(origin: .zero, size: size)
-        if t.isIdentity, from == rect { return (image, 1) }
-        return (image.clampedToExtent().transformed(by: t).cropped(to: rect), min(1, sx))
     }
 }
 
@@ -212,13 +218,16 @@ enum VideoTools {
     /// Draws each frame through the recipe in `box` (read at every frame): framing first, then colours.
     static func composition(_ timeline: ClipTimeline, box: RecipeBox, clip: ClipEdit?, size: VideoExportOptions.Size) async throws -> AVVideoComposition {
         let info = timeline.info
+        let map = timeline.map
         let limit = size.limit
         let out = (clip ?? ClipEdit()).outputSize(info.size.width, info.size.height, long: limit.long, short: limit.short)
         let target = CGSize(width: out.width, height: out.height)
         let made = try await AVVideoComposition.videoComposition(with: timeline.composition, applyingCIFiltersWithHandler: { request in
             let (r, cube) = box.get()
             let placed = ClipFraming.place(request.sourceImage, clip: r.clip, into: target)
-            request.finish(with: PhotoRenderer.apply(r, to: placed.image, cube: cube, photo: false, shrink: placed.scale),
+            let moment = r.lights.isEmpty ? LightMoment()
+                : LightMoment(time: map.source(at: request.compositionTime.seconds), from: request.sourceImage.extent, clip: r.clip, into: target)
+            request.finish(with: PhotoRenderer.apply(r, to: placed.image, cube: cube, photo: false, shrink: placed.scale, moment: moment),
                            context: PhotoRenderer.context)
         })
         guard let composition = made.mutableCopy() as? AVMutableVideoComposition else { throw EditError.export }

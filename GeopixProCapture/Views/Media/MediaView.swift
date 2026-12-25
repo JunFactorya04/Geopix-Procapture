@@ -9,7 +9,7 @@ struct MediaView: View {
     private let library = MediaLibrary.shared
     enum Page: String, CaseIterable { case library = "Library", photo = "Photo", video = "Video" }
 
-    @State private var page = UserDefaults.standard.bool(forKey: "demoMediaEdit") ? (demoTab.map(PhotoEditorView.Tab.clipOnly.contains) == true ? Page.video : .photo) : .library
+    @State private var page = startPage
     @State private var editingPhoto: MediaShot.ID?
     @State private var editingClip: MediaShot.ID?
     @State private var filter = Filter.all
@@ -84,6 +84,14 @@ struct MediaView: View {
         }
         // Editing gets the room of the tab bar; Back returns to the library and brings it back.
         .toolbar(page == .library ? .automatic : .hidden, for: .tabBar)
+        // Photo and Video turn with the phone, unless its rotation is locked.
+        .onChange(of: page, initial: true) { _, page in turn(page != .library) }
+        .onDisappear { turn(false) }
+    }
+
+    private func turn(_ free: Bool) {
+        let mask: UIInterfaceOrientationMask = free ? .allButUpsideDown : .portrait
+        if OrientationLock.mask != mask, !OrientationLock.reviewOpen { OrientationLock.set(mask) }
     }
 
     private var backTool: some ToolbarContent {
@@ -176,6 +184,13 @@ struct MediaView: View {
                     }
             }
         }
+    }
+
+    /// Screenshots: -demoMediaEdit YES opens an editor, -demoMediaPage video that of the clips.
+    private static var startPage: Page {
+        guard UserDefaults.standard.bool(forKey: "demoMediaEdit") else { return .library }
+        let clip = demoTab.map(PhotoEditorView.Tab.clipOnly.contains) == true || UserDefaults.standard.string(forKey: "demoMediaPage") == "video"
+        return clip ? .video : .photo
     }
 
     /// Screenshots: which panel -demoMediaEdit opens on.

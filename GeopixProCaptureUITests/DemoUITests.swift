@@ -174,6 +174,19 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].isEnabled)
         app.buttons["Export to Photos"].tap()
         expectSavedToPhotos(within: 30)
+        app.buttons["Effect"].tap()
+        let mist = app.buttons["Black Mist"]
+        XCTAssertTrue(mist.waitForExistence(timeout: 5))
+        if !mist.isSelected { mist.tap() }
+        XCTAssertTrue(mist.isSelected)
+        XCTAssertTrue(app.sliders["Amount"].isEnabled)
+        app.buttons["Rays"].tap()
+        XCTAssertTrue(app.buttons["Rays"].isSelected)
+        XCTAssertTrue(mist.isSelected, "effects work together")
+        XCTAssertFalse(app.buttons["Follow"].exists, "nothing moves in a photo")
+        app.buttons["Rays"].tap()
+        XCTAssertFalse(app.buttons["Rays"].isSelected)
+        app.buttons["Color"].tap()
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
@@ -241,7 +254,8 @@ final class DemoUITests: XCTestCase {
         edit.tap()
         let trim = app.buttons["Trim"]
         XCTAssertTrue(trim.waitForExistence(timeout: 10), "clips get a Trim tab")
-        XCTAssertTrue(app.buttons["Color"].exists, "and the Color tab")
+        app.buttons["Adjust"].tap()
+        XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 5), "and the colours inside Adjust")
         app.buttons["Export"].tap()
         let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
@@ -274,6 +288,19 @@ final class DemoUITests: XCTestCase {
         tall.tap()
         XCTAssertTrue(tall.isSelected)
         XCTAssertTrue(app.sliders["Straighten"].exists)
+        app.buttons["Effect"].tap()
+        let streak = app.buttons["Anamorphic"]
+        XCTAssertTrue(streak.waitForExistence(timeout: 5))
+        streak.tap()
+        XCTAssertTrue(streak.isSelected)
+        XCTAssertFalse(app.buttons["Follow"].isEnabled, "there is no light to follow with yet")
+        app.buttons["Add a light"].tap()
+        XCTAssertTrue(app.buttons["Follow"].isEnabled)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["Sound"].waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "the page turns with the phone")
+        XCTAssertTrue(streak.isHittable, "and keeps its tool open")
+        XCUIDevice.shared.orientation = .portrait
         app.buttons["Sound"].tap()
         XCTAssertTrue(app.buttons["Add music"].waitForExistence(timeout: 5))
         app.buttons["Fade out"].tap()
