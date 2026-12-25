@@ -2,9 +2,9 @@ import Foundation
 
 /// Decides the exposure of a timelapse that runs through sunset or sunrise. Pure arithmetic: photo
 /// brightness in, shutter and ISO out. `AutoRamp` connects it to a camera.
-struct ExposureRamp {
+struct ExposureRamp: Codable, Sendable {
     /// What one photo looks like.
-    struct Reading: Equatable, Sendable {
+    struct Reading: Codable, Equatable, Sendable {
         /// Mean of log2(linear luminance): one unit is about one stop.
         var level: Double
         /// Part of the frame that is blown out, 0...1.
@@ -13,7 +13,7 @@ struct ExposureRamp {
         var exposure: Exposure?
     }
 
-    struct Exposure: Equatable, Sendable {
+    struct Exposure: Codable, Equatable, Sendable {
         var shutter: Double
         var iso: Double
         /// Stops above 1 s at ISO 100.
@@ -53,7 +53,7 @@ struct ExposureRamp {
     }
 
     enum Decision: Equatable {
-        /// The photo was taken before the last change arrived at the camera.
+        /// The photo may be from before the last change, and does not say.
         case skipped
         case hold
         case change(Exposure)
@@ -76,8 +76,9 @@ struct ExposureRamp {
     static let guardPhotos = 3
     /// More blown-out area than the first photo, beyond this: no brightening.
     static let clipRoom = 0.03
-    /// Photos that disagree with the camera's reported exposure are skipped, but not forever.
-    static let maxSkips = 6
+    /// Photos in a row taken with other settings than the camera reports are converted, but not forever:
+    /// then the camera did not take the change.
+    static let maxLate = 12
 
     /// Bulb times to take the usual one from.
     static let keptTimes = 5
@@ -100,7 +101,7 @@ struct ExposureRamp {
     private(set) var guarded = 0.0
     private var blown = 0
     private var recent: [Double] = []
-    private var skips = 0
+    private var late = 0
     private var justChanged = false
     /// Direction of the last change: +1 = more exposure, −1 = less, 0 = none yet.
     private var trend = 0.0
@@ -109,6 +110,9 @@ struct ExposureRamp {
     /// Bulb only: how long the last exposures were, and the usual one of them.
     private var times: [Double] = []
     private var usualTime = 0.0
+
+    /// A black or white first photo (lens cap, a test) is no brightness to keep.
+    static func canStart(with reading: Reading) -> Bool { reading.level > -8.8 && reading.clipped < 0.5 }
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         let tuning = tuning
@@ -170,21 +174,21 @@ struct ExposureRamp {
             let iso = Self.nearest(camera.shutter * camera.iso / longest, in: range.isos)
             return changed(to: Exposure(shutter: longest, iso: iso))
         }
+        // Taken before the last change, on a slow link even several photos ago: what it would look like now.
+        var level = reading.level
         if let taken = reading.exposure {
-            if abs(taken.stops - camera.stops) > 0.2, skips < Self.maxSkips {
-                skips += 1
-                return .skipped
-            }
+            let since = camera.stops - taken.stops
+            late = abs(since) > 0.2 ? late + 1 : 0
+            if late <= Self.maxLate { level += since }
         } else if justChanged {
             justChanged = false
             return .skipped
         }
-        skips = 0
         justChanged = false
 
         protectHighlights(reading.clipped, usual: reference.clipped)
         let drop = min(max(camera.stops - referenceStops, -Self.nightStops), Self.nightStops) * tuning.night
-        let off = reading.level - (reference.level - drop + offset - guarded)
+        let off = level - (reference.level - drop + offset - guarded)
         lastOff = off
         // Headlights, a flash, someone in front of the lens: over by the next photo.
         // The live view that saw the same change makes a second photo unnecessary.

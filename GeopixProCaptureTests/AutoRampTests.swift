@@ -114,11 +114,34 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(ramp.add(lamps, camera: last, range: range(maxISO: 6400), interval: 15), .hold)
     }
 
-    func testSkipsPhotosTakenBeforeTheLastChange() {
-        var ramp = ExposureRamp()
-        let old = Exposure(shutter: 1.0 / 60, iso: 100), new = Exposure(shutter: 1.0 / 40, iso: 100)
-        ramp.start(with: .init(level: -3, clipped: 0), at: old)
-        XCTAssertEqual(ramp.add(.init(level: -5, clipped: 0, exposure: old), camera: new, range: range(), interval: 15), .skipped)
+    /// On a slow link photos come in several shots late, taken with settings from before the last changes.
+    func testLatePhotosDoNotOvershoot() {
+        for late in [1, 4, 8] {
+            var ramp = ExposureRamp(), camera = Exposure(shutter: 1.0 / 200, iso: 100), queue: [ExposureRamp.Reading] = []
+            var turns = 0, last = 0.0, worst = 0.0
+            for n in 0..<1440 {
+                let light = sunset(Double(n) * 5 / 60)
+                worst = max(worst, abs(light + camera.stops - (7 + log2(1.0 / 200))))
+                queue.append(.init(level: light + camera.stops, clipped: 0, exposure: camera))
+                guard queue.count > late else { continue }
+                let photo = queue.removeFirst()
+                guard ramp.reference != nil else { ramp.start(with: photo, at: photo.exposure ?? camera); continue }
+                guard case .change(let next) = ramp.add(photo, camera: camera, range: range(), interval: 5) else { continue }
+                let move = next.stops - camera.stops
+                if move * last < 0 { turns += 1 }
+                last = move
+                camera = next
+            }
+            XCTAssertEqual(turns, 0, "\(late) photos late")
+            // Up to 1.4 stops darker on purpose: night.
+            XCTAssertLessThan(worst, 2.4, "\(late) photos late")
+        }
+    }
+
+    func testBlackOrWhiteIsNoStart() {
+        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: log2(0.002), clipped: 0)))
+        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: -0.2, clipped: 0.8)))
+        XCTAssertTrue(ExposureRamp.canStart(with: .init(level: -6, clipped: 0.05)))
     }
 
     func testAShorterIntervalMovesTimeToISO() {
@@ -325,6 +348,44 @@ final class AutoRampTests: XCTestCase {
         report(model, mode: "A")
         for _ in 0..<100 where ramp.phase == .switching { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ramp.phase, .needsManual)
+    }
+
+    /// The app was closed during a shoot: the same target as before, also with another first photo.
+    @MainActor
+    func testGoesOnWithTheSameBrightnessAfterTheAppWasClosed() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let place = AutoRamp.Place(mode: "TIMELAPSE", box: 0, label: "A", camera: "cam", identity: nil)
+        let before = AutoRamp()
+        before.book = RampBook(root: root)
+        let model = camera(Stub(), mode: "M")
+        before.start(model, interval: { 15 }, place: place, shots: { 12 }, reconnect: {})
+        before.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+        before.ev = 2
+        before.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+
+        // Read again from the disk, as after a new start.
+        let book = RampBook(root: root), saved = try XCTUnwrap(book.running["cam"]), after = AutoRamp()
+        XCTAssertEqual(saved.shots, 12)
+        XCTAssertEqual(saved.place, place)
+        after.book = book
+        after.start(camera(Stub(), mode: "M"), interval: { 15 }, place: place, resume: saved, reconnect: {})
+        XCTAssertEqual(after.phase, .running)
+        XCTAssertEqual(after.ramp.reference?.level, -3)
+        XCTAssertEqual(after.ev, 2)
+        XCTAssertEqual(after.photos, 2)
+        after.stop()
+        XCTAssertNil(RampBook(root: root).running["cam"], "turned off by hand: over")
+        before.stop()
+    }
+
+    @MainActor
+    func testRawOnlySaysWhatToSet() {
+        let model = camera(Stub(), mode: "M"), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, reconnect: {})
+        defer { ramp.stop() }
+        model.receivedRawOnly()
+        XCTAssertEqual(ramp.status.0, "Set RAW+JPEG")
     }
 
     @MainActor

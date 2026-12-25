@@ -64,18 +64,8 @@ struct BulbRampCard: View {
     }
 
     private func join() {
-        let index = store.current
-        let bulb = Self.active(rig, mode).first?.bulb ?? AutoRamp.BulbBox(
-            mode: mode,
-            isRunning: { [store, mode] in store.bulbSession(mode, box: index) != nil },
-            isOpen: { [store, mode] in store.bulbSession(mode, box: index) == true })
-        let ev = Self.active(rig, mode).first?.ev ?? 0
-        for slot in cameras where !rig.ramps.contains(where: { $0.isOn && $0.camera === slot.model }) {
-            guard let ramp = rig.ramps.first(where: { !$0.isOn }) else { return }
-            ramp.start(slot.model, interval: { [store, mode] in store.box.cfg[mode == "TRAIL MODE" ? "tl.int" : "mb.minb"] ?? 5 }, bulb: bulb,
-                       reconnect: { [weak rig, weak slot] in if let slot { rig?.reconnect(slot) } })
-            ramp.ev = ev
-        }
+        let first = Self.active(rig, mode).first
+        for slot in cameras { rig.startBulbRamp(slot, store: store, mode: mode, box: first?.place?.box ?? store.current, ev: first?.ev) }
     }
 }
 

@@ -84,6 +84,7 @@ struct RootView: View {
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
+        .onChange(of: rig.resumeKey(store), initial: true) { rig.resumeRamps(store) }
         // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
         .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
         .onOpenURL { url in

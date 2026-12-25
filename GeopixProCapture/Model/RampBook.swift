@@ -10,6 +10,8 @@ final class RampBook {
     /// Newest first.
     private(set) var shoots: [RampShoot] = []
     private(set) var tunings: [RampShoot.Kind: ExposureRamp.Tuning] = [:]
+    /// Ramps that are on, by camera: what they need to go on after the app was closed.
+    @ObservationIgnored private(set) var running: [String: AutoRamp.Saved] = [:]
     /// nil = memory only (demo).
     private let root: URL?
 
@@ -30,6 +32,9 @@ final class RampBook {
             for (key, tuning) in saved {
                 if let kind = RampShoot.Kind(rawValue: key) { tunings[kind] = tuning }
             }
+        }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("running.json")) {
+            running = (try? decoder.decode([String: AutoRamp.Saved].self, from: data)) ?? [:]
         }
         let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         shoots = files.filter { $0.lastPathComponent.hasPrefix("shoot-") }
@@ -60,6 +65,14 @@ final class RampBook {
             for url in gone { try? FileManager.default.removeItem(at: url) }
             try? JSONEncoder().encode(shoot).write(to: file, options: .atomic)
         }
+    }
+
+    /// nil = that camera's ramp was turned off.
+    func remember(_ saved: AutoRamp.Saved?, camera: String) {
+        guard saved != nil || running[camera] != nil else { return }
+        running[camera] = saved
+        guard let root else { return }
+        try? JSONEncoder().encode(running).write(to: root.appendingPathComponent("running.json"), options: .atomic)
     }
 
     private static func file(_ root: URL, _ shoot: RampShoot) -> URL {

@@ -7,6 +7,7 @@ extension AutoRamp {
     var status: (String, Color) {
         guard isOn else { return ("Off", .secondary) }
         if camera?.connection != .connected { return ("Reconnecting…", .orange) }
+        if camera?.rawOnly == true { return ("Set RAW+JPEG", .orange) }
         switch phase {
         case .off: return ("", .secondary)
         case .waiting: return ("Waiting for a photo", .secondary)

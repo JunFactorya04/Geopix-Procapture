@@ -42,6 +42,38 @@ final class AutoRamp {
         var resume: () -> Void
     }
 
+    /// Which shoot this is: to find it again after the app was closed.
+    struct Place: Codable, Equatable {
+        var mode: String
+        var box: Int
+        var label: String
+        /// `CameraSlot.storageKey`, and who the camera is when its address changed.
+        var camera: String
+        var identity: String?
+    }
+
+    /// Everything a ramp needs to go on.
+    struct Saved: Codable {
+        var place: Place
+        var ramp: ExposureRamp
+        var photos: Int
+        var startISO: Double
+        var date = Date()
+        /// The box's count of photos then: a smaller one now is another shoot.
+        var shots: Int?
+        var shoot: UUID?
+        /// The focus on stars is still to come.
+        var stars: Bool
+        /// The app was closed while the box waited for it; the exposure to put back.
+        var paused: ExposureRamp.Exposure?
+
+        static let longest: TimeInterval = 6 * 3600
+    }
+    private(set) var place: Place?
+    @ObservationIgnored private var shots: () -> Int? = { nil }
+    @ObservationIgnored private var isRunning: () -> Bool = { false }
+    @ObservationIgnored private var badStarts = 0
+
     /// The mode in which the box holds the shutter, as far as the ramp needs it.
     struct BulbBox {
         /// The box's name for the mode: "TRAIL MODE" or "MULTI BOX".
@@ -109,6 +141,7 @@ final class AutoRamp {
     /// With `stars`, the timelapse pauses once when the sky is dark enough and the lens is focused on a star.
     /// With `bulb`, the box holds the shutter and only the ISO follows the light.
     func start(_ model: CameraModel, interval: @escaping () -> Double, stars: Sequence? = nil, bulb: BulbBox? = nil,
+               place: Place? = nil, isRunning: @escaping () -> Bool = { false }, shots: @escaping () -> Int? = { nil }, resume: Saved? = nil,
                reconnect: @escaping () -> Void) {
         stop()
         camera = model
@@ -120,6 +153,10 @@ final class AutoRamp {
         startISO = 0
         sequence = stars
         self.bulb = bulb
+        self.place = place
+        self.isRunning = bulb?.isRunning ?? isRunning
+        self.shots = shots
+        badStarts = 0
         starBreak = stars == nil ? .none : .planned
         // The Milky Way needs what its own preset has.
         if stars != nil, maxISO < 6400 { maxISO = 6400 }
@@ -127,8 +164,19 @@ final class AutoRamp {
         nextBreak = .distantPast
         owed = nil
         phase = .waiting
+        if let resume {
+            ramp = resume.ramp
+            photos = resume.photos
+            startISO = resume.startISO
+            shoot = book.shoots.first { $0.id == resume.shoot }
+            phase = .running
+            if let keep = resume.paused, let stars {
+                owed = keep
+                Task { [beat] in await Self.resume(stars, beat: beat) }
+            }
+        }
         model.onPhoto = { [weak self] data in self?.arrived(data) }
-        CameraLog.add("Auto Ramp on")
+        CameraLog.add(resume == nil ? "Auto Ramp on" : "Auto Ramp goes on after \(photos) photos")
         keepAwake()
         // The camera link gives up after a few tries; a timelapse has hours, so keep asking.
         reconnecting = Task { [weak self, weak model] in
@@ -144,6 +192,7 @@ final class AutoRamp {
     func stop() {
         guard isOn else { return }
         if let shoot { book.keep(shoot) }
+        if let place { book.remember(nil, camera: place.camera) }
         phase = .off
         starBreak = .none
         camera?.onPhoto = nil
@@ -185,10 +234,22 @@ final class AutoRamp {
         if let shoot, shoot.samples.count % 50 == 0 { book.keep(shoot) }
     }
 
+    private func remember(paused: ExposureRamp.Exposure? = nil) {
+        guard let place, ramp.reference != nil else { return }
+        book.remember(Saved(place: place, ramp: ramp, photos: photos, startISO: startISO, shots: shots(), shoot: shoot?.id,
+                            stars: starBreak == .planned, paused: paused), camera: place.camera)
+    }
+
     func take(_ reading: ExposureRamp.Reading, live: Double? = nil) {
         guard isOn, phase != .switching, phase != .focusing, let camera else { return }
         photos += 1
         keepAwake()
+        defer { if phase != .focusing { remember(paused: owed) } }
+        if ramp.reference == nil, !ExposureRamp.canStart(with: reading), badStarts < 5 {
+            badStarts += 1
+            CameraLog.add("Auto Ramp: black or white photo, waiting for the next")
+            return
+        }
         // Also when it is changed during the shoot.
         ramp.tuning = book.tuning(kind)
         if let bulb {
@@ -291,6 +352,7 @@ final class AutoRamp {
         guard let camera, let sequence, sequence.state() == .running, Date() >= nextBreak else { return }
         phase = .focusing
         keepAwake()
+        remember(paused: keep)
         breaksLeft -= 1
         CameraLog.add("Auto Ramp: pause to focus on the stars")
         breaking = Task { [weak self, beat, focusOnStars] in
@@ -331,6 +393,7 @@ final class AutoRamp {
         // Clouds pass and the sky gets darker: try again later, but not all night.
         starBreak = sharp ? .focused : (breaksLeft > 0 ? .planned : .failed)
         nextBreak = Date().addingTimeInterval(20 * 60)
+        remember(paused: owed)
         CameraLog.add("Auto Ramp: stars \(sharp ? "in focus" : "not found"), timelapse goes on")
         keepAwake()
     }
@@ -408,8 +471,8 @@ final class AutoRamp {
         sleepTimer?.cancel()
         let patience = phase == .focusing ? StarFocus.patience + 120 : max(120, interval() * 4)
         sleepTimer = Task { [weak self] in
-            // In Trail and Multi Box the next runner may be a long way off.
-            repeat { try? await Task.sleep(for: .seconds(patience)) } while !Task.isCancelled && self?.bulb?.isRunning() == true
+            // The next runner may be a long way off, or the camera link down: asleep, the app could not reconnect.
+            repeat { try? await Task.sleep(for: .seconds(patience)) } while !Task.isCancelled && self?.isRunning() == true
             if !Task.isCancelled { self?.allowSleep() }
         }
     }

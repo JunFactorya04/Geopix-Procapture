@@ -69,18 +69,7 @@ struct AutoRampCard: View {
         }
         rig.stopRamps()
         if (store.box.cfg["tp.bulb"] ?? 0) != 0 { store.set("tp.bulb", 0) }
-        // Pausing and resuming goes to the box this started on, whichever is on screen later.
-        let index = store.current
-        let sequence = AutoRamp.Sequence(
-            state: { [store] in
-                guard store.isLive, store.isOnline(index), let box = store.boxes[index] else { return .unknown }
-                guard box.mode == "TIMELAPSE", let tp = box.timelapse else { return .stopped }
-                return tp.flag("pau") ? .paused : tp.flag("run") ? .running : .stopped
-            },
-            pause: { [store] in store.act("pause", box: index) },
-            resume: { [store] in store.act("start", box: index) })
-        rig.ramp.start(slot.model, interval: { [store] in store.box.cfg["tp.int"] ?? 5 }, stars: stars ? sequence : nil,
-                       reconnect: { [weak rig, weak slot] in if let slot { rig?.reconnect(slot) } })
+        rig.startTimelapseRamp(slot, store: store, box: store.current, stars: stars)
     }
 
     /// Test photos and lens moves would end up in a timelapse that is being shot.
