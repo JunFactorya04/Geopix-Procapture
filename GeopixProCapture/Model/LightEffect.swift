@@ -5,7 +5,20 @@ import Foundation
 struct LightEffect: Codable, Hashable, Identifiable {
     enum Kind: String, Codable, CaseIterable, Identifiable {
         case blackMist = "Black Mist", lightMist = "Light Mist", anamorphic = "Anamorphic", rays = "Rays", star = "Star", leak = "Leak"
+        case film = "Film", tape = "VHS", glitch = "Glitch", dust = "Dust"
+        case snow = "Snow", rain = "Rain", embers = "Embers", bokeh = "Bokeh"
         var id: String { rawValue }
+
+        enum Page: String, CaseIterable { case light = "Light", retro = "Retro", particles = "Particles" }
+        var page: Page {
+            switch self {
+            case .blackMist, .lightMist, .anamorphic, .rays, .star, .leak: return .light
+            case .film, .tape, .glitch, .dust: return .retro
+            case .snow, .rain, .embers, .bokeh: return .particles
+            }
+        }
+        /// Tape and torn lines have no light of their own.
+        var takesTint: Bool { self != .tape && self != .glitch }
 
         /// A light can be put somewhere in the picture, and follow a thing there.
         var takesPoint: Bool { [.anamorphic, .rays, .star].contains(self) }
@@ -60,9 +73,9 @@ struct LightEffect: Codable, Hashable, Identifiable {
 
     var ownTint: Tint {
         switch kind {
-        case .blackMist, .lightMist, .star: return .white
+        case .blackMist, .lightMist, .star, .tape, .glitch, .dust, .snow, .rain: return .white
         case .anamorphic: return .blue
-        case .rays, .leak: return .gold
+        case .rays, .leak, .film, .embers, .bokeh: return .gold
         }
     }
 
@@ -71,10 +84,13 @@ struct LightEffect: Codable, Hashable, Identifiable {
 
     /// Where the light is at `time`, and how bright 0…1. nil = no light of its own.
     func light(at time: Double) -> (spot: Spot, strength: Double)? {
-        guard kind.takesPoint else { return nil }
+        kind.takesPoint ? Self.place(track, spot, at: time) : nil
+    }
+
+    static func place(_ track: [Key]?, _ spot: Spot?, at time: Double) -> (spot: Spot, strength: Double)? {
         guard let track, let first = track.first, let last = track.last else { return spot.map { ($0, 1) } }
-        if time <= first.t { return (Spot(x: first.x, y: first.y), max(0, 1 - (first.t - time) / Self.fade)) }
-        if time >= last.t { return (Spot(x: last.x, y: last.y), max(0, 1 - (time - last.t) / Self.fade)) }
+        if time <= first.t { return (Spot(x: first.x, y: first.y), max(0, 1 - (first.t - time) / fade)) }
+        if time >= last.t { return (Spot(x: last.x, y: last.y), max(0, 1 - (time - last.t) / fade)) }
         var low = 0, high = track.count - 1
         while high - low > 1 {
             let middle = (low + high) / 2

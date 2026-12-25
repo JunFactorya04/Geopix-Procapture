@@ -181,13 +181,15 @@ struct PhotoRecipe: Codable, Hashable {
     var trimEnd: Double?
     /// Mist, streaks, rays and leaks (Effect tab), for photos and clips.
     var lights: [LightEffect] = []
+    /// Background blur (Effect tab), for photos and clips.
+    var blur: LensBlur?
     /// Photos only: retouched faces.
     var skin: SkinEdit?
     /// Video only: speed, framing and sound.
     var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && blur == nil && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -197,7 +199,7 @@ struct PhotoRecipe: Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case develop, regions
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, skin
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, blur, skin
     }
 
     init(from decoder: Decoder) throws {
@@ -232,12 +234,14 @@ struct PhotoRecipe: Codable, Hashable {
         trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEnd)
         clip = try c.decodeIfPresent(ClipEdit.self, forKey: .clip)
         lights = try c.decodeIfPresent([LightEffect].self, forKey: .lights) ?? []
+        blur = try c.decodeIfPresent(LensBlur.self, forKey: .blur)
         skin = try c.decodeIfPresent(SkinEdit.self, forKey: .skin)
     }
 
     /// What a light follows belongs to its own clip; elsewhere the light stands still.
     mutating func dropTracks() {
         for i in lights.indices { lights[i].track = nil }
+        blur?.track = nil
     }
 
     /// Same adjustments, ignoring which file it is developed from and how a clip is cut.
@@ -1070,6 +1074,11 @@ enum PhotoRenderer {
             ])
         }
         if photo && r.hasDetail { image = detail(r, image, shrink: shrink) }
+        if let blur = r.blur, let map = photo ? DepthFinder.map(of: input) : moment.depth?.map(of: input, at: moment.time) {
+            let spot = blur.focus(at: moment.time), rect = input.extent
+            let focus = moment.place?(spot) ?? CGPoint(x: rect.minX + spot.x * rect.width, y: rect.minY + (1 - spot.y) * rect.height)
+            image = LensBlurRenderer.apply(blur, map, focus: focus, to: image, long: photo ? 1600 : 960)
+        }
         // Light of the scene and the lens, so before the colours of the look.
         if !r.lights.isEmpty { image = LightRenderer.apply(r.lights, to: image, moment: moment) }
         if let mix = r.mix, !mix.isNeutral {
@@ -1145,6 +1154,20 @@ enum PhotoRenderer {
 }
 
 extension PhotoRenderer {
+    /// Values (RGBA, top row first) as a picture over `rect`: numbers, not colours.
+    static func numbers(_ values: [Float], _ w: Int, _ h: Int, over rect: CGRect) -> CIImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+              let data = CGDataProvider(data: values.withUnsafeBufferPointer { Data(buffer: $0) } as CFData),
+              let cg = CGImage(width: w, height: h, bitsPerComponent: 32, bitsPerPixel: 128, bytesPerRow: w * 16, space: space,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                                                        | CGBitmapInfo.floatComponents.rawValue),
+                               provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return CIImage(cgImage: cg, options: [.colorSpace: NSNull()]).clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: rect.width / CGFloat(w), y: rect.height / CGFloat(h))
+                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
+            .cropped(to: rect)
+    }
+
     // Core Image bitmap rows start at the bottom. Keep the mask in that coordinate system.
     static func sample(_ input: CIImage, limit: Int) -> (CIImage, Int, Int, [UInt8]) {
         let rect = input.extent

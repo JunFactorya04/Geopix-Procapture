@@ -137,6 +137,7 @@ struct PhotoEditorView: View {
     @State private var playedFraming: [Double] = []
     @State private var playedSound: [Double] = []
     @State private var lightKind = LightEffect.Kind.blackMist
+    @State private var blurOpen = false
     @State private var lightThumbs: [LightEffect.Kind: UIImage] = [:]
     @State private var following: Double?
     @State private var followJob: Task<Void, Never>?
@@ -185,7 +186,7 @@ struct PhotoEditorView: View {
         switch tab {
         case .looks: return 186
         // One row more: the switch between the pages.
-        case .color, .curve, .grade: return 278
+        case .color, .curve, .grade, .effect: return 278
         default: return 236
         }
     }
@@ -265,8 +266,8 @@ struct PhotoEditorView: View {
         switch tab {
         case .looks: looksPanel
         case .effect:
-            EffectPanel(lights: recipe.lights, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo, following: following,
-                        change: lightChange, follow: follow)
+            EffectPanel(lights: recipe.lights, blur: recipe.blur, page: effectPage, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo,
+                        following: following, change: lightChange, changeBlur: changeBlur, follow: follow)
                 .task(id: small == nil) { await renderLightThumbs() }
         case .skin: SkinPanel(skin: recipe.skin ?? SkinEdit(), change: changeSkin) { dragging = false }
         case .adjust: adjustPanel
@@ -494,9 +495,9 @@ struct PhotoEditorView: View {
                     }
                     .accessibilityLabel("Clip")
                     .overlay {
-                        if tab == .effect, let light = recipe.lights[lightKind] {
-                            LightMarker(light: light, size: shownClip, place: clipPlace, clip: clipPlayer, map: timeline?.map,
-                                        move: moveLight, done: lightChange.done)
+                        if tab == .effect, let mark {
+                            LightMarker(at: mark.at, follows: mark.follows, name: mark.name, size: shownClip, place: clipPlace, clip: clipPlayer,
+                                        map: timeline?.map, move: moveLight, done: lightChange.done)
                         }
                     }
             } else if !finePicture, options.frame.isActive, let framed {
@@ -526,8 +527,8 @@ struct PhotoEditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
-            if !isVideo, tab == .effect, let after, let light = recipe.lights[lightKind] {
-                LightMarker(light: light, size: after.size, move: moveLight, done: lightChange.done)
+            if !isVideo, tab == .effect, let after, let mark {
+                LightMarker(at: mark.at, follows: mark.follows, name: mark.name, size: after.size, move: moveLight, done: lightChange.done)
             }
         }
     }
@@ -1694,6 +1695,33 @@ struct PhotoEditorView: View {
         }, done: { dragging = false })
     }
 
+    private var effectPage: Binding<EffectPage> {
+        Binding(get: { blurOpen ? .blur : EffectPage(lightKind) }, set: { page in
+            followJob?.cancel()
+            blurOpen = page == .blur
+            // An effect of the page that is on, else its first.
+            if page != .blur, let kind = page.kinds.first(where: { recipe.lights[$0] != nil }) ?? page.kinds.first { lightKind = kind }
+        })
+    }
+
+    /// What the ring on the picture stands for.
+    private var mark: (at: (Double) -> (spot: LightEffect.Spot, strength: Double)?, follows: Bool, name: String)? {
+        if blurOpen { return recipe.blur.map { b in ({ (b.focus(at: $0), 1) }, b.track != nil, "Focus") } }
+        return recipe.lights[lightKind].map { l in ({ l.light(at: $0) }, l.track != nil, "Light") }
+    }
+
+    private func changeBlur(_ live: Bool, _ edit: (inout LensBlur?) -> Void) {
+        var blur = recipe.blur
+        edit(&blur)
+        guard blur != recipe.blur else { return }
+        if live {
+            if !dragging { push(); dragging = true }
+            recipe.blur = blur
+        } else {
+            commit { $0.blur = blur }
+        }
+    }
+
     private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
         var skin = recipe.skin ?? SkinEdit()
         edit(&skin)
@@ -1710,6 +1738,10 @@ struct PhotoEditorView: View {
     /// Moving a light by hand ends what it followed.
     private func moveLight(_ spot: LightEffect.Spot) {
         followJob?.cancel()
+        if blurOpen {
+            changeBlur(true) { $0?.focus = spot; $0?.track = nil }
+            return
+        }
         lightChange.apply(true) { l in
             l[lightKind]?.spot = spot
             l[lightKind]?.track = nil
@@ -1735,14 +1767,15 @@ struct PhotoEditorView: View {
     private func follow() {
         if following != nil { followJob?.cancel(); return }
         let kind = lightKind
-        if recipe.lights[kind]?.track != nil {
-            commit { $0.lights[kind]?.track = nil }
+        let blur = blurOpen
+        if (blur ? recipe.blur?.track : recipe.lights[kind]?.track) != nil {
+            commit { if blur { $0.blur?.track = nil } else { $0.lights[kind]?.track = nil } }
             return
         }
         guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
         clipPlayer.pause()
         let at = timeline.map.source(at: clipPlayer.position)
-        guard let spot = recipe.lights[kind]?.light(at: at)?.spot else { return }
+        guard let spot = blur ? recipe.blur?.focus(at: at) : recipe.lights[kind]?.light(at: at)?.spot else { return }
         let asset = AVURLAsset(url: library.url(of: file)), info = info
         let range = (recipe.trimStart ?? 0)...max(recipe.trimEnd ?? info.duration, (recipe.trimStart ?? 0) + 0.1)
         following = 0
@@ -1753,7 +1786,7 @@ struct PhotoEditorView: View {
                     Task { @MainActor in if following != nil { following = min(1, max(following ?? 0, share)) } }
                 }
                 try Task.checkCancellation()
-                commit { $0.lights[kind]?.track = track }
+                commit { if blur { $0.blur?.track = track } else { $0.lights[kind]?.track = track } }
             } catch {
                 if !(error is CancellationError), !Task.isCancelled { note = error.localizedDescription }
             }
@@ -2219,6 +2252,11 @@ struct PhotoEditorView: View {
                     part = .saturation
                 }
             }
+        }
+        if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoBlur"), DepthFinder.isAvailable {
+            r.blur = LensBlur()
+            r.blur?.amount = 95
+            blurOpen = true
         }
         // Screenshots: -demoLight "Black Mist,Anamorphic" puts these on, the last one open.
         if DemoMode.launched, let names = UserDefaults.standard.string(forKey: "demoLight") {

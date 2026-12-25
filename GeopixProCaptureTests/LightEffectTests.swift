@@ -97,7 +97,8 @@ final class LightEffectTests: XCTestCase {
     }
 
     func testPreviewAndExportLookTheSame() {
-        for kind in LightEffect.Kind.allCases {
+        // Grain is as fine as the pixels allow, so only lights and particles match pixel by pixel.
+        for kind in LightEffect.Kind.allCases where kind.page != .retro {
             let e = effect(kind) { if kind.takesPoint { $0.spot = .init(x: 0.4, y: 0.4) } }
             let big = night.transformed(by: CGAffineTransform(scaleX: 3, y: 3))
             let small = draw(LightRenderer.apply([e], to: night)), large = draw(LightRenderer.apply([e], to: big))
@@ -105,6 +106,53 @@ final class LightEffectTests: XCTestCase {
                 XCTAssertLessThan(abs(small.light(x, y) - large.light(x * 3 + 1, y * 3 + 1)), 45, "\(kind.rawValue) at \(x), \(y)")
             }
         }
+    }
+
+    func testRetroAndParticlesMoveAndRepeat() {
+        let grey = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4)).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
+        let field = CIImage(color: .white).cropped(to: CGRect(x: 200, y: 0, width: 40, height: 360)).composited(over: grey)
+        for kind in LightEffect.Kind.allCases where kind.page != .light {
+            func at(_ t: Double) -> [UInt8] {
+                var moment = LightMoment(); moment.time = t
+                return draw(LightRenderer.apply([effect(kind)], to: field, moment: moment)).bytes
+            }
+            let first = at(0)
+            XCTAssertEqual(first, at(0), "\(kind.rawValue): the same second looks the same")
+            XCTAssertNotEqual(first, draw(field).bytes, "\(kind.rawValue) shows")
+            XCTAssertTrue([0.4, 0.9, 1.4].contains { at($0) != first }, "\(kind.rawValue) moves")
+        }
+    }
+
+    /// Left near, right far: only the right half blurs, its lamp becomes a disc, and the focus can be moved.
+    func testLensBlurFollowsTheDepth() throws {
+        let rect = CGRect(x: 0, y: 0, width: 640, height: 360)
+        func lamp(_ x: CGFloat) -> CIImage { CIImage(color: .white).cropped(to: CGRect(x: x - 3, y: 177, width: 6, height: 6)) }
+        let photo = lamp(160).composited(over: lamp(480)).composited(over: CIImage(color: CIColor(red: 0.1, green: 0.1, blue: 0.1)).cropped(to: rect))
+        let raw = (0..<(64 * 36)).map { Float($0 % 64 < 32 ? 9 : 2) }
+        DepthFinder.remember(try XCTUnwrap(DepthMap(raw: raw, width: 64, height: 36)), of: photo)
+        var r = PhotoRecipe()
+        r.blur = LensBlur()
+        r.blur?.amount = 100
+        r.blur?.focus = .init(x: 0.25, y: 0.5)
+        XCTAssertFalse(r.isNeutral)
+        XCTAssertEqual(try JSONDecoder().decode(PhotoRecipe.self, from: JSONEncoder().encode(r)), r)
+        let before = draw(photo), left = draw(PhotoRenderer.apply(r, to: photo, cube: nil))
+        XCTAssertEqual(left.light(160, 180), before.light(160, 180), accuracy: 12, "in focus")
+        XCTAssertGreaterThan(left.light(490, 180), before.light(490, 180) + 40, "the lamp behind is a disc")
+        r.blur?.focus = .init(x: 0.75, y: 0.5)
+        let right = draw(PhotoRenderer.apply(r, to: photo, cube: nil))
+        XCTAssertEqual(right.light(480, 180), before.light(480, 180), accuracy: 12)
+        XCTAssertGreaterThan(right.light(170, 180), before.light(170, 180) + 40)
+    }
+
+    func testDepthModelIsInTheAppAndSteadyMapsStay() throws {
+        XCTAssertTrue(DepthFinder.isAvailable)
+        let a = try XCTUnwrap(DepthMap(raw: (0..<100).map(Float.init), width: 10, height: 10))
+        XCTAssertGreaterThan(a.near(0.5, 0.95), a.near(0.5, 0.05))
+        let b = try XCTUnwrap(DepthMap(raw: (0..<100).map { Float($0) + ($0 % 2 == 0 ? 1 : -1) }, width: 10, height: 10))
+        XCTAssertLessThan(abs(b.calmed(by: a).values[50] - a.values[50]), abs(b.values[50] - a.values[50]) + 0.0001)
+        let other = try XCTUnwrap(DepthMap(raw: (0..<100).map { Float(100 - $0) }, width: 10, height: 10))
+        XCTAssertEqual(other.calmed(by: a).values, other.values, "a new scene starts anew")
     }
 
     /// A patterned square crosses the picture; the track found from the middle goes with it both ways.

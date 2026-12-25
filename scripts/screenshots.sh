@@ -130,12 +130,13 @@ shot 49c_media_video_sound    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -
 shot 49d_media_video_trim     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Trim
 # Effect: each light on the demo photo, two on the demo clip.
 n=0
-for light in "Black Mist" "Light Mist" Anamorphic Rays Star Leak; do
+for light in "Black Mist" "Light Mist" Anamorphic Rays Star Leak Film VHS Glitch Dust Snow Rain Embers Bokeh; do
   n=$((n + 1))
   shot "50_${n}_effect_photo"  light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoLight "$light"
 done
-shot 50_7_effect_clip         dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoEditor Effect -demoLight "Black Mist,Anamorphic"
-shot 50_8_skin                light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Skin -demoLook cam:PORTRA400-B
+shot 50b_effect_clip         dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoEditor Effect -demoLight "Black Mist,Anamorphic"
+shot 50c_effect_lens_blur     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoBlur YES
+shot 50d_skin                 light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Skin -demoLook cam:PORTRA400-B
 # Timeline: the rows, a template, sounds for the cuts.
 shot 51_timeline              light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoTimelineEdit Timeline
 shot 51b_timeline_template    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoTimelineEdit Template

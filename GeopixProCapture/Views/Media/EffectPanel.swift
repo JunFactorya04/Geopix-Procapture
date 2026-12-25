@@ -7,37 +7,104 @@ struct LightChange {
     let done: () -> Void
 }
 
+/// The pages of Effect.
+enum EffectPage: String, CaseIterable, Identifiable {
+    case light = "Light", blur = "Lens blur", retro = "Retro", particles = "Particles"
+    var id: String { rawValue }
+    /// Lens blur needs the depth model.
+    static var available: [EffectPage] { allCases.filter { $0 != .blur || DepthFinder.isAvailable } }
+    var kinds: [LightEffect.Kind] { LightEffect.Kind.allCases.filter { $0.page.rawValue == rawValue } }
+    init(_ kind: LightEffect.Kind) { self = EffectPage(rawValue: kind.page.rawValue) ?? .light }
+}
+
 /// Mist, streaks, rays and leaks: tap one to add it, tap it again to take it away. Several work together.
 struct EffectPanel: View {
     let lights: [LightEffect]
+    let blur: LensBlur?
+    @Binding var page: EffectPage
     @Binding var kind: LightEffect.Kind
     let thumbs: [LightEffect.Kind: UIImage]
     /// Clips only: a light can follow a thing. `following` = how far that is, 0…1.
     let canFollow: Bool
     let following: Double?
     let change: LightChange
+    let changeBlur: (_ live: Bool, (inout LensBlur?) -> Void) -> Void
     let follow: () -> Void
 
     private var light: LightEffect? { lights[kind] }
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 6) { ForEach(LightEffect.Kind.allCases) { tile($0) } }
-            slider("Amount", \.amount)
-            slider(kind.sizeName, \.size)
-            HStack(spacing: 6) {
-                if kind.takesPoint {
-                    if !kind.needsPoint { pointButton }
-                    if canFollow { followButton }
-                }
-                Spacer(minLength: 0)
-                ForEach(LightEffect.Tint.allCases) { swatch($0) }
+            Picker("Effect page", selection: $page) {
+                ForEach(EffectPage.available) { Text($0.rawValue).tag($0) }
             }
-            .frame(height: 36)
+            .pickerStyle(.segmented)
+            if page == .blur { blurPage } else { lightPage }
         }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 12)
+    }
+
+    @ViewBuilder private var lightPage: some View {
+        HStack(spacing: 6) { ForEach(page.kinds) { tile($0) } }
+        slider("Amount", \.amount)
+        slider(kind.sizeName, \.size)
+        HStack(spacing: 6) {
+            if kind.takesPoint {
+                if !kind.needsPoint { pointButton }
+                if canFollow { followButton }
+            }
+            Spacer(minLength: 0)
+            if kind.takesTint { ForEach(LightEffect.Tint.allCases) { swatch($0) } }
+        }
+        .frame(height: 36)
+    }
+
+    // MARK: Lens blur
+
+    @ViewBuilder private var blurPage: some View {
+        line("Aperture", blur.map { String(format: "f/%.1f", $0.stop) } ?? "Off", Binding(get: { blur?.amount ?? 0 }, set: { v in
+            changeBlur(true) { b in
+                if v < 1 { b = nil } else { b = b ?? LensBlur(); b?.amount = v }
+            }
+        }))
+        line("Depth", "\(Int(blur?.depth ?? LensBlur().depth))", Binding(get: { blur?.depth ?? LensBlur().depth }, set: { v in changeBlur(true) { $0?.depth = v } }))
+            .disabled(blur == nil)
+            .opacity(blur == nil ? 0.4 : 1)
+        HStack(spacing: 6) {
+            shape("Round", oval: false)
+            shape("Oval", oval: true)
+            if canFollow { followButton }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 36)
+        Spacer(minLength: 0)
+    }
+
+    private func line(_ name: String, _ text: String, _ value: Binding<Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(name).frame(width: 68, alignment: .leading)
+            Slider(value: value, in: 0...100, step: 1) { Text(name) } onEditingChanged: { if !$0 { change.done() } }
+            Text(text).monospacedDigit().frame(width: 46, alignment: .trailing)
+        }
+        .font(.subheadline.weight(.medium))
+        .frame(height: 40)
+    }
+
+    /// Tapped while it is on, it takes the blur away, like the lights.
+    private func shape(_ name: String, oval: Bool) -> some View {
+        let on = blur?.oval == oval
+        return Button(name) {
+            changeBlur(false) { b in
+                if on { b = nil } else { b = b ?? LensBlur(); b?.oval = oval }
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(on ? Color.accentColor : Color.secondary)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func tile(_ k: LightEffect.Kind) -> some View {
@@ -111,7 +178,7 @@ struct EffectPanel: View {
     }
 
     private var followButton: some View {
-        let on = light?.track != nil
+        let on = page == .blur ? blur?.track != nil : light?.track != nil
         return Button(action: follow) {
             Label {
                 // The number takes the place of the word, so nothing moves.
@@ -123,7 +190,7 @@ struct EffectPanel: View {
         .buttonStyle(.bordered)
         .controlSize(.small)
         .tint(on || following != nil ? Color.accentColor : Color.secondary)
-        .disabled(light?.spot == nil)
+        .disabled(page == .blur ? blur == nil : light?.spot == nil)
         .accessibilityLabel(following == nil ? "Follow" : "Stop following")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -154,7 +221,10 @@ extension LightEffect.Tint {
 
 /// The ring over the picture that moves a light; a square while the light follows a thing.
 struct LightMarker: View {
-    let light: LightEffect
+    /// Where it is at a second of the untouched clip, and how bright.
+    let at: (Double) -> (spot: LightEffect.Spot, strength: Double)?
+    let follows: Bool
+    var name = "Light"
     /// The picture as shown, and from the untouched picture (0…1, top left) to it.
     let size: CGSize
     var place = CGAffineTransform.identity
@@ -168,7 +238,7 @@ struct LightMarker: View {
         GeometryReader { geo in
             let fit = AVMakeRect(aspectRatio: CGSize(width: max(1, size.width), height: max(1, size.height)), insideRect: CGRect(origin: .zero, size: geo.size))
             let time = clip.map { c in map?.source(at: c.position) ?? 0 } ?? 0
-            if let at = light.light(at: time) {
+            if let at = at(time) {
                 let p = CGPoint(x: at.spot.x, y: at.spot.y).applying(place)
                 shape.opacity(0.25 + 0.75 * at.strength)
                     .frame(width: 44, height: 44)
@@ -180,7 +250,7 @@ struct LightMarker: View {
                     }.onEnded { _ in done() })
                     .position(x: fit.minX + p.x * fit.width, y: fit.minY + p.y * fit.height)
                     .accessibilityElement()
-                    .accessibilityLabel(light.track == nil ? "Light" : "Light, following")
+                    .accessibilityLabel(follows ? "\(name), following" : name)
             }
         }
         .coordinateSpace(.named("light"))
@@ -188,7 +258,7 @@ struct LightMarker: View {
     }
 
     @ViewBuilder private var shape: some View {
-        if light.track == nil {
+        if !follows {
             Circle().strokeBorder(.yellow, lineWidth: 2.5).frame(width: 30, height: 30).shadow(radius: 2)
         } else {
             RoundedRectangle(cornerRadius: 6).strokeBorder(.yellow, lineWidth: 2.5).frame(width: 40, height: 40).shadow(radius: 2)

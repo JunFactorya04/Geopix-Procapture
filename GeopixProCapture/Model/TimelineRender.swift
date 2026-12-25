@@ -11,6 +11,7 @@ struct TimelineLayer {
     /// Turns the stored picture upright.
     let upright: CGAffineTransform
     var motion = TimelineProject.Motion.none
+    let depth = DepthStream()
 }
 
 /// What `TimelineCompositor` draws between two times.
@@ -119,7 +120,8 @@ final class TimelineCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
         let size = CGSize(width: (own.width * scale).rounded(), height: (own.height * scale).rounded())
         let clip = layer.recipe.clip
         let placed = ClipFraming.place(source, clip: clip, into: size)
-        let moment = LightMoment(time: layer.map.source(at: time - layer.start), from: source.extent, clip: clip, into: size)
+        var moment = LightMoment(time: layer.map.source(at: time - layer.start), from: source.extent, clip: clip, into: size)
+        moment.depth = layer.depth
         var drawn = PhotoRenderer.apply(layer.recipe, to: placed.image, cube: layer.cube, photo: false, shrink: placed.scale, moment: moment)
         if layer.motion != .none {
             let m = layer.motion.at((time - layer.start) / max(layer.map.duration, 0.01))

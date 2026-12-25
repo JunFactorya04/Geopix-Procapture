@@ -28,7 +28,7 @@ enum SkinRenderer {
         guard !skin.isIdle, !photo.extent.isInfinite, !photo.extent.isEmpty else { return photo }
         var image = photo
         for face in faces(in: photo).prefix(skin.allFaces ? 12 : 1) {
-            if let gain = plane(face.map.gains(skin).map { $0 / 4 }, face.map.width, face.map.height, over: face.rect) {
+            if let gain = PhotoRenderer.numbers(face.map.gains(skin).map { $0 / 4 }, face.map.width, face.map.height, over: face.rect) {
                 let changed = image.cropped(to: face.rect).applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: gain])
                 image = changed.applyingFilter("CIColorMatrix", parameters: [
                     "inputRVector": CIVector(x: 4, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 4, z: 0, w: 0),
@@ -46,20 +46,6 @@ enum SkinRenderer {
             }
         }
         return image.cropped(to: photo.extent)
-    }
-
-    /// Values of a map as a picture over the face; numbers, not colours.
-    private static func plane(_ values: [Float], _ w: Int, _ h: Int, over rect: CGRect) -> CIImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
-              let data = CGDataProvider(data: values.withUnsafeBufferPointer { Data(buffer: $0) } as CFData),
-              let cg = CGImage(width: w, height: h, bitsPerComponent: 32, bitsPerPixel: 128, bytesPerRow: w * 16, space: space,
-                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                                                        | CGBitmapInfo.floatComponents.rawValue),
-                               provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        return CIImage(cgImage: cg, options: [.colorSpace: NSNull()]).clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: rect.width / CGFloat(w), y: rect.height / CGFloat(h))
-                .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
-            .cropped(to: rect)
     }
 
     // MARK: Finding
@@ -135,7 +121,7 @@ enum SkinRenderer {
         f.innerLips = face.innerLips.map(point)
         f.nose = face.nose.map(point)
         guard let map = SkinMap(pixels: pixels, width: w, height: h, face: f),
-              let skin = plane(map.skin.flatMap { [$0, $0, $0, 1] }, w, h, over: rect) else { return nil }
+              let skin = PhotoRenderer.numbers(map.skin.flatMap { [$0, $0, $0, 1] }, w, h, over: rect) else { return nil }
         return Found(rect: rect, map: map, width: width, skin: skin)
     }
 

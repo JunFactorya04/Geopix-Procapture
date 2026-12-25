@@ -4,6 +4,8 @@ import CoreImage
 struct LightMoment {
     var time = 0.0
     var place: ((LightEffect.Spot) -> CGPoint)?
+    /// Clips: measures how near things are, for the background blur.
+    var depth: DepthStream?
 
     init() {}
 
@@ -18,7 +20,7 @@ struct LightMoment {
 /// Draws `LightEffect`s with Core Image. All glows are made on a copy 640 pixels long, so a preview
 /// and a full-size export look the same, and a clip plays without waiting.
 enum LightRenderer {
-    private static let long: CGFloat = 640
+    static let long: CGFloat = 640
 
     static func apply(_ lights: [LightEffect], to input: CIImage, moment: LightMoment = LightMoment()) -> CIImage {
         let rect = input.extent
@@ -90,13 +92,18 @@ enum LightRenderer {
                 image = screen(small.grow(colour(disc(first, 0, reach, 1).cropped(to: small.rect), red, 0.85 * amount)), image)
                 image = screen(small.grow(colour(disc(first, 0, reach * 0.55, 1).cropped(to: small.rect), tint, 0.7 * amount)), image)
                 image = screen(small.grow(colour(disc(second, 0, reach * 0.7, 1).cropped(to: small.rect), red, 0.5 * amount)), image)
+            case .film: image = film(image, picture, tint, amount, size, moment.time, small)
+            case .tape: image = tape(image, amount, size, moment.time, small)
+            case .glitch: image = glitch(image, amount, size, moment.time, small)
+            case .dust: image = dust(image, tint, amount, size, moment.time, small)
+            case .snow, .rain, .embers, .bokeh: image = particles(light.kind, image, tint, amount, size, moment.time, small)
             }
         }
         return image.cropped(to: rect)
     }
 
     /// Between the picture and its small copy at the origin.
-    private struct Small {
+    struct Small {
         let rect: CGRect
         private let down: CGAffineTransform
         private let up: CGAffineTransform
@@ -118,18 +125,18 @@ enum LightRenderer {
         func grow(_ image: CIImage) -> CIImage { image.clampedToExtent().transformed(by: up).cropped(to: full) }
     }
 
-    private typealias RGB = (r: Double, g: Double, b: Double)
+    typealias RGB = (r: Double, g: Double, b: Double)
 
     /// Halfway to white: the middle of a streak is hotter than its ends.
-    private static func half(_ c: RGB) -> RGB { ((c.r + 1) / 2, (c.g + 1) / 2, (c.b + 1) / 2) }
+    static func half(_ c: RGB) -> RGB { ((c.r + 1) / 2, (c.g + 1) / 2, (c.b + 1) / 2) }
 
-    private static func clamp(_ image: CIImage) -> CIImage {
+    static func clamp(_ image: CIImage) -> CIImage {
         image.applyingFilter("CIColorClamp", parameters: [
             "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0), "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1),
         ])
     }
 
-    private static func matrix(_ image: CIImage, gain: CGFloat, lift: CGFloat) -> CIImage {
+    static func matrix(_ image: CIImage, gain: CGFloat, lift: CGFloat) -> CIImage {
         image.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: gain, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: gain, w: 0), "inputBiasVector": CIVector(x: lift, y: lift, z: lift, w: 0),
@@ -137,7 +144,7 @@ enum LightRenderer {
     }
 
     /// Brightness of `image` in one colour, mixed with the colour it has.
-    private static func colour(_ image: CIImage, _ tint: RGB, _ gain: CGFloat) -> CIImage {
+    static func colour(_ image: CIImage, _ tint: RGB, _ gain: CGFloat) -> CIImage {
         // A tinted light keeps some brightness from every channel, so red lamps also draw a blue streak.
         func row(_ own: Int, _ share: Double) -> CIVector {
             var v: [CGFloat] = [0.2126, 0.7152, 0.0722].map { $0 * 0.6 }
@@ -149,12 +156,12 @@ enum LightRenderer {
         ]))
     }
 
-    private static func highlights(_ image: CIImage, above: CGFloat) -> CIImage {
+    static func highlights(_ image: CIImage, above: CGFloat) -> CIImage {
         clamp(matrix(image, gain: 1 / (1 - above), lift: -above / (1 - above)))
     }
 
     /// Small bright spots only: a white sky must not turn into one wide streak. Plus the light put in by hand.
-    private static func lamps(_ picture: CIImage, _ own: (at: CGPoint, strength: CGFloat)?, _ rect: CGRect, radius: CGFloat) -> CIImage {
+    static func lamps(_ picture: CIImage, _ own: (at: CGPoint, strength: CGFloat)?, _ rect: CGRect, radius: CGFloat) -> CIImage {
         let bright = highlights(picture, above: 0.6)
         let wide = matrix(blur(bright, 9, rect), gain: 1.4, lift: 0)
         let spots = clamp(wide.applyingFilter("CISubtractBlendMode", parameters: [kCIInputBackgroundImageKey: bright]).cropped(to: rect))
@@ -163,7 +170,7 @@ enum LightRenderer {
     }
 
     /// White in the middle, black from `outer` on.
-    private static func disc(_ at: CGPoint, _ inner: CGFloat, _ outer: CGFloat, _ level: CGFloat) -> CIImage {
+    static func disc(_ at: CGPoint, _ inner: CGFloat, _ outer: CGFloat, _ level: CGFloat) -> CIImage {
         CIFilter(name: "CIRadialGradient", parameters: [
             "inputCenter": CIVector(x: at.x, y: at.y), "inputRadius0": inner, "inputRadius1": outer,
             "inputColor0": CIColor(red: level, green: level, blue: level), "inputColor1": CIColor(red: 0, green: 0, blue: 0),
@@ -171,7 +178,7 @@ enum LightRenderer {
     }
 
     /// The halo of a light put in by hand.
-    private static func glow(_ own: (at: CGPoint, strength: CGFloat)?, _ tint: RGB, _ reach: CGFloat, _ amount: CGFloat,
+    static func glow(_ own: (at: CGPoint, strength: CGFloat)?, _ tint: RGB, _ reach: CGFloat, _ amount: CGFloat,
                              _ small: Small, _ image: CIImage) -> CIImage {
         guard let own else { return image }
         let halo = disc(own.at, 0, reach, own.strength).cropped(to: small.rect)
@@ -180,37 +187,37 @@ enum LightRenderer {
         return screen(small.grow(colour(heart, half(half(tint)), amount * 1.3)), first)
     }
 
-    private static func blur(_ image: CIImage, _ radius: CGFloat, _ rect: CGRect) -> CIImage {
+    static func blur(_ image: CIImage, _ radius: CGFloat, _ rect: CGRect) -> CIImage {
         image.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: rect)
     }
 
-    private static func streak(_ image: CIImage, _ radius: CGFloat, _ angle: CGFloat, _ rect: CGRect) -> CIImage {
+    static func streak(_ image: CIImage, _ radius: CGFloat, _ angle: CGFloat, _ rect: CGRect) -> CIImage {
         // Black outside the picture: a lamp at the edge must not be smeared on from there.
         image.composited(over: CIImage(color: .black))
             .applyingFilter("CIMotionBlur", parameters: [kCIInputRadiusKey: radius, kCIInputAngleKey: angle]).cropped(to: rect)
     }
 
-    private static func zoom(_ image: CIImage, _ center: CGPoint, _ amount: CGFloat, _ rect: CGRect) -> CIImage {
+    static func zoom(_ image: CIImage, _ center: CGPoint, _ amount: CGFloat, _ rect: CGRect) -> CIImage {
         image.composited(over: CIImage(color: .black))
             .applyingFilter("CIZoomBlur", parameters: [kCIInputCenterKey: CIVector(x: center.x, y: center.y), "inputAmount": amount]).cropped(to: rect)
     }
 
-    private static func soften(_ image: CIImage, radius: CGFloat, share: CGFloat) -> CIImage {
+    static func soften(_ image: CIImage, radius: CGFloat, share: CGFloat) -> CIImage {
         let rect = image.extent
         return image.applyingFilter("CIDissolveTransition", parameters: [
             kCIInputTargetImageKey: blur(image, max(rect.width, rect.height) * radius, rect), kCIInputTimeKey: share,
         ])
     }
 
-    private static func screen(_ light: CIImage, _ image: CIImage) -> CIImage {
+    static func screen(_ light: CIImage, _ image: CIImage) -> CIImage {
         light.applyingFilter("CIScreenBlendMode", parameters: [kCIInputBackgroundImageKey: image])
     }
 
-    private static func multiply(_ a: CIImage, _ b: CIImage) -> CIImage {
+    static func multiply(_ a: CIImage, _ b: CIImage) -> CIImage {
         a.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: b])
     }
 
-    private static func maximum(_ a: CIImage, _ b: CIImage) -> CIImage {
+    static func maximum(_ a: CIImage, _ b: CIImage) -> CIImage {
         a.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: b])
     }
 }

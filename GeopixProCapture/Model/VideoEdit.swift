@@ -222,11 +222,13 @@ enum VideoTools {
         let limit = size.limit
         let out = (clip ?? ClipEdit()).outputSize(info.size.width, info.size.height, long: limit.long, short: limit.short)
         let target = CGSize(width: out.width, height: out.height)
+        let depth = DepthStream()
         let made = try await AVVideoComposition.videoComposition(with: timeline.composition, applyingCIFiltersWithHandler: { request in
             let (r, cube) = box.get()
             let placed = ClipFraming.place(request.sourceImage, clip: r.clip, into: target)
-            let moment = r.lights.isEmpty ? LightMoment()
+            var moment = r.lights.isEmpty && r.blur == nil ? LightMoment()
                 : LightMoment(time: map.source(at: request.compositionTime.seconds), from: request.sourceImage.extent, clip: r.clip, into: target)
+            moment.depth = depth
             request.finish(with: PhotoRenderer.apply(r, to: placed.image, cube: cube, photo: false, shrink: placed.scale, moment: moment),
                            context: PhotoRenderer.context)
         })
