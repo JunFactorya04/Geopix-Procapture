@@ -174,7 +174,7 @@ final class TimelapseMovie {
 
     /// One picture of the video: the photo cut to the canvas, evened out, then the edit.
     nonisolated static func draw(_ url: URL, raw: Bool, facts: PhotoFacts, gain: Double, recipe: PhotoRecipe?, cube: LUTCube?,
-                                 canvas: CGSize) -> CIImage? {
+                                 canvas: CGSize, time: Double = 0) -> CIImage? {
         // The copy has the photo's shape, if not its size.
         guard facts.width > 0, facts.height > 0 else { return nil }
         let fill = max(canvas.width / facts.width, canvas.height / facts.height)
@@ -185,7 +185,10 @@ final class TimelapseMovie {
             // Faces found anew in every photo would flicker.
             recipe.skin = nil
             let full = max(PhotoRenderer.longSide(url, raw: raw), 1)
-            image = PhotoRenderer.apply(recipe, to: image, cube: cube, shrink: min(pixels / full, 1))
+            // Snow, grain and leaks go on from photo to photo.
+            var moment = LightMoment()
+            moment.time = time
+            image = PhotoRenderer.apply(recipe, to: image, cube: cube, shrink: min(pixels / full, 1), moment: moment)
         }
         image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         let scale = max(canvas.width / image.extent.width, canvas.height / image.extent.height)
@@ -199,13 +202,13 @@ final class TimelapseMovie {
     /// A small picture for the screen.
     func preview(_ index: Int) async -> CGImage? {
         guard frames.indices.contains(index) else { return nil }
-        let frame = frames[index], gain = gains[index], recipe = recipe
+        let frame = frames[index], gain = gains[index], recipe = recipe, time = Double(index) / Double(max(fps, 1))
         let part = 960 / max(canvas.width, canvas.height)
         let small = CGSize(width: (canvas.width * part).rounded(), height: (canvas.height * part).rounded())
         let cube = await LookStore.shared.cube(for: recipe?.look)
         return await Task.detached(priority: .userInitiated) {
             autoreleasepool {
-                Self.draw(frame.proxy, raw: false, facts: frame.facts, gain: gain, recipe: recipe, cube: cube, canvas: small)
+                Self.draw(frame.proxy, raw: false, facts: frame.facts, gain: gain, recipe: recipe, cube: cube, canvas: small, time: time)
                     .flatMap(PhotoRenderer.cgImage)
             }
         }.value
@@ -314,9 +317,9 @@ final class TimelapseMovie {
             defer { ahead.forEach { $0.cancel() } }
             for i in frames.indices {
                 while next < frames.count, ahead.count < 3 {
-                    let frame = frames[next], gain = gains[next]
+                    let frame = frames[next], gain = gains[next], time = Double(next) / Double(max(fps, 1))
                     ahead.append(Task.detached(priority: .userInitiated) {
-                        Task.isCancelled ? nil : autoreleasepool { draw(frame.url, raw: frame.raw, facts: frame.facts, gain: gain, recipe: recipe, cube: cube, canvas: canvas) }
+                        Task.isCancelled ? nil : autoreleasepool { draw(frame.url, raw: frame.raw, facts: frame.facts, gain: gain, recipe: recipe, cube: cube, canvas: canvas, time: time) }
                     })
                     next += 1
                 }
