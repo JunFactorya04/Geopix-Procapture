@@ -123,6 +123,17 @@ final class LightEffectTests: XCTestCase {
         }
     }
 
+    /// Grain goes as far up as down: no white sparks on an even grey.
+    func testGrainIsEven() {
+        let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
+        let p = draw(LightRenderer.apply([effect(.film)], to: grey))
+        let all = (0..<360).flatMap { y in (0..<640).map { x in p[x, y][1] } }.sorted()
+        let middle = all[all.count / 2], low = all[all.count / 1000], high = all[all.count - 1 - all.count / 1000]
+        XCTAssertGreaterThan(middle - low, 6, "grain shows")
+        XCTAssertLessThan(middle - low, 60, "and stays fine")
+        XCTAssertLessThan(abs((high - middle) - (middle - low)), 12, "\(low) \(middle) \(high)")
+    }
+
     /// Left near, right far: only the right half blurs, its lamp becomes a disc, and the focus can be moved.
     func testLensBlurFollowsTheDepth() throws {
         let rect = CGRect(x: 0, y: 0, width: 640, height: 360)

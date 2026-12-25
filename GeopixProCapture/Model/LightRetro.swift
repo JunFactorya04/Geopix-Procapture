@@ -20,7 +20,7 @@ extension LightRenderer {
         let halo = blur(highlights(picture, above: 0.55), 3 + 5 * size, small.rect)
         var out = screen(small.grow(colour(halo, tint, 0.6 * amount)), image)
         out = matrix(out, gain: 1 - 0.05 * amount * chance(frame, 1), lift: 0.006 * amount)
-        return grain(out, amount: 0.2 * amount, size: 0.5 + 0.9 * size, frame: frame, small)
+        return grain(out, amount: 0.3 * amount, size: 0.5 + 0.9 * size, frame: frame, small)
     }
 
     static func tape(_ image: CIImage, _ amount: CGFloat, _ size: CGFloat, _ time: Double, _ small: Small) -> CIImage {
@@ -45,7 +45,7 @@ extension LightRenderer {
             let torn = out.clampedToExtent().transformed(by: CGAffineTransform(translationX: 9 * unit * amount, y: 0)).cropped(to: band)
             out = matrix(torn, gain: 1, lift: 0.03 * amount).composited(over: out)
         }
-        return grain(out, amount: 0.12 * amount, size: 0.8, frame: frame, small)
+        return grain(out, amount: 0.18 * amount, size: 0.8, frame: frame, small)
     }
 
     static func glitch(_ image: CIImage, _ amount: CGFloat, _ size: CGFloat, _ time: Double, _ small: Small) -> CIImage {
@@ -93,7 +93,8 @@ extension LightRenderer {
     private static func grain(_ image: CIImage, amount: CGFloat, size: CGFloat, frame: Int, _ small: Small) -> CIImage {
         guard amount > 0, let noise = CIFilter(name: "CIRandomGenerator")?.outputImage else { return image }
         let rect = image.extent, unit = max(rect.width, rect.height) / long * size
-        let grey = CIVector(x: amount, y: 0, z: 0, w: 0)
+        // From the opacity of the noise: its colours are divided by that opacity first, which makes white sparks.
+        let grey = CIVector(x: 0, y: 0, z: 0, w: amount)
         let field = noise.transformed(by: CGAffineTransform(translationX: -500 * chance(frame, 70), y: -500 * chance(frame, 71))
             .concatenating(CGAffineTransform(scaleX: unit, y: unit)))
             .cropped(to: rect)

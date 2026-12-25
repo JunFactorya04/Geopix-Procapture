@@ -2624,6 +2624,7 @@ struct ToolButton: View {
             VStack(spacing: 2) {
                 Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
                 Text(name).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 2)
             }
             .foregroundStyle(on ? Color.accentColor : Color.primary)
             .frame(maxWidth: .infinity)
