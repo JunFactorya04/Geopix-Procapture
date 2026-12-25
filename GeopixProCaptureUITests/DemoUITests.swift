@@ -121,6 +121,31 @@ final class DemoUITests: XCTestCase {
         expectSavedToPhotos(within: 60, most: 300)
     }
 
+    /// The same photos as one picture of star trails.
+    func testStarTrailFromTheLog() {
+        app.terminate()
+        app.launchArguments += ["-demoTimelapse", "YES"]
+        app.launch()
+        app.tabBars.buttons["Media"].tap()
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 60))
+        tile.tap()
+        let trail = app.segmentedControls.buttons["Star Trail"]
+        XCTAssertTrue(trail.waitForExistence(timeout: 20))
+        trail.tap()
+        XCTAssertTrue(app.navigationBars["Star Trail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Style Line"].exists)
+        let save = app.buttons["Save photo"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 180), "the preview is drawn")
+        XCTAssertTrue(save.isHittable, "on one screen")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "star-trail"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.segmentedControls.buttons["Video"].tap()
+        XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
+    }
+
     /// Two picked photos: everything between them can be added, and the run becomes a video.
     func testPickARunForAVideo() {
         app.tabBars.buttons["Media"].tap()

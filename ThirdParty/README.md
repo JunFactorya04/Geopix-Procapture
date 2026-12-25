@@ -11,4 +11,8 @@
 
 Licences are in ThirdParty/looks. Camera and film names say which look a file imitates. They are trademarks of their owners, who have no part in this app.
 
+# Star detection provenance
+
+- [StarKit](https://github.com/adomore/StarKit/tree/4a622e1) · MIT. SkyStars.swift finds stars the way its crates/starkit-core/src/detect.rs does, rewritten in Swift. Licence in ThirdParty/starkit. Alignment and star trails (SkyDrift, StarTrail.swift) are own code.
+
 Preserve the upstream license and attribution files in source distributions. Include Apache 2.0 and alpha2go NOTICE in app acknowledgments before binary distribution.
