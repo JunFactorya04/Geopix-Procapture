@@ -42,6 +42,14 @@ enum SkyStars {
             nonisolated(unsafe) let p = p.baseAddress!
             inBands(h) { rows in
                 for y in rows {
+                    if step == 1 {
+                        var at = image.data + y * w * 4, to = p + y * w
+                        for _ in 0..<w {
+                            to[0] = Float(Int32(at[0]) + 2 * Int32(at[1]) + Int32(at[2])) * scale
+                            to += 1; at += 4
+                        }
+                        continue
+                    }
                     for x in 0..<w {
                         var sum: Int32 = 0
                         for v in 0..<step {
@@ -91,21 +99,29 @@ enum SkyStars {
         let k2 = kernel.map { $0 * $0 }.reduce(0, +)
         let gain = max(k2 * k2 - 1 / Float(size * size), 1e-6).squareRoot()
         var across = [Float](repeating: 0, count: w * h), boxed = across, filtered = across
-        let kernelRow = kernel
+        // Along the rows, then down the columns. The kernel is the same on both sides of its middle, and the
+        // plain mean goes on from pixel to pixel by one in and one out.
+        let half = Array(kernel[radius...])
         across.withUnsafeMutableBufferPointer { a in
             boxed.withUnsafeMutableBufferPointer { b in
                 nonisolated(unsafe) let a = a.baseAddress!, b = b.baseAddress!
-                inBands(h) { rows in
-                    for y in rows {
-                        for x in radius..<w - radius {
-                            var s: Float = 0, m: Float = 0
-                            for k in 0..<size {
-                                let v = grey[y * w + x + k - radius]
-                                s += v * kernelRow[k]
-                                m += v
+                grey.withUnsafeBufferPointer { grey in
+                    nonisolated(unsafe) let grey = grey.baseAddress!
+                    inBands(h) { rows in
+                        let (k0, k1, k2, k3, k4, k5) = (half[0], half[1], half[2], half[3], half[4], half[5])
+                        for y in rows {
+                            var p = grey + y * w + radius, to = a + y * w + radius, mean = b + y * w + radius
+                            var m: Float = 0
+                            for k in 0..<size { m += p[k - radius] }
+                            var x = radius
+                            while x < w - radius {
+                                let near: Float = p[0] * k0 + (p[-1] + p[1]) * k1 + (p[-2] + p[2]) * k2
+                                let far: Float = (p[-3] + p[3]) * k3 + (p[-4] + p[4]) * k4 + (p[-5] + p[5]) * k5
+                                to[0] = near + far
+                                mean[0] = m
+                                if x + 1 < w - radius { m += p[radius + 1] - p[-radius] }
+                                x += 1; p += 1; to += 1; mean += 1
                             }
-                            a[y * w + x] = s
-                            b[y * w + x] = m / Float(size)
                         }
                     }
                 }
@@ -114,15 +130,23 @@ enum SkyStars {
         let rowSums = across, rowMeans = boxed
         filtered.withUnsafeMutableBufferPointer { f in
             nonisolated(unsafe) let f = f.baseAddress!
-            inBands(h) { rows in
-                for y in rows where y >= radius && y < h - radius {
-                    for x in radius..<w - radius {
-                        var s: Float = 0, m: Float = 0
-                        for k in 0..<size {
-                            s += rowSums[(y + k - radius) * w + x] * kernelRow[k]
-                            m += rowMeans[(y + k - radius) * w + x]
+            rowSums.withUnsafeBufferPointer { sums in
+                rowMeans.withUnsafeBufferPointer { means in
+                    nonisolated(unsafe) let sums = sums.baseAddress!, means = means.baseAddress!
+                    inBands(h) { rows in
+                        let (k0, k1, k2, k3, k4, k5) = (half[0], half[1], half[2], half[3], half[4], half[5]), area = 1 / Float(size * size)
+                        for y in rows where y >= radius && y < h - radius {
+                            var p = sums + y * w + radius, q = means + y * w + radius, to = f + y * w + radius
+                            var x = radius
+                            while x < w - radius {
+                                let near: Float = p[0] * k0 + (p[-w] + p[w]) * k1 + (p[-2 * w] + p[2 * w]) * k2
+                                let far: Float = (p[-3 * w] + p[3 * w]) * k3 + (p[-4 * w] + p[4 * w]) * k4 + (p[-5 * w] + p[5 * w]) * k5
+                                let above: Float = q[-5 * w] + q[-4 * w] + q[-3 * w] + q[-2 * w] + q[-w]
+                                let below: Float = q[5 * w] + q[4 * w] + q[3 * w] + q[2 * w] + q[w]
+                                to[0] = near + far - (above + below + q[0]) * area
+                                x += 1; p += 1; q += 1; to += 1
+                            }
                         }
-                        f[y * w + x] = s - m / Float(size)
                     }
                 }
             }

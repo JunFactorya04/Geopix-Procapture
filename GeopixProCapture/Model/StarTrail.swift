@@ -19,16 +19,21 @@ enum StarTrail {
     private struct Light: Sendable {
         var width: Int, height: Int, values: [Float]
 
-        /// Three colours at a pixel, smooth from part to part. Fills one row.
-        func row(_ y: Int, _ w: Int, into out: UnsafeMutablePointer<Float>) {
-            let cell = Float(StarTrail.cell)
+        /// Three colours at each pixel of row `y` in part `gx`, smooth from part to part.
+        func fill(_ gx: Int, _ count: Int, _ y: Int, into out: UnsafeMutablePointer<Float>) {
+            let cell = Float(StarTrail.cell), middle = StarTrail.cell / 2
             let v = min(max((Float(y) + 0.5) / cell - 0.5, 0), Float(height - 1)), y0 = Int(v), y1 = min(y0 + 1, height - 1), fy = v - Float(y0)
-            for x in 0..<w {
-                let u = min(max((Float(x) + 0.5) / cell - 0.5, 0), Float(width - 1)), x0 = Int(u), x1 = min(x0 + 1, width - 1), fx = u - Float(x0)
-                for c in 0..<3 {
-                    let a = values[(y0 * width + x0) * 3 + c] * (1 - fx) + values[(y0 * width + x1) * 3 + c] * fx
-                    let b = values[(y1 * width + x0) * 3 + c] * (1 - fx) + values[(y1 * width + x1) * 3 + c] * fx
-                    out[x * 3 + c] = a * (1 - fy) + b * fy
+            for c in 0..<3 {
+                func column(_ x: Int) -> Float {
+                    let x = min(max(x, 0), width - 1)
+                    return values[(y0 * width + x) * 3 + c] * (1 - fy) + values[(y1 * width + x) * 3 + c] * fy
+                }
+                let left = column(gx - 1), here = column(gx), right = column(gx + 1)
+                var to = out + c, x = 0
+                while x < count {
+                    let far = (Float(x) + 0.5) / cell - 0.5
+                    to[0] = x < middle ? here + (here - left) * far : here + (right - here) * far
+                    x += 1; to += 3
                 }
             }
         }
@@ -81,7 +86,7 @@ enum StarTrail {
         var sum: [UInt16] = [], w = 0, h = 0, used = 0
         var stars: [([SkyStars.Point], [SkyStars.Point])] = [], last: (index: Int, stars: [SkyStars.Point])?
         var spread: [Float] = [], spreads = 0, before: (index: Int, image: Bitmap)?
-        let looks = max(picks.count / 48, 1) * 2
+        let looks = max(picks.count / 24, 1) * 2
         for (k, i) in picks.enumerated() {
             if cancelled() { return nil }
             guard let image = reader.get(i, then: k + 1 < picks.count ? picks[k + 1] : nil) else { continue }
@@ -139,9 +144,9 @@ enum StarTrail {
             if cancelled() { return nil }
             let next = photo(i + 1)
             if let now = current {
-                pick(now, previous, next, sum, Float(used), noise, field, into: &light)
+                let lit = pick(now, previous, next, sum, Float(used), noise, field, into: &light)
                 let strength = style == .comet ? pow(Float(i + 1) / Float(n), 1.7) : 1
-                draw(light, strength, field, gap: Float(gap), steps: steps, w, h, into: &trails)
+                draw(light, lit, strength, field, gap: Float(gap), steps: steps, w, h, into: &trails)
             }
             (previous, current) = (current, next)
             progress((Double(picks.count) + Double(i + 1)) / rounds)
@@ -257,39 +262,40 @@ enum StarTrail {
         return Light(width: gw, height: gh, values: out)
     }
 
-    /// The light of the stars of one photo.
+    /// The light of the stars of one photo. Gives the parts of the picture that have any.
     private static func pick(_ now: (Bitmap, Light), _ previous: (Bitmap, Light)?, _ next: (Bitmap, Light)?, _ sum: [UInt16], _ used: Float,
-                             _ noise: [Float], _ field: Field?, into out: inout [UInt8]) {
+                             _ noise: [Float], _ field: Field?, into out: inout [UInt8]) -> [Bool] {
         let w = now.0.width, h = now.0.height, gw = parts(w), scale = 1 / used
-        out.withUnsafeMutableBufferPointer { o in
-            nonisolated(unsafe) let o = o.baseAddress!
-            inBands(h) { rows in
-                let light = UnsafeMutablePointer<Float>.allocate(capacity: w * 3)
-                defer { light.deallocate() }
-                sum.withUnsafeBufferPointer { sum in
-                    // Brightest of the nine pixels around where the star was or will be.
-                    func neighbour(_ photo: (Bitmap, Light)?, _ x: Float, _ y: Float, _ best: inout (Float, Float, Float)) {
-                        guard let photo else { return }
-                        let px = Int(x.rounded()), py = Int(y.rounded())
-                        guard px >= 1, py >= 1, px < w - 1, py < h - 1 else { return }
-                        let g = (py / cell * gw + px / cell) * 3
-                        for q in py - 1...py + 1 {
-                            for p in px - 1...px + 1 {
-                                let i = q * w + p
-                                best.0 = max(best.0, Float(photo.0.data[i * 4]) - Float(sum[i * 3]) * scale - photo.1.values[g])
-                                best.1 = max(best.1, Float(photo.0.data[i * 4 + 1]) - Float(sum[i * 3 + 1]) * scale - photo.1.values[g + 1])
-                                best.2 = max(best.2, Float(photo.0.data[i * 4 + 2]) - Float(sum[i * 3 + 2]) * scale - photo.1.values[g + 2])
+        var rowsLit = [Bool](repeating: false, count: h * gw)
+        rowsLit.withUnsafeMutableBufferPointer { lit in
+            nonisolated(unsafe) let lit = lit.baseAddress!
+            out.withUnsafeMutableBufferPointer { o in
+                nonisolated(unsafe) let o = o.baseAddress!
+                inBands(h) { rows in
+                    let light = UnsafeMutablePointer<Float>.allocate(capacity: cell * 3)
+                    defer { light.deallocate() }
+                    sum.withUnsafeBufferPointer { sum in
+                        // Brightest of the nine pixels around where the star was or will be.
+                        func neighbour(_ photo: (Bitmap, Light)?, _ x: Float, _ y: Float, _ best: inout (Float, Float, Float)) {
+                            guard let photo else { return }
+                            let px = Int(x.rounded()), py = Int(y.rounded())
+                            guard px >= 1, py >= 1, px < w - 1, py < h - 1 else { return }
+                            let g = (py / cell * gw + px / cell) * 3
+                            for q in py - 1...py + 1 {
+                                for p in px - 1...px + 1 {
+                                    let i = q * w + p
+                                    best.0 = max(best.0, Float(photo.0.data[i * 4]) - Float(sum[i * 3]) * scale - photo.1.values[g])
+                                    best.1 = max(best.1, Float(photo.0.data[i * 4 + 1]) - Float(sum[i * 3 + 1]) * scale - photo.1.values[g + 1])
+                                    best.2 = max(best.2, Float(photo.0.data[i * 4 + 2]) - Float(sum[i * 3 + 2]) * scale - photo.1.values[g + 2])
+                                }
                             }
                         }
-                    }
-                    for y in rows {
-                        now.1.row(y, w, into: light)
-                        for x in 0..<w {
-                            let i = y * w + x
+                        func star(_ x: Int, _ y: Int) {
+                            let i = y * w + x, l = (x - x / cell * cell) * 3
                             let sigma = noise[y / cell * gw + x / cell]
-                            var r = Float(now.0.data[i * 4]) - Float(sum[i * 3]) * scale - light[x * 3]
-                            var g = Float(now.0.data[i * 4 + 1]) - Float(sum[i * 3 + 1]) * scale - light[x * 3 + 1]
-                            var b = Float(now.0.data[i * 4 + 2]) - Float(sum[i * 3 + 2]) * scale - light[x * 3 + 2]
+                            var r = Float(now.0.data[i * 4]) - Float(sum[i * 3]) * scale - light[l]
+                            var g = Float(now.0.data[i * 4 + 1]) - Float(sum[i * 3 + 1]) * scale - light[l + 1]
+                            var b = Float(now.0.data[i * 4 + 2]) - Float(sum[i * 3 + 2]) * scale - light[l + 2]
                             if max(r, g, b) > 1.6 * sigma, let field {
                                 let d = field.at(x, y)
                                 var best: (Float, Float, Float) = (0, 0, 0)
@@ -301,24 +307,58 @@ enum StarTrail {
                             }
                             // Comes in softly above the noise.
                             let part = min(max((max(r, g, b) - 1.6 * sigma) / (1.5 * sigma), 0), 1)
-                            o[i * 3] = UInt8(min(max(r * part, 0), 255))
-                            o[i * 3 + 1] = UInt8(min(max(g * part, 0), 255))
-                            o[i * 3 + 2] = UInt8(min(max(b * part, 0), 255))
+                            let red = UInt8(min(max(r * part, 0), 255)), green = UInt8(min(max(g * part, 0), 255)), blue = UInt8(min(max(b * part, 0), 255))
+                            (o[i * 3], o[i * 3 + 1], o[i * 3 + 2]) = (red, green, blue)
+                            if red | green | blue > 0 { lit[y * gw + x / cell] = true }
+                        }
+                        let mean = sum.baseAddress!
+                        for y in rows {
+                            for gx in 0..<gw {
+                                let end = min((gx + 1) * cell, w), low = 1.6 * noise[y / cell * gw + gx]
+                                now.1.fill(gx, end - gx * cell, y, into: light)
+                                var x = gx * cell - 1, from = now.0.data + (y * w + x) * 4, at = mean + (y * w + x) * 3, to = o + (y * w + x) * 3, l = light - 3
+                                while x + 1 < end {
+                                    x += 1; from += 4; at += 3; to += 3; l += 3
+                                    // Most of the picture is not above the noise.
+                                    if Float(from[0]) - Float(at[0]) * scale - l[0] <= low, Float(from[1]) - Float(at[1]) * scale - l[1] <= low,
+                                       Float(from[2]) - Float(at[2]) * scale - l[2] <= low {
+                                        to[0] = 0; to[1] = 0; to[2] = 0
+                                        continue
+                                    }
+                                    star(x, y)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        var lit = [Bool](repeating: false, count: parts(h) * gw)
+        for y in 0..<h { for gx in 0..<gw where rowsLit[y * gw + gx] { lit[y / cell * gw + gx] = true } }
+        return lit
     }
 
     /// Adds one photo's stars to the trails, moved on over the time the shutter was closed.
-    private static func draw(_ light: [UInt8], _ strength: Float, _ field: Field?, gap: Float, steps: Int, _ w: Int, _ h: Int, into trails: inout [UInt8]) {
+    private static func draw(_ light: [UInt8], _ lit: [Bool], _ strength: Float, _ field: Field?, gap: Float, steps: Int, _ w: Int, _ h: Int, into trails: inout [UInt8]) {
+        // Parts without a star near enough to reach them are left out.
+        let gw = parts(w), gh = parts(h), reach = (Int((field?.longest ?? 0) * Double(gap)) + 2 + cell) / cell
+        var near = [Bool](repeating: false, count: gw * gh)
+        for gy in 0..<gh {
+            for gx in 0..<gw where lit[gy * gw + gx] {
+                for y in max(gy - reach, 0)...min(gy + reach, gh - 1) { for x in max(gx - reach, 0)...min(gx + reach, gw - 1) { near[y * gw + x] = true } }
+            }
+        }
+        let wanted = near
         trails.withUnsafeMutableBufferPointer { t in
             nonisolated(unsafe) let t = t.baseAddress!
             inBands(h) { rows in
                 light.withUnsafeBufferPointer { light in
                     let light = light.baseAddress!
-                    for y in rows { for x in 0..<w { blend(light, field, gap, steps, strength, x, y, w, h, t) } }
+                    for y in rows {
+                        for gx in 0..<gw where wanted[y / cell * gw + gx] {
+                            for x in gx * cell..<min((gx + 1) * cell, w) { blend(light, field, gap, steps, strength, x, y, w, h, t) }
+                        }
+                    }
                 }
             }
         }
