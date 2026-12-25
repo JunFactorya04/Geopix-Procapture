@@ -13,7 +13,7 @@ enum StarTrail {
 
     static let fewest = 5
     /// Part of the sky measured as one: its brightness and its noise.
-    private static let cell = 64
+    static let cell = 64
 
     /// Brightness of the parts of one photo against the mean: clouds, the moon, another exposure.
     private struct Light: Sendable {
@@ -39,39 +39,12 @@ enum StarTrail {
         }
     }
 
-    /// Reads the next photo while this one is worked on.
-    private final class Reader: @unchecked Sendable {
-        private let load: @Sendable (Int) -> Bitmap?
-        private let queue = DispatchQueue(label: "startrail.read", qos: .userInitiated)
-        private var ahead: (index: Int, group: DispatchGroup, box: Box)?
-        private final class Box: @unchecked Sendable { var image: Bitmap? }
-
-        init(_ load: @escaping @Sendable (Int) -> Bitmap?) { self.load = load }
-
-        func get(_ i: Int, then next: Int?) -> Bitmap? {
-            var image: Bitmap?
-            if let ahead, ahead.index == i {
-                ahead.group.wait()
-                image = ahead.box.image
-            } else {
-                image = load(i)
-            }
-            ahead = nil
-            if let next {
-                let group = DispatchGroup(), box = Box(), load = load
-                queue.async(group: group) { box.image = load(next) }
-                ahead = (next, group, box)
-            }
-            return image
-        }
-    }
-
     /// `gap`: the part of the time from photo to photo in which the shutter was closed; the trails are closed over it.
     /// `load` gives photo number i, nil when it cannot be read. nil = cancelled.
     static func make(count n: Int, style: Style, gap: Double, load: @escaping @Sendable (Int) -> Bitmap?,
                      cancelled: () -> Bool = { false }, progress: (Double) -> Void = { _ in }) throws -> (image: Bitmap, drift: SkyDrift?)? {
         guard n >= fewest else { throw Problem.tooFew }
-        let reader = Reader(load)
+        let reader = PhotoReader(load)
 
         // First the mean of up to 250 photos, taken in pairs, and the way of the stars from photo to photo.
         let pairs = min(n / 2, 125)
@@ -179,10 +152,10 @@ enum StarTrail {
         return (out, drift)
     }
 
-    private static func parts(_ size: Int) -> Int { (size + cell - 1) / cell }
+    static func parts(_ size: Int) -> Int { (size + cell - 1) / cell }
 
     /// The way of the stars on a grid of every 16th pixel: quick to read.
-    private struct Field: Sendable {
+    struct Field: Sendable {
         let columns: Int, x: [Float], y: [Float], longest: Double
 
         init(_ drift: SkyDrift, _ w: Int, _ h: Int) {
@@ -208,7 +181,7 @@ enum StarTrail {
     }
 
     /// Noise of each part of the picture, from two photos in a row.
-    private static func difference(_ a: Bitmap, _ b: Bitmap) -> [Float] {
+    static func difference(_ a: Bitmap, _ b: Bitmap) -> [Float] {
         let gw = parts(a.width), gh = parts(a.height)
         var out = [Float](repeating: 0, count: gw * gh)
         out.withUnsafeMutableBufferPointer { o in
@@ -394,5 +367,32 @@ enum StarTrail {
         t[i] = max(t[i], UInt8(r * strength))
         t[i + 1] = max(t[i + 1], UInt8(g * strength))
         t[i + 2] = max(t[i + 2], UInt8(b * strength))
+    }
+}
+
+/// Reads the next photo while this one is worked on.
+final class PhotoReader: @unchecked Sendable {
+    private let load: @Sendable (Int) -> Bitmap?
+    private let queue = DispatchQueue(label: "photos.read", qos: .userInitiated)
+    private var ahead: (index: Int, group: DispatchGroup, box: Box)?
+    private final class Box: @unchecked Sendable { var image: Bitmap? }
+
+    init(_ load: @escaping @Sendable (Int) -> Bitmap?) { self.load = load }
+
+    func get(_ i: Int, then next: Int?) -> Bitmap? {
+        var image: Bitmap?
+        if let ahead, ahead.index == i {
+            ahead.group.wait()
+            image = ahead.box.image
+        } else {
+            image = load(i)
+        }
+        ahead = nil
+        if let next {
+            let group = DispatchGroup(), box = Box(), load = load
+            queue.async(group: group) { box.image = load(next) }
+            ahead = (next, group, box)
+        }
+        return image
     }
 }
