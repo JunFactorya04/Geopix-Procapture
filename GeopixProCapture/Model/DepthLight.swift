@@ -127,21 +127,11 @@ enum DepthLightRenderer {
 
 /// The skin of people in a photo. By colour alone a lit wall would count as skin too.
 enum SkinFinder {
-    private final class Box { let mask: CIImage?; init(_ m: CIImage?) { mask = m } }
-    private static let known: NSCache<CIImage, Box> = {
-        let store = NSCache<CIImage, Box>()
-        store.countLimit = 2
-        return store
-    }()
+    private static let known = RecentPhotos<CIImage?>()
 
-    static func mask(of photo: CIImage) -> CIImage? {
-        if let hit = known.object(forKey: photo) { return hit.mask }
-        let mask = find(in: photo)
-        known.setObject(Box(mask), forKey: photo)
-        return mask
-    }
+    static func mask(of photo: CIImage) -> CIImage? { known.value(of: photo) { find(in: photo) } }
     /// For tests: where the people are is given.
-    static func remember(_ mask: CIImage?, of photo: CIImage) { known.setObject(Box(mask), forKey: photo) }
+    static func remember(_ mask: CIImage?, of photo: CIImage) { known.keep(mask, of: photo) }
 
     private static func find(in photo: CIImage) -> CIImage? {
         let rect = photo.extent

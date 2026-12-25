@@ -64,6 +64,34 @@ struct DepthMap: Sendable {
     }
 }
 
+/// What was measured in the last photos. An NSCache may drop any of them, also the newest one, and then
+/// everything is measured again at the next touch of a slider.
+final class RecentPhotos<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var kept: [(photo: CIImage, value: Value)] = []
+
+    init(limit: Int = 2) { self.limit = limit }
+
+    func value(of photo: CIImage, measure: () -> Value) -> Value {
+        lock.lock()
+        let hit = kept.first { $0.photo === photo }
+        lock.unlock()
+        if let hit { return hit.value }
+        let new = measure()
+        keep(new, of: photo)
+        return new
+    }
+
+    func keep(_ value: Value, of photo: CIImage) {
+        lock.lock()
+        defer { lock.unlock() }
+        kept.removeAll { $0.photo === photo }
+        kept.append((photo, value))
+        if kept.count > limit { kept.removeFirst() }
+    }
+}
+
 /// Depth Anything V2 Small (Apache License 2.0) on the iPhone's Neural Engine.
 enum DepthFinder {
     static let name = "DepthAnythingV2SmallF16"
@@ -115,22 +143,12 @@ enum DepthFinder {
 
     // MARK: Photos
 
-    private final class Box { let map: DepthMap?; init(_ m: DepthMap?) { map = m } }
-    private static let known: NSCache<CIImage, Box> = {
-        let store = NSCache<CIImage, Box>()
-        store.countLimit = 2
-        return store
-    }()
+    private static let known = RecentPhotos<DepthMap?>()
 
     /// The same photo is measured once.
-    static func map(of photo: CIImage) -> DepthMap? {
-        if let hit = known.object(forKey: photo) { return hit.map }
-        let map = find(in: photo)
-        known.setObject(Box(map), forKey: photo)
-        return map
-    }
+    static func map(of photo: CIImage) -> DepthMap? { known.value(of: photo) { find(in: photo) } }
     /// For tests: a photo with a depth that is given.
-    static func remember(_ map: DepthMap, of photo: CIImage) { known.setObject(Box(map), forKey: photo) }
+    static func remember(_ map: DepthMap, of photo: CIImage) { known.keep(map, of: photo) }
 }
 
 /// The depth of a playing clip: measured often enough for the eye, and steadied from picture to picture.

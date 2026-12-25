@@ -93,7 +93,7 @@ struct EffectPanel: View {
         let value = (depth ?? DepthLight())[keyPath: path]
         return HStack(spacing: 8) {
             Text(name).frame(width: 62, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { changeDepth(path, $0) }), in: range, step: 1) {
+            Slider(value: Binding(get: { value }, set: { changeDepth(path, $0.rounded()) }), in: range) {
                 Text(name)
             } onEditingChanged: { if !$0 { change.done() } }
             Text(range.lowerBound < 0 && value > 0 ? "+\(Int(value))" : "\(Int(value))").monospacedDigit().frame(width: 42, alignment: .trailing)

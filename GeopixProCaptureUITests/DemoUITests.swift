@@ -366,7 +366,8 @@ final class DemoUITests: XCTestCase {
         let night = app.buttons["Template Night Drive"]
         XCTAssertTrue(night.waitForExistence(timeout: 5))
         night.tap()
-        XCTAssertTrue(night.isSelected)
+        let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: night)
+        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "the template is on")
         app.buttons["Sound"].tap()
         app.buttons["Riser"].tap()
         app.buttons["Riser 2"].tap()

@@ -108,6 +108,21 @@ final class DepthLightTests: XCTestCase {
         XCTAssertLessThan(look(0, 0, 0).max() ?? 255, 4)
     }
 
+    /// The photo on the screen is never measured twice, however many were open before it.
+    func testTheNewestPhotoIsRemembered() {
+        let recent = RecentPhotos<Int?>()
+        for i in 0..<50 {
+            let photo = CIImage(color: .white).cropped(to: rect)
+            var runs = 0
+            for _ in 0..<3 { XCTAssertEqual(recent.value(of: photo) { runs += 1; return i }, i) }
+            XCTAssertEqual(runs, 1)
+        }
+        let blank = CIImage(color: .black).cropped(to: rect)
+        var runs = 0
+        for _ in 0..<3 { XCTAssertNil(recent.value(of: blank) { runs += 1; return nil }) }
+        XCTAssertEqual(runs, 1, "nothing found is an answer too")
+    }
+
     func testDepthIsSavedWithTheEdit() throws {
         var r = PhotoRecipe()
         r.depth = DepthLight()
