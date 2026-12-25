@@ -80,12 +80,16 @@ jobs:
           UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for v in d.values() for x in v][0])')
           ARGS=(); for t in $ONLY; do ARGS+=("-only-testing:$t"); done
           set +e
+          rm -f /tmp/geopix-stall
+          ( while sleep 5; do if [ -f /tmp/geopix-stall ]; then rm /tmp/geopix-stall; for x in $(pgrep GeopixProCapture) $(pgrep -f videocodecd) $(pgrep -f mediaserverd); do sample $x 2 -file /tmp/stall-$x-$(date +%s).txt >/dev/null 2>&1; done; fi; done ) &
           xcodebuild test ${ARGS[@]+"${ARGS[@]}"} -project GeopixProCapture.xcodeproj -scheme GeopixProCapture \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath dd \
             -resultBundlePath tests.xcresult CODE_SIGNING_ALLOWED=NO > test.log 2>&1
           CODE=$?
           set -e
           grep -E "Test Case .*(passed|failed)|error:|Executed|TEST (SUCCEEDED|FAILED)" test.log | tee screenshots/tests.txt || true
+          grep "EXPORT " test.log || true
+          for f in /tmp/stall-*.txt; do [ -f "$f" ] && echo "=== $f" && head -c 60000 "$f"; done
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
       - name: Publish screenshots to the ci-screenshots branch (easy to view on GitHub)
