@@ -41,9 +41,15 @@ shot() { # name appearance tab detail demoMode [extra launch arguments]
 
 shot 01_dashboard        light dashboard ""     "AUTO SHOOT"
 shot 02_control          light control   ""     "AUTO SHOOT"
+shot 02b_auto_ramp_ai     light control  _ramp  "TIMELAPSE" -demoCamera sony
+shot 02c_auto_ramp_ai_dark dark control  _ramp  "TRAIL MODE"
 shot 03_auto_shoot       light control   as     "AUTO SHOOT"
 shot 04_trail            light control   tl     "TRAIL MODE"
+shot 04b_trail_camera    light control   tl     "TRAIL MODE" -demoCamera sony
+shot 04c_trail_ramp      light control   tl     "TRAIL MODE" -demoCamera sony -demoRamp YES
+shot 04d_trail_ramp_two  dark  control   tl     "TRAIL MODE" -demoCamera two -demoRamp YES
 shot 05_multi_box        light control   mb     "MULTI BOX"
+shot 05b_multi_box_ramp  light control   mb     "MULTI BOX" -demoCamera two -demoRamp YES
 shot 06_timelapse        light control   tp     "TIMELAPSE"
 shot 06b_timelapse_camera light control  tp     "TIMELAPSE" -demoCamera sony
 shot 06c_timelapse_ramp   light control  tp     "TIMELAPSE" -demoCamera sony -demoRamp YES

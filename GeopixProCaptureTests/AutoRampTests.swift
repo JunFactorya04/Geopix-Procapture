@@ -114,11 +114,34 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(ramp.add(lamps, camera: last, range: range(maxISO: 6400), interval: 15), .hold)
     }
 
-    func testSkipsPhotosTakenBeforeTheLastChange() {
-        var ramp = ExposureRamp()
-        let old = Exposure(shutter: 1.0 / 60, iso: 100), new = Exposure(shutter: 1.0 / 40, iso: 100)
-        ramp.start(with: .init(level: -3, clipped: 0), at: old)
-        XCTAssertEqual(ramp.add(.init(level: -5, clipped: 0, exposure: old), camera: new, range: range(), interval: 15), .skipped)
+    /// On a slow link photos come in several shots late, taken with settings from before the last changes.
+    func testLatePhotosDoNotOvershoot() {
+        for late in [1, 4, 8] {
+            var ramp = ExposureRamp(), camera = Exposure(shutter: 1.0 / 200, iso: 100), queue: [ExposureRamp.Reading] = []
+            var turns = 0, last = 0.0, worst = 0.0
+            for n in 0..<1440 {
+                let light = sunset(Double(n) * 5 / 60)
+                worst = max(worst, abs(light + camera.stops - (7 + log2(1.0 / 200))))
+                queue.append(.init(level: light + camera.stops, clipped: 0, exposure: camera))
+                guard queue.count > late else { continue }
+                let photo = queue.removeFirst()
+                guard ramp.reference != nil else { ramp.start(with: photo, at: photo.exposure ?? camera); continue }
+                guard case .change(let next) = ramp.add(photo, camera: camera, range: range(), interval: 5) else { continue }
+                let move = next.stops - camera.stops
+                if move * last < 0 { turns += 1 }
+                last = move
+                camera = next
+            }
+            XCTAssertEqual(turns, 0, "\(late) photos late")
+            // Up to 1.4 stops darker on purpose: night.
+            XCTAssertLessThan(worst, 2.4, "\(late) photos late")
+        }
+    }
+
+    func testBlackOrWhiteIsNoStart() {
+        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: log2(0.002), clipped: 0)))
+        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: -0.2, clipped: 0.8)))
+        XCTAssertTrue(ExposureRamp.canStart(with: .init(level: -6, clipped: 0.05)))
     }
 
     func testAShorterIntervalMovesTimeToISO() {
@@ -127,6 +150,54 @@ final class AutoRampTests: XCTestCase {
         ramp.start(with: .init(level: -3, clipped: 0), at: slow)
         XCTAssertEqual(ramp.add(.init(level: -3, clipped: 0, exposure: slow), camera: slow, range: range(interval: 5), interval: 5),
                        .change(.init(shutter: 3.2, iso: 320)))
+    }
+
+    // MARK: Bulb
+
+    /// Runners of any speed: the usual exposure keeps its brightness, and steady light changes nothing.
+    private func bulb(from iso: Double, photos: Int, ev: (Int) -> Double = { _ in 0 }, time: (Int) -> Double,
+                      light: (Int) -> Double) -> (iso: Double, changes: Int, ramp: ExposureRamp) {
+        var ramp = ExposureRamp(), iso = iso, changes = 0
+        for n in 0..<photos {
+            let taken = Exposure(shutter: time(n), iso: iso)
+            let photo = ExposureRamp.Reading(level: light(n) + taken.stops, clipped: 0, exposure: taken)
+            guard ramp.reference != nil else { ramp.start(with: photo, at: taken); continue }
+            if ramp.offset != ev(n) { ramp.offset = ev(n) }
+            if case .change(let next) = ramp.add(bulb: photo, iso: iso, isos: isos, maxISO: 3200, interval: 15) {
+                iso = next.iso
+                changes += 1
+            }
+        }
+        return (iso, changes, ramp)
+    }
+
+    private let runners: [Double] = [6, 4, 9, 5, 13, 6, 3, 7]
+
+    func testRunnersOfDifferentSpeedDoNotTurnTheISO() {
+        let r = bulb(from: 400, photos: 80, time: { n in n == 0 ? 6 : runners[n % 8] }, light: { _ in -6 })
+        XCTAssertEqual(r.changes, 0, "1 to 2 stops of difference between photos is the runner, not the light")
+        XCTAssertEqual(r.iso, 400)
+    }
+
+    func testBulbISOFollowsTheLightAndStopsAtTheMaximum() {
+        // Three stops darker; the night drop lets 0.3 of them stay dark.
+        let dusk = bulb(from: 100, photos: 120, time: { n in runners[n % 8] }, light: { -6 - 3 * min(Double($0) / 90, 1) })
+        XCTAssertEqual(log2(dusk.iso / 100), 2.7, accuracy: 0.6)
+        let night = bulb(from: 800, photos: 120, time: { _ in 6 }, light: { -6 - 6 * min(Double($0) / 90, 1) })
+        XCTAssertEqual(night.iso, 3200)
+    }
+
+    func testLongerMaxBulbLowersTheISO() {
+        let r = bulb(from: 800, photos: 40, time: { $0 < 10 ? 5 : 10 }, light: { _ in -6 })
+        XCTAssertEqual(log2(r.iso / 800), -1, accuracy: 0.5)
+    }
+
+    func testEVMovesTheTargetDuringTheShoot() {
+        for thirds in [-6, -4, -2, 2, 4, 6] {
+            let ev = Double(thirds) / 3
+            let r = bulb(from: 500, photos: 60, ev: { $0 < 10 ? 0 : ev }, time: { n in runners[n % 8] }, light: { _ in -6 })
+            XCTAssertEqual(log2(r.iso / 500), ev, accuracy: 0.65, "\(ev) EV")
+        }
     }
 
     func testMeterReadsStopsFromAPhoto() throws {
@@ -277,5 +348,87 @@ final class AutoRampTests: XCTestCase {
         report(model, mode: "A")
         for _ in 0..<100 where ramp.phase == .switching { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ramp.phase, .needsManual)
+    }
+
+    /// The app was closed during a shoot: the same target as before, also with another first photo.
+    @MainActor
+    func testGoesOnWithTheSameBrightnessAfterTheAppWasClosed() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let place = AutoRamp.Place(mode: "TIMELAPSE", box: 0, label: "A", camera: "cam", identity: nil)
+        let before = AutoRamp()
+        before.book = RampBook(root: root)
+        let model = camera(Stub(), mode: "M")
+        before.start(model, interval: { 15 }, place: place, shots: { 12 }, reconnect: {})
+        before.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+        before.ev = 2
+        before.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+
+        // Read again from the disk, as after a new start.
+        let book = RampBook(root: root), saved = try XCTUnwrap(book.running["cam"]), after = AutoRamp()
+        XCTAssertEqual(saved.shots, 12)
+        XCTAssertEqual(saved.place, place)
+        after.book = book
+        after.start(camera(Stub(), mode: "M"), interval: { 15 }, place: place, resume: saved, reconnect: {})
+        XCTAssertEqual(after.phase, .running)
+        XCTAssertEqual(after.ramp.reference?.level, -3)
+        XCTAssertEqual(after.ev, 2)
+        XCTAssertEqual(after.photos, 2)
+        after.stop()
+        XCTAssertNil(RampBook(root: root).running["cam"], "turned off by hand: over")
+        before.stop()
+    }
+
+    @MainActor
+    func testRawOnlySaysWhatToSet() {
+        let model = camera(Stub(), mode: "M"), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, reconnect: {})
+        defer { ramp.stop() }
+        model.receivedRawOnly()
+        XCTAssertEqual(ramp.status.0, "Set RAW+JPEG")
+    }
+
+    @MainActor
+    func testEVChoices() {
+        XCTAssertEqual(AutoRamp.evChoices.filter { $0 >= 0 }.map(AutoRamp.evText), ["0", "+0.3", "+0.7", "+1.0", "+1.3", "+1.7", "+2.0"])
+        let ramp = AutoRamp()
+        for ev in AutoRamp.evChoices {
+            ramp.ev = ev
+            XCTAssertEqual(ramp.ev, ev)
+        }
+    }
+
+    /// Trail: mode and shutter are the box's, and the ISO waits until the shutter is closed.
+    @MainActor
+    func testBulbTurnsOnlyTheISOBetweenExposures() async throws {
+        let stub = Stub(), model = camera(stub, mode: "M")
+        model.applyRemote(.shutter, value: "Bulb", ability: ["Bulb", "1/100"])
+        final class Box { var open = false }
+        let box = Box(), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, bulb: .init(mode: "TRAIL MODE", isRunning: { true }, isOpen: { box.open }), reconnect: {})
+        defer { ramp.stop() }
+        func photo(_ level: Double, _ time: Double) {
+            ramp.take(.init(level: level + log2(time / 6), clipped: 0, exposure: .init(shutter: time, iso: 100)))
+        }
+        photo(-3, 6)
+        XCTAssertEqual(ramp.phase, .running)
+        box.open = true
+        photo(-3.5, 6)
+        photo(-3.5, 6)
+        XCTAssertEqual(stub.sent, [], "the shutter is open")
+        box.open = false
+        for _ in 0..<100 where stub.sent.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(stub.sent.count, 1)
+        XCTAssertTrue(["125", "160"].contains(stub.sent.first ?? ""), "one step of ISO, nothing else")
+    }
+
+    @MainActor
+    func testBulbAsksForTheCameraOnBulb() {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, bulb: .init(mode: "MULTI BOX", isRunning: { true }, isOpen: { false }), reconnect: {})
+        defer { ramp.stop() }
+        ramp.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 0.01, iso: 100)))
+        XCTAssertEqual(ramp.phase, .needsManual)
+        XCTAssertEqual(stub.sent, [])
     }
 }

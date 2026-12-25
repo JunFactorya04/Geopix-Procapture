@@ -132,7 +132,7 @@ struct ExposureChart: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 56)
+            .frame(height: 46)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .card()

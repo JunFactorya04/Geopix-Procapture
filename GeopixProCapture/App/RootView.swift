@@ -7,6 +7,7 @@ enum AppTab: String {
 enum Route: Hashable {
     case section(String)
     case boxes
+    case autoRamp
 }
 
 /// Shared navigation state so any screen can switch tab or push a section / the Boxes page.
@@ -51,6 +52,8 @@ struct RootView: View {
                             SectionDetailView(sectionID: id).zoomDestination(id: id, in: zoom)
                         case .boxes:
                             BoxesView()
+                        case .autoRamp:
+                            AutoRampAIView().zoomDestination(id: "autoRamp", in: zoom)
                         }
                     }
             }
@@ -81,6 +84,7 @@ struct RootView: View {
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
+        .onChange(of: rig.resumeKey(store), initial: true) { rig.resumeRamps(store) }
         // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
         .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
         .onOpenURL { url in
@@ -92,6 +96,7 @@ struct RootView: View {
             switch newPath.last {
             case .section(let id): savedDetail = id
             case .boxes: savedDetail = "_add"
+            case .autoRamp: savedDetail = "_ramp"
             case nil: savedDetail = ""
             }
         }
@@ -130,6 +135,8 @@ struct RootView: View {
         nav.tab = nav.teamLink == nil ? (AppTab(rawValue: savedTab) ?? .dashboard) : .device
         if savedDetail == "_add" {
             nav.path = [.boxes]
+        } else if savedDetail == "_ramp" {
+            nav.path = [.autoRamp]
         } else if !savedDetail.isEmpty {
             nav.path = [.section(savedDetail)]
         }
