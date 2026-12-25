@@ -11,6 +11,14 @@ final class DemoUITests: XCTestCase {
         app.launch()
     }
 
+    /// Not for main: what does the app do when a test fails? The sampler of the workflow looks while it still runs.
+    override func tearDown() {
+        if (testRun?.failureCount ?? 0) + (testRun?.unexpectedExceptionCount ?? 0) > 0 {
+            try? "x".write(toFile: "/tmp/geopix-stall", atomically: true, encoding: .utf8)
+            Thread.sleep(forTimeInterval: 40)
+        }
+    }
+
     /// Waits for the note after an export; the first export on a device asks for access to Photos.
     /// `seconds` is the longest time without progress: a long export on a slow machine counts as going on
     /// for as long as its number changes, up to `most`.

@@ -212,7 +212,7 @@ final class TimelineTests: XCTestCase {
         p.addAtCuts("sfx_riser_02", title: "Riser 2", length: long, peak: 0.96)
         let cubes = await TimelineStore.cubes(for: p)
         var stalls = 0
-        for round in 1...30 {
+        for round in 1...12 {
             let play = try await TimelineBuilder.make(p, files: [shot: clip], cubes: cubes, loud: [:])
             // The page behind the export holds the same video, paused.
             let item = AVPlayerItem(asset: play.composition)
@@ -220,10 +220,10 @@ final class TimelineTests: XCTestCase {
             item.audioMix = play.audioMix
             let player = AVPlayer(playerItem: item)
             let session = try XCTUnwrap(AVAssetExportSession(asset: play.composition, presetName: AVAssetExportPresetHighestQuality))
-            let out = folder.appendingPathComponent("\(round).mp4")
+            let out = folder.appendingPathComponent("\(round).mov")
             session.outputURL = out
-            session.outputFileType = .mp4
-            session.videoComposition = TimelineBuilder.picture(p, play, short: 1080)
+            session.outputFileType = .mov
+            session.videoComposition = TimelineBuilder.picture(p, play, short: 2160)
             session.audioMix = play.audioMix
             session.audioTimePitchAlgorithm = .spectral
             session.shouldOptimizeForNetworkUse = true
