@@ -183,13 +183,17 @@ struct PhotoRecipe: Codable, Hashable {
     var lights: [LightEffect] = []
     /// Background blur (Effect tab), for photos and clips.
     var blur: LensBlur?
+    /// Photos only: light and fog by distance (Effect tab).
+    var depth: DepthLight?
+    /// Photos only: the look also darkens what is far and goes easy on skin.
+    var lookDepth = false
     /// Photos only: retouched faces.
     var skin: SkinEdit?
     /// Video only: speed, framing and sound.
     var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && blur == nil && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && blur == nil && depth == nil && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -199,7 +203,7 @@ struct PhotoRecipe: Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case develop, regions
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, blur, skin
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, blur, depth, lookDepth, skin
     }
 
     init(from decoder: Decoder) throws {
@@ -235,6 +239,8 @@ struct PhotoRecipe: Codable, Hashable {
         clip = try c.decodeIfPresent(ClipEdit.self, forKey: .clip)
         lights = try c.decodeIfPresent([LightEffect].self, forKey: .lights) ?? []
         blur = try c.decodeIfPresent(LensBlur.self, forKey: .blur)
+        depth = try c.decodeIfPresent(DepthLight.self, forKey: .depth)
+        lookDepth = try c.decodeIfPresent(Bool.self, forKey: .lookDepth) ?? false
         skin = try c.decodeIfPresent(SkinEdit.self, forKey: .skin)
     }
 
@@ -535,6 +541,7 @@ final class LookStore {
     }
 
     static let builtIns: [BuiltIn] = [
+        BuiltIn(id: "Neon_Night", strength: 1),
         BuiltIn(id: "Japan_Daylight", strength: 0.75), BuiltIn(id: "HongKong_Neon", strength: 0.65),
         BuiltIn(id: "Euro_Film", strength: 0.70), BuiltIn(id: "Korea_Soft", strength: 0.60),
     ]
@@ -1087,6 +1094,9 @@ enum PhotoRenderer {
             let focus = moment.place?(spot) ?? CGPoint(x: rect.minX + spot.x * rect.width, y: rect.minY + (1 - spot.y) * rect.height)
             image = LensBlurRenderer.apply(blur, map, focus: focus, to: image, long: photo ? 1600 : 960)
         }
+        if photo, let depth = r.depth, !depth.isIdle, let map = DepthFinder.map(of: input) {
+            image = DepthLightRenderer.apply(depth, map, to: image)
+        }
         // Light of the scene and the lens, so before the colours of the look.
         if !r.lights.isEmpty { image = LightRenderer.apply(r.lights, to: image, moment: moment) }
         if let mix = r.mix, !mix.isNeutral {
@@ -1101,9 +1111,15 @@ enum PhotoRenderer {
             ])
         }
         if let cube, r.strength > 0 {
-            let looked = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+            let map = photo && r.lookDepth ? DepthFinder.map(of: input) : nil
+            var looked = (map.map { DepthLightRenderer.apply(.look, $0, to: image) } ?? image).applyingFilter("CIColorCubeWithColorSpace", parameters: [
                 "inputCubeDimension": cube.size, "inputCubeData": cube.data, "inputColorSpace": sRGB,
             ])
+            if map != nil, let skin = SkinFinder.mask(of: input) {
+                // Skin takes half of the look.
+                let half = looked.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: image, kCIInputTimeKey: 0.5])
+                looked = half.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: looked, kCIInputMaskImageKey: skin])
+            }
             image = r.strength >= 1 ? looked : image.applyingFilter("CIDissolveTransition", parameters: [
                 kCIInputTargetImageKey: looked, kCIInputTimeKey: r.strength,
             ])

@@ -136,6 +136,8 @@ for light in "Black Mist" "Light Mist" Anamorphic Rays Star Leak Film VHS Glitch
 done
 shot 50b_effect_clip         dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoEditor Effect -demoLight "Black Mist,Anamorphic"
 shot 50c_effect_lens_blur     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoBlur YES
+shot 50e_effect_depth         light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoDepth YES
+shot 50f_look_neon_night      dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoLook Neon_Night -demoDepth YES
 shot 50d_skin                 light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Skin -demoLook cam:PORTRA400-B
 # Timeline: the rows, a template, sounds for the cuts.
 shot 51_timeline              light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoTimelineEdit Timeline

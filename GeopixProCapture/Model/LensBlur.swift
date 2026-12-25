@@ -154,6 +154,15 @@ final class DepthStream: @unchecked Sendable {
 }
 
 enum LensBlurRenderer {
+    /// The depth over `rect`, along the edges of `picture` itself: the map is far coarser.
+    static func depth(_ map: DepthMap, along picture: CIImage, _ rect: CGRect) -> CIImage? {
+        guard let coarse = PhotoRenderer.numbers(map.values.flatMap { [$0, $0, $0, 1] }, map.width, map.height, over: CGRect(x: 0, y: 0, width: map.width, height: map.height)) else { return nil }
+        let fine = CIFilter(name: "CIEdgePreserveUpsampleFilter", parameters: [
+            kCIInputImageKey: picture, "inputSmallImage": coarse, "inputSpatialSigma": 3, "inputLumaSigma": 0.12,
+        ])?.outputImage?.cropped(to: rect)
+        return fine ?? coarse.transformed(by: CGAffineTransform(scaleX: rect.width / CGFloat(map.width), y: rect.height / CGFloat(map.height)))
+    }
+
     /// `focus` in pixels of `image`. `long`: pixels of the copy the blur is made on.
     static func apply(_ blur: LensBlur, _ map: DepthMap, focus: CGPoint, to image: CIImage, long: CGFloat) -> CIImage {
         let rect = image.extent
@@ -163,12 +172,7 @@ enum LensBlurRenderer {
         let small = LightRenderer.Small(rect: rect, scale: min(1, long / max(rect.width, rect.height)))
         let picture = small.shrink(image)
         let wide = small.rect
-        guard let coarse = PhotoRenderer.numbers(map.values.flatMap { [$0, $0, $0, 1] }, map.width, map.height, over: CGRect(x: 0, y: 0, width: map.width, height: map.height)) else { return image }
-        // Along the edges of the picture itself: the depth is far coarser.
-        let fine = CIFilter(name: "CIEdgePreserveUpsampleFilter", parameters: [
-            kCIInputImageKey: picture, "inputSmallImage": coarse, "inputSpatialSigma": 3, "inputLumaSigma": 0.12,
-        ])?.outputImage?.cropped(to: wide)
-        let depth = fine ?? coarse.transformed(by: CGAffineTransform(scaleX: wide.width / CGFloat(map.width), y: wide.height / CGFloat(map.height)))
+        guard let depth = Self.depth(map, along: picture, wide) else { return image }
         let sharp = map.near((focus.x - rect.minX) / rect.width, (rect.maxY - focus.y) / rect.height)
         let level = CIImage(color: CIColor(red: sharp, green: sharp, blue: sharp, alpha: 1, colorSpace: linear) ?? CIColor(red: sharp, green: sharp, blue: sharp)).cropped(to: wide)
         let away = depth.applyingFilter("CIColorAbsoluteDifference", parameters: ["inputImage2": level])

@@ -35,7 +35,7 @@ final class PhotoEditTests: XCTestCase {
             let cube = await LookStore.shared.cube(for: look.id)
             XCTAssertEqual(cube?.size, 33, "\(look.id).cube is in the app")
         }
-        XCTAssertEqual(LookStore.builtIns.map(\.strength), [0.75, 0.65, 0.70, 0.60])
+        XCTAssertEqual(LookStore.builtIns.map(\.strength), [1, 0.75, 0.65, 0.70, 0.60])
     }
 
     func testCameraLooksAreAllBundled() throws {
