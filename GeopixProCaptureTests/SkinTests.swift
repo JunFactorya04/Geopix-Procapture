@@ -140,6 +140,22 @@ final class SkinTests: XCTestCase {
         XCTAssertEqual(FaceZoom(face: CGRect(x: 0, y: 0, width: 1, height: 1), photo: CGSize(width: 400, height: 500), stage: stage).zoom, 1)
     }
 
+    /// Opening Skin and touching a preset ask for the same faces at the same time.
+    func testAPhotoIsMeasuredOnceForAllWhoAsk() {
+        let store = RecentPhotos<Int>(), photo = CIImage(color: .red)
+        let lock = NSLock()
+        nonisolated(unsafe) var runs = 0
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            let value = store.value(of: photo) {
+                lock.lock(); runs += 1; lock.unlock()
+                Thread.sleep(forTimeInterval: 0.1)
+                return 7
+            }
+            XCTAssertEqual(value, 7)
+        }
+        XCTAssertEqual(runs, 1)
+    }
+
     func testRecipeKeepsSkinAndAPhotoWithoutFaceStays() throws {
         var r = PhotoRecipe()
         r.skin = SkinEdit()

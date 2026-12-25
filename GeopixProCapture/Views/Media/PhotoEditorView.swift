@@ -387,6 +387,7 @@ struct PhotoEditorView: View {
         .sensoryFeedback(.selection, trigger: recipe)
         .onDisappear {
             previewTask?.cancel()
+            previewTask = nil
             baseTask?.cancel()
             exportJob?.cancel()
             followJob?.cancel()
@@ -740,6 +741,7 @@ struct PhotoEditorView: View {
     @State private var reloadID = 0
     @State private var baseTask: Task<Void,Never>?
     @State private var previewTask: Task<Void,Never>?
+    @State private var frameTask: Task<Void, Never>?
     @State private var editingPro = false
     @State private var nativeTemperature = 5500.0
     @State private var nativeTint = 0.0
@@ -2432,61 +2434,80 @@ struct PhotoEditorView: View {
         await renderThumbs(fresh: true)
     }
 
-    /// Latest-wins: a render that finishes after a newer change is dropped.
+    /// Draws the photo again. One picture at a time, each with the newest settings and shown at once, so
+    /// it follows a finger that keeps moving; what changed meanwhile is drawn right after.
     private func render() {
         if isVideo {
             if tab == .crop { renderCrop() }
             refreshPlayer()
             return
         }
-        guard let base else { return }
         generation += 1
-        let g = generation
+        guard previewTask == nil else { return }
+        previewTask = Task {
+            var drawn: Int?
+            while !Task.isCancelled, drawn != generation {
+                drawn = generation
+                await renderOnce()
+            }
+            // Cancelled: the page has closed, and a newer one may be drawing.
+            if !Task.isCancelled { previewTask = nil }
+        }
+    }
+
+    private func renderOnce() async {
+        guard let base else { return }
         let r = recipe
         let mask = visibleMask
         let graph = showGraph && mask == nil
         let scale = shrink
-        previewTask?.cancel()
-        previewTask = Task {
-            try? await Task.sleep(for:.milliseconds(55))
-            guard !Task.isCancelled, g == generation else { return }
-            let cube = await looks.cube(for: r.look)
-            guard !Task.isCancelled, g == generation else { return }
-            let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
-                let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
-                let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
-                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
-                let cg = PhotoRenderer.cgImage(result)
-                let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
-                return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
-            }.value
-            guard !Task.isCancelled, g == generation, let output else { return }
-            if missing { note = "No subject detected. Reset Subject before exporting." }
-            if faceless, tab == .skin { note = "No face found" }
-            if let chart { stats = chart }
-            after = UIImage(cgImage:output)
+        let cube = await looks.cube(for: r.look)
+        let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
+            let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
+            let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
+            let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
+            let cg = PhotoRenderer.cgImage(result)
+            let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
+            return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
+        }.value
+        // Another photo or development was opened meanwhile.
+        guard !Task.isCancelled, base === self.base, let output else { return }
+        if missing { note = "No subject detected. Reset Subject before exporting." }
+        if faceless, tab == .skin { note = "No face found" }
+        if let chart { stats = chart }
+        after = UIImage(cgImage:output)
+    }
+
+    /// The preview with its frame and signature (same renderer as the export, at preview size). Like
+    /// `render`, one at a time.
+    private func renderFrame() {
+        frameGeneration += 1
+        guard frameTask == nil else { return }
+        frameTask = Task {
+            var drawn: Int?
+            while drawn != frameGeneration {
+                drawn = frameGeneration
+                await renderFrameOnce()
+            }
+            frameTask = nil
         }
     }
 
-    /// The preview with its frame and signature (same renderer as the export, at preview size).
-    private func renderFrame() {
-        guard !isVideo, options.frame.isActive, let cg = after?.cgImage else {
+    private func renderFrameOnce() async {
+        guard !isVideo, options.frame.isActive, let after, let cg = after.cgImage else {
             framed = nil
             return
         }
-        frameGeneration += 1
-        let g = frameGeneration
         let o = options.frame
         let info = signature
         let logo = logoImage?.cgImage
-        let shape = options.size.hasShape ? options.size.box(for: after?.size ?? .zero) : nil
-        Task {
-            let image = await Task.detached(priority: .userInitiated) {
-                FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))
-            }.value
-            guard g == frameGeneration else { return }
-            framed = image
-        }
+        let shape = options.size.hasShape ? options.size.box(for: after.size) : nil
+        let image = await Task.detached(priority: .userInitiated) {
+            FrameRenderer.compose(cg, options: o, info: info, logo: logo, shape: shape).map(UIImage.init(cgImage:))
+        }.value
+        // Taken off or another photo meanwhile: the next round shows that.
+        guard options.frame.isActive, self.after != nil else { return }
+        framed = image
     }
 
     /// Small pictures of this photo through the looks of the open group, each shown as soon as it is ready.
@@ -2510,8 +2531,11 @@ struct PhotoEditorView: View {
         }
         let still = !isVideo
         for (id, r) in items where !currentThumbs.contains(id) {
+            // The large picture goes first.
+            while previewTask != nil, run == thumbRun, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(40)) }
+            guard !Task.isCancelled, run == thumbRun else { return }
             let cube = await looks.cube(for: r.look)
-            let image = await Task.detached { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
+            let image = await Task.detached(priority: .utility) { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
             guard !Task.isCancelled, run == thumbRun else { return }
             thumbs[id] = image
             currentThumbs.insert(id)
