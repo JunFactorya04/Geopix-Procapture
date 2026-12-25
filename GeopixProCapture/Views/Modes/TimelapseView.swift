@@ -33,7 +33,7 @@ struct TimelapseSections: View {
                         ForEach(TimelapsePreset.all) { preset in
                             Button(preset.name) {
                                 for (k, v) in ModeDefaults.changes(preset.values, from: box.cfg) { store.set(k, v) }
-                                rig.ramp.stop()
+                                rig.stopRamps()
                                 overnight = preset.overnight && !cameras.isEmpty
                                 cameraSetup.apply(preset.recipe, to: cameras)
                                 store.showToast("Preset: \(preset.name)")
@@ -44,7 +44,7 @@ struct TimelapseSections: View {
                     }
                 }
                 .scrollClipDisabled()
-                if !rig.ramp.isOn { cameraLine }
+                if !rig.ramp.isOn || rig.ramp.bulb != nil { cameraLine }
             }
             .padding(12)
             .card()

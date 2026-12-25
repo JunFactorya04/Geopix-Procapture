@@ -69,6 +69,11 @@ struct ExposureRamp {
     /// Photos that disagree with the camera's reported exposure are skipped, but not forever.
     static let maxSkips = 6
 
+    /// Bulb times to take the usual one from.
+    static let keptTimes = 5
+    /// The usual bulb time moves only for more than this, in stops: a faster group of runners is not dusk.
+    static let otherTime = 0.5
+
     private(set) var reference: Reading?
     private var referenceStops = 0.0
     /// The person's own correction of the target, in stops.
@@ -85,11 +90,41 @@ struct ExposureRamp {
     private var trend = 0.0
     private var odd: Double?
     private var asked = false
+    /// Bulb only: how long the last exposures were, and the usual one of them.
+    private var times: [Double] = []
+    private var usualTime = 0.0
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         self = ExposureRamp()
         reference = reading
         referenceStops = exposure.stops
+        usualTime = exposure.shutter
+        times = [exposure.shutter]
+    }
+
+    /// Bulb: a runner ends the exposure, so only the ISO can follow the light. Each photo is judged as if it
+    /// had been open for the usual time; a fast or slow runner says nothing about the light.
+    mutating func add(bulb reading: Reading, iso: Double, isos: [Double], maxISO: Double, interval: Double) -> Decision {
+        guard reference != nil else { return .hold }
+        let time = reading.exposure?.shutter ?? usualTime
+        times.append(time)
+        if times.count > Self.keptTimes { times.removeFirst() }
+        let middle = times.sorted()[times.count / 2]
+        let usual = times.count == Self.keptTimes && abs(log2(middle / usualTime)) > Self.otherTime ? middle : usualTime
+        // The same photos, seen from another usual time.
+        let shift = log2(usual / usualTime)
+        recent = recent.map { $0 + shift }
+        odd = odd.map { $0 + shift }
+        error += shift
+        usualTime = usual
+
+        var even = reading
+        even.level -= log2(time / usual)
+        even.exposure = reading.exposure.map { Exposure(shutter: usual, iso: $0.iso) }
+        return add(even, camera: Exposure(shutter: usual, iso: iso),
+                   range: Range(shutters: [usual], isos: isos, maxShutter: usual, maxISO: maxISO),
+                   // Never fewer than two photos: runners and their lamps differ.
+                   interval: min(interval, 10))
     }
 
     /// Longest shutter time that still leaves the camera time to store the photo.

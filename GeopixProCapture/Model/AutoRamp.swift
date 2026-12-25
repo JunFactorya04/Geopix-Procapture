@@ -5,6 +5,7 @@ import Observation
 /// Auto Ramp: keeps a timelapse evenly lit through sunset and sunrise. Every photo the camera sends is
 /// measured, and `ExposureRamp` turns the shutter and ISO. The box only fires. When the link drops it
 /// keeps firing with the last settings, and the ramp goes on from the next photo that arrives.
+/// In Trail and Multi Box the box holds the shutter (Bulb), so there only the ISO is turned.
 @MainActor
 @Observable
 final class AutoRamp {
@@ -14,7 +15,7 @@ final class AutoRamp {
         case waiting
         /// Handing the camera over to mode M at the same exposure.
         case switching
-        /// The camera did not go to M by itself.
+        /// The camera did not go to M by itself, or is not on Bulb where the box holds the shutter.
         case needsManual
         /// The timelapse is paused while the lens is focused on the stars.
         case focusing
@@ -41,6 +42,16 @@ final class AutoRamp {
         var resume: () -> Void
     }
 
+    /// The mode in which the box holds the shutter, as far as the ramp needs it.
+    struct BulbBox {
+        /// The box's name for the mode: "TRAIL MODE" or "MULTI BOX".
+        var mode: String
+        var isRunning: () -> Bool
+        /// The shutter is open now; false when the box is out of reach.
+        var isOpen: () -> Bool
+    }
+    private(set) var bulb: BulbBox?
+
     static let isoChoices: [Double] = [800, 1600, 3200, 6400, 12800]
     var maxISO: Double = UserDefaults.standard.object(forKey: "ramp.maxISO") as? Double ?? 3200 {
         didSet { UserDefaults.standard.set(maxISO, forKey: "ramp.maxISO") }
@@ -62,6 +73,8 @@ final class AutoRamp {
     @ObservationIgnored private var breaking: Task<Void, Never>?
     /// Exposure to go back to when the camera was away at the end of a break.
     @ObservationIgnored private var owed: ExposureRamp.Exposure?
+    /// ISO waiting for the shutter to close.
+    @ObservationIgnored private var turning: Task<Void, Never>?
     @ObservationIgnored private var interval: () -> Double = { 5 }
     @ObservationIgnored private var measuring = false
     @ObservationIgnored private var switching: Task<Void, Never>?
@@ -72,13 +85,17 @@ final class AutoRamp {
     var isOn: Bool { phase != .off }
     var currentInterval: Double { interval() }
 
-    /// The person's correction of the brightness, in 1/3 stops.
-    func nudge(brighter: Bool) {
-        ramp.offset = min(max(ramp.offset + (brighter ? 1 : -1) * ExposureRamp.step, -3), 3)
+    /// The person's correction of the brightness to keep, in 1/3 stops: ±0.3, 0.7, 1.0, 1.3, 1.7, 2.0.
+    static let evChoices = Array(-6...6)
+    static func evText(_ thirds: Int) -> String { thirds == 0 ? "0" : String(format: "%+.1f", Double(thirds) / 3) }
+    var ev: Int {
+        get { Int((ramp.offset * 3).rounded()) }
+        set { if newValue != ev { ramp.offset = Double(newValue) / 3 } }
     }
 
     /// With `stars`, the timelapse pauses once when the sky is dark enough and the lens is focused on a star.
-    func start(_ model: CameraModel, interval: @escaping () -> Double, stars: Sequence? = nil,
+    /// With `bulb`, the box holds the shutter and only the ISO follows the light.
+    func start(_ model: CameraModel, interval: @escaping () -> Double, stars: Sequence? = nil, bulb: BulbBox? = nil,
                reconnect: @escaping () -> Void) {
         stop()
         camera = model
@@ -87,6 +104,7 @@ final class AutoRamp {
         photos = 0
         startISO = 0
         sequence = stars
+        self.bulb = bulb
         starBreak = stars == nil ? .none : .planned
         // The Milky Way needs what its own preset has.
         if stars != nil, maxISO < 6400 { maxISO = 6400 }
@@ -113,7 +131,7 @@ final class AutoRamp {
         phase = .off
         starBreak = .none
         camera?.onPhoto = nil
-        for task in [switching, breaking, sleepTimer, reconnecting, demo] { task?.cancel() }
+        for task in [switching, breaking, turning, sleepTimer, reconnecting, demo] { task?.cancel() }
         allowSleep()
         CameraLog.add("Auto Ramp off after \(photos) photos")
     }
@@ -136,6 +154,10 @@ final class AutoRamp {
         guard isOn, phase != .switching, phase != .focusing, let camera else { return }
         photos += 1
         keepAwake()
+        if let bulb {
+            take(reading, held: bulb, on: camera)
+            return
+        }
         if let owed {
             self.owed = nil
             set(owed, on: camera)
@@ -167,6 +189,55 @@ final class AutoRamp {
             CameraLog.add("Auto Ramp: \(Self.text(ramp.error)) stops off, \(before) to \(Self.settings(of: camera))")
         }
         if starBreak == .planned, now.stops >= Self.darkEnough { takeStarBreak(at: exposure(of: camera) ?? now) }
+    }
+
+    /// The box holds the shutter: mode and shutter stay as they are, the ISO follows.
+    private func take(_ reading: ExposureRamp.Reading, held bulb: BulbBox, on camera: CameraModel) {
+        // A shutter time of its own: the camera is not on Bulb. The simulated one has no box.
+        if !camera.isSimulated, CameraRecipe.seconds(camera.value(.shutter)) != nil, !CameraRecipe.isBulb(camera.value(.mode)) {
+            phase = .needsManual
+            return
+        }
+        guard let iso = Double(camera.value(.iso)) else {
+            // Auto ISO: go on with the one of this photo.
+            if let taken = reading.exposure?.iso { turnISO(to: taken, held: bulb, on: camera) }
+            return
+        }
+        guard ramp.reference != nil else {
+            let first = reading.exposure ?? .init(shutter: 1, iso: iso), offset = ramp.offset
+            ramp.start(with: reading, at: first)
+            ramp.offset = offset
+            startISO = first.iso
+            phase = .running
+            CameraLog.add("Auto Ramp: first photo, \(Int(first.shutter.rounded())) s ISO \(Int(first.iso)), level \(Self.text(reading.level))")
+            return
+        }
+        let isos = camera.options(.iso).compactMap { Double($0) }
+        switch ramp.add(bulb: reading, iso: iso, isos: isos, maxISO: isoCeiling, interval: interval()) {
+        case .skipped: break
+        case .hold: phase = .running
+        case .limit: phase = .limit
+        case .change(let next):
+            phase = .running
+            CameraLog.add("Auto Ramp: \(Self.text(ramp.error)) stops off, ISO \(Int(iso)) to \(Int(next.iso))")
+            turnISO(to: next.iso, held: bulb, on: camera)
+        }
+    }
+
+    /// Cameras refuse settings during an exposure: wait until the shutter is closed.
+    private func turnISO(to iso: Double, held bulb: BulbBox, on camera: CameraModel) {
+        turning?.cancel()
+        guard bulb.isOpen() else {
+            setISO(iso, on: camera)
+            return
+        }
+        turning = Task { [weak self, weak camera] in
+            while bulb.isOpen() {
+                try? await Task.sleep(for: .milliseconds(200))
+                if Task.isCancelled { return }
+            }
+            if let camera { self?.setISO(iso, on: camera) }
+        }
     }
 
     // MARK: Stars
@@ -267,11 +338,16 @@ final class AutoRamp {
 
     /// Sends only what differs.
     private func set(_ next: ExposureRamp.Exposure, on camera: CameraModel) {
-        let shutters = camera.options(.shutter), isos = camera.options(.iso)
+        let shutters = camera.options(.shutter)
         if let i = CameraRecipe.nearest(next.shutter, in: shutters, CameraRecipe.seconds), camera.value(.shutter) != shutters[i] {
             camera.set(.shutter, index: i)
         }
-        if let i = CameraRecipe.nearest(next.iso, in: isos, { Double($0) }), camera.value(.iso) != isos[i] {
+        setISO(next.iso, on: camera)
+    }
+
+    private func setISO(_ iso: Double, on camera: CameraModel) {
+        let isos = camera.options(.iso)
+        if let i = CameraRecipe.nearest(iso, in: isos, { Double($0) }), camera.value(.iso) != isos[i] {
             camera.set(.iso, index: i)
         }
     }
@@ -286,27 +362,51 @@ final class AutoRamp {
 
     /// iOS closes the camera link when the iPhone locks, so the screen stays on while photos keep coming.
     private func keepAwake() {
+        Self.awake.insert(ObjectIdentifier(self))
         UIApplication.shared.isIdleTimerDisabled = true
         sleepTimer?.cancel()
         let patience = phase == .focusing ? StarFocus.patience + 120 : max(120, interval() * 4)
         sleepTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(patience))
+            // In Trail and Multi Box the next runner may be a long way off.
+            repeat { try? await Task.sleep(for: .seconds(patience)) } while !Task.isCancelled && self?.bulb?.isRunning() == true
             if !Task.isCancelled { self?.allowSleep() }
         }
     }
 
-    private func allowSleep() { UIApplication.shared.isIdleTimerDisabled = false }
+    /// Two cameras can ramp at once: the screen may sleep when neither needs it.
+    private static var awake: Set<ObjectIdentifier> = []
+
+    private func allowSleep() {
+        Self.awake.remove(ObjectIdentifier(self))
+        UIApplication.shared.isIdleTimerDisabled = !Self.awake.isEmpty
+    }
 
     // MARK: Demo
 
     /// The simulated camera has no sunset: feed the ramp one that loses a stop every 10 photos.
     private func runDemo() async {
+        if bulb != nil {
+            await runBulbDemo()
+            return
+        }
         var n = 0.0
         while !Task.isCancelled, let camera {
             if phase != .switching, phase != .focusing, let now = exposure(of: camera) {
                 take(.init(level: -2.5 - n / 10 + now.stops + 7, clipped: 0, exposure: now))
                 n += starBreak == .planned ? 3 : 1
             }
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+    }
+
+    /// Runners of different speed while it gets dark.
+    private func runBulbDemo() async {
+        var n = 0
+        let seconds = [6.0, 4, 9, 5, 13]
+        while !Task.isCancelled, let camera {
+            let now = ExposureRamp.Exposure(shutter: seconds[n % seconds.count], iso: Double(camera.value(.iso)) ?? 200)
+            take(.init(level: -2.5 - Double(n) / 10 + now.stops - 3.6, clipped: 0, exposure: now))
+            n += 1
             try? await Task.sleep(for: .milliseconds(600))
         }
     }

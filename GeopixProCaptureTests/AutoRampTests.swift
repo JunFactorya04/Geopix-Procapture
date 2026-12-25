@@ -129,6 +129,54 @@ final class AutoRampTests: XCTestCase {
                        .change(.init(shutter: 3.2, iso: 320)))
     }
 
+    // MARK: Bulb
+
+    /// Runners of any speed: the usual exposure keeps its brightness, and steady light changes nothing.
+    private func bulb(from iso: Double, photos: Int, ev: (Int) -> Double = { _ in 0 }, time: (Int) -> Double,
+                      light: (Int) -> Double) -> (iso: Double, changes: Int, ramp: ExposureRamp) {
+        var ramp = ExposureRamp(), iso = iso, changes = 0
+        for n in 0..<photos {
+            let taken = Exposure(shutter: time(n), iso: iso)
+            let photo = ExposureRamp.Reading(level: light(n) + taken.stops, clipped: 0, exposure: taken)
+            guard ramp.reference != nil else { ramp.start(with: photo, at: taken); continue }
+            if ramp.offset != ev(n) { ramp.offset = ev(n) }
+            if case .change(let next) = ramp.add(bulb: photo, iso: iso, isos: isos, maxISO: 3200, interval: 15) {
+                iso = next.iso
+                changes += 1
+            }
+        }
+        return (iso, changes, ramp)
+    }
+
+    private let runners: [Double] = [6, 4, 9, 5, 13, 6, 3, 7]
+
+    func testRunnersOfDifferentSpeedDoNotTurnTheISO() {
+        let r = bulb(from: 400, photos: 80, time: { n in n == 0 ? 6 : runners[n % 8] }, light: { _ in -6 })
+        XCTAssertEqual(r.changes, 0, "1 to 2 stops of difference between photos is the runner, not the light")
+        XCTAssertEqual(r.iso, 400)
+    }
+
+    func testBulbISOFollowsTheLightAndStopsAtTheMaximum() {
+        // Three stops darker; the night drop lets 0.3 of them stay dark.
+        let dusk = bulb(from: 100, photos: 120, time: { n in runners[n % 8] }, light: { -6 - 3 * min(Double($0) / 90, 1) })
+        XCTAssertEqual(log2(dusk.iso / 100), 2.7, accuracy: 0.6)
+        let night = bulb(from: 800, photos: 120, time: { _ in 6 }, light: { -6 - 6 * min(Double($0) / 90, 1) })
+        XCTAssertEqual(night.iso, 3200)
+    }
+
+    func testLongerMaxBulbLowersTheISO() {
+        let r = bulb(from: 800, photos: 40, time: { $0 < 10 ? 5 : 10 }, light: { _ in -6 })
+        XCTAssertEqual(log2(r.iso / 800), -1, accuracy: 0.5)
+    }
+
+    func testEVMovesTheTargetDuringTheShoot() {
+        for thirds in [-6, -4, -2, 2, 4, 6] {
+            let ev = Double(thirds) / 3
+            let r = bulb(from: 500, photos: 60, ev: { $0 < 10 ? 0 : ev }, time: { n in runners[n % 8] }, light: { _ in -6 })
+            XCTAssertEqual(log2(r.iso / 500), ev, accuracy: 0.65, "\(ev) EV")
+        }
+    }
+
     func testMeterReadsStopsFromAPhoto() throws {
         func photo(_ grey: CGFloat) throws -> Data {
             let format = UIGraphicsImageRendererFormat()
@@ -277,5 +325,49 @@ final class AutoRampTests: XCTestCase {
         report(model, mode: "A")
         for _ in 0..<100 where ramp.phase == .switching { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ramp.phase, .needsManual)
+    }
+
+    @MainActor
+    func testEVChoices() {
+        XCTAssertEqual(AutoRamp.evChoices.filter { $0 >= 0 }.map(AutoRamp.evText), ["0", "+0.3", "+0.7", "+1.0", "+1.3", "+1.7", "+2.0"])
+        let ramp = AutoRamp()
+        for ev in AutoRamp.evChoices {
+            ramp.ev = ev
+            XCTAssertEqual(ramp.ev, ev)
+        }
+    }
+
+    /// Trail: mode and shutter are the box's, and the ISO waits until the shutter is closed.
+    @MainActor
+    func testBulbTurnsOnlyTheISOBetweenExposures() async throws {
+        let stub = Stub(), model = camera(stub, mode: "M")
+        model.applyRemote(.shutter, value: "Bulb", ability: ["Bulb", "1/100"])
+        final class Box { var open = false }
+        let box = Box(), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, bulb: .init(mode: "TRAIL MODE", isRunning: { true }, isOpen: { box.open }), reconnect: {})
+        defer { ramp.stop() }
+        func photo(_ level: Double, _ time: Double) {
+            ramp.take(.init(level: level + log2(time / 6), clipped: 0, exposure: .init(shutter: time, iso: 100)))
+        }
+        photo(-3, 6)
+        XCTAssertEqual(ramp.phase, .running)
+        box.open = true
+        photo(-3.5, 6)
+        photo(-3.5, 6)
+        XCTAssertEqual(stub.sent, [], "the shutter is open")
+        box.open = false
+        for _ in 0..<100 where stub.sent.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(stub.sent.count, 1)
+        XCTAssertTrue(["125", "160"].contains(stub.sent.first ?? ""), "one step of ISO, nothing else")
+    }
+
+    @MainActor
+    func testBulbAsksForTheCameraOnBulb() {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp()
+        ramp.start(model, interval: { 15 }, bulb: .init(mode: "MULTI BOX", isRunning: { true }, isOpen: { false }), reconnect: {})
+        defer { ramp.stop() }
+        ramp.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 0.01, iso: 100)))
+        XCTAssertEqual(ramp.phase, .needsManual)
+        XCTAssertEqual(stub.sent, [])
     }
 }
