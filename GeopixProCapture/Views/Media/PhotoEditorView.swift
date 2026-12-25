@@ -138,6 +138,7 @@ struct PhotoEditorView: View {
     @State private var playedSound: [Double] = []
     @State private var lightKind = LightEffect.Kind.blackMist
     @State private var blurOpen = false
+    @State private var depthOpen = false
     @State private var lightThumbs: [LightEffect.Kind: UIImage] = [:]
     @State private var following: Double?
     @State private var followJob: Task<Void, Never>?
@@ -266,8 +267,8 @@ struct PhotoEditorView: View {
         switch tab {
         case .looks: looksPanel
         case .effect:
-            EffectPanel(lights: recipe.lights, blur: recipe.blur, page: effectPage, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo,
-                        following: following, change: lightChange, changeBlur: changeBlur, follow: follow)
+            EffectPanel(lights: recipe.lights, blur: recipe.blur, depth: recipe.depth, page: effectPage, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo,
+                        following: following, change: lightChange, changeBlur: changeBlur, changeDepth: changeDepth, follow: follow)
                 .task(id: small == nil) { await renderLightThumbs() }
         case .skin: SkinPanel(skin: recipe.skin ?? SkinEdit(), change: changeSkin) { dragging = false }
         case .adjust: adjustPanel
@@ -933,7 +934,7 @@ struct PhotoEditorView: View {
 
     // MARK: Looks
 
-    /// First group: the four Geopix looks, saved presets, imported files and Import.
+    /// First group: Geopix's own looks, saved presets, imported files and Import.
     private static let ownLooks = "Geopix"
     private static let favoriteLooks = "Favorites"
 
@@ -1055,6 +1056,18 @@ struct PhotoEditorView: View {
             Text(EditControl.strength.text(recipe.strength))
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .frame(width: 34, alignment: .trailing)
+            if !isVideo, DepthFinder.isAvailable {
+                Button { commit { $0.lookDepth.toggle() } } label: {
+                    Image(systemName: "square.3.layers.3d")
+                        .foregroundStyle(recipe.lookDepth ? Color.white : Color.primary)
+                        .frame(width: 38, height: 28)
+                        .background(recipe.lookDepth ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(recipe.look == nil)
+                .accessibilityLabel("Look depth")
+                .accessibilityAddTraits(recipe.lookDepth ? .isSelected : [])
+            }
             // Always there, so the slider keeps its width.
             Button { explainFit = true } label: { Image(systemName: "info.circle") }
                 .opacity(CameraLooks.look(recipe.look) == nil ? 0 : 1)
@@ -1107,7 +1120,7 @@ struct PhotoEditorView: View {
     @ViewBuilder
     private var ownLookButtons: some View {
         ForEach(LookStore.builtIns) { b in
-            lookButton(id: b.id, name: b.name, selected: recipe.look == b.id) {
+            lookButton(id: b.id, name: b.name, badge: b.id == "Neon_Night" ? "★ Geopix" : nil, selected: recipe.look == b.id) {
                 commit { $0.look = b.id; $0.strength = b.strength }
             }
         }
@@ -1696,9 +1709,10 @@ struct PhotoEditorView: View {
     }
 
     private var effectPage: Binding<EffectPage> {
-        Binding(get: { blurOpen ? .blur : EffectPage(lightKind) }, set: { page in
+        Binding(get: { depthOpen ? .depth : (blurOpen ? .blur : EffectPage(lightKind)) }, set: { page in
             followJob?.cancel()
             blurOpen = page == .blur
+            depthOpen = page == .depth
             // An effect of the page that is on, else its first.
             if page != .blur, let kind = page.kinds.first(where: { recipe.lights[$0] != nil }) ?? page.kinds.first { lightKind = kind }
         })
@@ -1711,6 +1725,7 @@ struct PhotoEditorView: View {
         let name: String
     }
     private var mark: Mark? {
+        if depthOpen { return nil }
         if blurOpen {
             guard let blur = recipe.blur else { return nil }
             return Mark(at: { time in (spot: blur.focus(at: time), strength: 1) }, follows: blur.track != nil, name: "Focus")
@@ -1729,6 +1744,15 @@ struct PhotoEditorView: View {
         } else {
             commit { $0.blur = blur }
         }
+    }
+
+    private func changeDepth(_ path: WritableKeyPath<DepthLight, Double>, _ value: Double) {
+        var depth = recipe.depth ?? DepthLight()
+        depth[keyPath: path] = value
+        let new = depth == DepthLight() ? nil : depth
+        guard new != recipe.depth else { return }
+        if !dragging { push(); dragging = true }
+        recipe.depth = new
     }
 
     private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
@@ -2267,6 +2291,12 @@ struct PhotoEditorView: View {
             r.blur?.amount = 95
             blurOpen = true
         }
+        if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoDepth"), DepthFinder.isAvailable {
+            r.depth = DepthLight()
+            r.depth?.near = 40; r.depth?.far = -40; r.depth?.warmth = 30; r.depth?.fog = 50
+            r.lookDepth = true
+            depthOpen = true
+        }
         // Screenshots: -demoLight "Black Mist,Anamorphic" puts these on, the last one open.
         if DemoMode.launched, let names = UserDefaults.standard.string(forKey: "demoLight") {
             for kind in names.split(separator: ",").compactMap({ LightEffect.Kind(rawValue: String($0)) }) {
@@ -2283,12 +2313,13 @@ struct PhotoEditorView: View {
         if let camera = CameraLooks.look(r.look) { lookGroup = camera.group }
         if let first = adjustPage.controls.first, !shot.isVideo { control = first }
         // Screenshots show the look they name, also on the demo photo that already has an edit.
-        if DemoMode.launched, let look = UserDefaults.standard.string(forKey: "demoLook"), CameraLooks.look(look) != nil {
+        if DemoMode.launched, let look = UserDefaults.standard.string(forKey: "demoLook"),
+           CameraLooks.look(look) != nil || LookStore.builtIns.contains(where: { $0.id == look }) {
             recipe.look = look
             recipe.strength = 1
             initial = recipe
             kept = recipe
-            lookGroup = CameraLooks.look(look)?.group ?? lookGroup
+            lookGroup = CameraLooks.look(look)?.group ?? Self.ownLooks
         }
         if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoFullScreen") {
             Task {

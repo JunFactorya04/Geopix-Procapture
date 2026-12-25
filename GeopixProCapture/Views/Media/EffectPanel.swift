@@ -9,10 +9,18 @@ struct LightChange {
 
 /// The pages of Effect.
 enum EffectPage: String, CaseIterable, Identifiable {
-    case light = "Light", blur = "Lens blur", retro = "Retro", particles = "Particles"
+    case light = "Light", depth = "Depth", blur = "Lens blur", retro = "Retro", particles = "Particles"
     var id: String { rawValue }
-    /// Lens blur needs the depth model.
-    static var available: [EffectPage] { allCases.filter { $0 != .blur || DepthFinder.isAvailable } }
+    /// Depth and Lens blur need the depth model; Depth is for photos.
+    static func available(video: Bool) -> [EffectPage] {
+        allCases.filter { page in
+            switch page {
+            case .depth: return !video && DepthFinder.isAvailable
+            case .blur: return DepthFinder.isAvailable
+            default: return true
+            }
+        }
+    }
     var kinds: [LightEffect.Kind] { LightEffect.Kind.allCases.filter { $0.page.rawValue == rawValue } }
     init(_ kind: LightEffect.Kind) { self = EffectPage(rawValue: kind.page.rawValue) ?? .light }
 }
@@ -21,6 +29,7 @@ enum EffectPage: String, CaseIterable, Identifiable {
 struct EffectPanel: View {
     let lights: [LightEffect]
     let blur: LensBlur?
+    let depth: DepthLight?
     @Binding var page: EffectPage
     @Binding var kind: LightEffect.Kind
     let thumbs: [LightEffect.Kind: UIImage]
@@ -29,6 +38,7 @@ struct EffectPanel: View {
     let following: Double?
     let change: LightChange
     let changeBlur: (_ live: Bool, (inout LensBlur?) -> Void) -> Void
+    let changeDepth: (WritableKeyPath<DepthLight, Double>, Double) -> Void
     let follow: () -> Void
 
     private var light: LightEffect? { lights[kind] }
@@ -36,10 +46,14 @@ struct EffectPanel: View {
     var body: some View {
         VStack(spacing: 8) {
             Picker("Effect page", selection: $page) {
-                ForEach(EffectPage.available) { Text($0.rawValue).tag($0) }
+                ForEach(EffectPage.available(video: canFollow)) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
-            if page == .blur { blurPage } else { lightPage }
+            switch page {
+            case .blur: blurPage
+            case .depth: depthPage
+            default: lightPage
+            }
         }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -59,6 +73,33 @@ struct EffectPanel: View {
             if kind.takesTint { ForEach(LightEffect.Tint.allCases) { swatch($0) } }
         }
         .frame(height: 36)
+    }
+
+    // MARK: Depth
+
+    @ViewBuilder private var depthPage: some View {
+        VStack(spacing: 2) {
+            distance("Near", \.near, -100...100)
+            distance("Far", \.far, -100...100)
+            distance("Warmth", \.warmth, -100...100)
+            distance("Fog", \.fog, 0...100)
+            distance("Reach", \.reach, 0...100)
+                .disabled(depth == nil)
+                .opacity(depth == nil ? 0.4 : 1)
+        }
+    }
+
+    private func distance(_ name: String, _ path: WritableKeyPath<DepthLight, Double>, _ range: ClosedRange<Double>) -> some View {
+        let value = (depth ?? DepthLight())[keyPath: path]
+        return HStack(spacing: 8) {
+            Text(name).frame(width: 62, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: { changeDepth(path, $0.rounded()) }), in: range) {
+                Text(name)
+            } onEditingChanged: { if !$0 { change.done() } }
+            Text(range.lowerBound < 0 && value > 0 ? "+\(Int(value))" : "\(Int(value))").monospacedDigit().frame(width: 42, alignment: .trailing)
+        }
+        .font(.subheadline.weight(.medium))
+        .frame(height: 38)
     }
 
     // MARK: Lens blur
