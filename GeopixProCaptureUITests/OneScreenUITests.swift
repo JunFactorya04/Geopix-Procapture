@@ -101,7 +101,8 @@ final class OneScreenUITests: XCTestCase {
         }
         wait(ramp, "Timelapse paused", 120)
         wait(stars, "Stars in focus", 120)
-        wait(ramp, "photos", 20)
+        // Only the next photo changes this: a whole interval of the night preset, plus its measurement.
+        wait(ramp, "photos", 60)
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 20), "the box is shooting again")
     }
 
@@ -143,8 +144,9 @@ final class OneScreenUITests: XCTestCase {
         quality.tap()
         let higher = app.buttons["Higher by 1"]
         XCTAssertTrue(higher.waitForExistence(timeout: 15), "the ring turns Quality")
-        higher.tap()
-        XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 5))
+        settle(higher)
+        higher.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 15))
     }
 
     @MainActor

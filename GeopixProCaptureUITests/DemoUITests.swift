@@ -48,6 +48,21 @@ final class DemoUITests: XCTestCase {
         }
     }
 
+    /// Chooses a page in the title bar. The bar slides in with the tab, and the 50 ms of tap() are lost now and
+    /// then on a busy page in the simulator: waits until it stands still, then presses as long as a finger does.
+    private func choose(_ page: XCUIElement, line: UInt = #line) {
+        var last = CGRect.null, still = 0
+        for _ in 0..<40 where still < 3 {
+            let now = page.frame
+            still = now == last ? still + 1 : 0
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        page.press(forDuration: 0.12)
+        let open = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: page)
+        XCTAssertEqual(XCTWaiter().wait(for: [open], timeout: 15), .completed, "the page did not open", line: line)
+    }
+
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
@@ -157,7 +172,7 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Media"].tap()
         let edit = app.navigationBars.buttons["Photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has a Photo page")
-        edit.tap()
+        choose(edit)
         let group = app.buttons["Street looks"]
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
         reveal(group, alongside: app.buttons["Geopix looks"])
@@ -284,7 +299,7 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Media"].tap()
         let page = app.navigationBars.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Video page")
-        page.tap()
+        choose(page)
         let speed = app.buttons["Speed"]
         XCTAssertTrue(speed.waitForExistence(timeout: 45), "the editor opens on the demo clip")
         XCTAssertFalse(app.buttons["Curve"].exists, "tools of photos stay on Photo")
@@ -336,7 +351,7 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Media"].tap()
         let page = app.navigationBars.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
-        page.tap()
+        choose(page)
         let cut = app.buttons["Transition 1, Dissolve"]
         XCTAssertTrue(cut.waitForExistence(timeout: 60), "the demo clip lies there in three pieces")
         cut.tap()
