@@ -94,9 +94,13 @@ final class RampBook {
                     let x = Double(i) / 400
                     let sun: Double = (bulb ? 4.0 : 9.0) / (1 + exp((x - 0.5) * 10))
                     let clouds: Double = 0.35 * sin(Double(i) * (0.5 + 0.1 * Double(n)))
-                    let time = bulb ? [6.0, 4, 9, 5, 13][i % 5] : 1.0 / 125
-                    let level: Double = sun + clouds - (bulb ? 9 : 5) + (bulb ? log2(time) : 0) - (bulb ? 0 : 5)
-                    return .init(t: Double(i) * interval, level: level, clipped: 0.002, shutter: time, iso: 100, live: nil,
+                    // The camera followed, in steps of 1/3 and a little behind.
+                    let behind = max(i - 8, 0)
+                    let gone: Double = (bulb ? 4.0 : 9.0) * (1 - 1 / (1 + exp((Double(behind) / 400 - 0.5) * 10)))
+                    let followed = (gone * 0.9 * 3).rounded(.down) / 3
+                    let time = bulb ? [6.0, 4, 9, 5, 13][i % 5] : pow(2, followed - 7)
+                    let level: Double = sun + clouds - (bulb ? 9 : 5) + (bulb ? log2(time) : -5) + followed
+                    return .init(t: Double(i) * interval, level: level, clipped: 0.002, shutter: time, iso: bulb ? 100 * pow(2, followed) : 100, live: nil,
                                  ev: n == 0 && x > 0.6 ? 2.0 / 3 : 0)
                 }
                 return shoot

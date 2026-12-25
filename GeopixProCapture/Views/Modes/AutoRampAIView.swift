@@ -3,6 +3,7 @@ import Charts
 
 /// Control › Auto Ramp AI: how Auto Ramp reacts in each mode, by hand or learned from the person's own shoots.
 struct AutoRampAIView: View {
+    @Environment(BoxStore.self) private var store
     @Environment(CameraRig.self) private var rig
     @State private var kind = RampShoot.Kind.timelapse
     @State private var suggestion: RampTuner.Suggestion?
@@ -38,6 +39,14 @@ struct AutoRampAIView: View {
         }
         .task(id: Question(kind: kind, tuning: book.tuning(kind), shoots: book.shoots(kind).count)) { await learn() }
         .task { await watchLive() }
+        // Opens on what the box is doing.
+        .onAppear {
+            switch store.box.mode {
+            case "TRAIL MODE": kind = .trail
+            case "MULTI BOX": kind = .multi
+            default: break
+            }
+        }
     }
 
     // MARK: Light

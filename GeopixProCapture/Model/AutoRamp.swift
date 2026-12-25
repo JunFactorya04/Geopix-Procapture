@@ -497,7 +497,8 @@ final class AutoRamp {
         while !Task.isCancelled, let camera {
             if phase != .switching, phase != .focusing, let now = exposure(of: camera) {
                 take(.init(level: -2.5 - n / 10 + now.stops + 7, clipped: 0, exposure: now))
-                n += starBreak == .planned ? 3 : 1
+                // After the break it is night and stays so.
+                n += starBreak == .planned ? 3 : starBreak == .none ? 1 : 0
             }
             try? await Task.sleep(for: .milliseconds(600))
         }
@@ -509,7 +510,7 @@ final class AutoRamp {
         let seconds = [6.0, 4, 9, 5, 13]
         while !Task.isCancelled, let camera {
             let now = ExposureRamp.Exposure(shutter: seconds[n % seconds.count], iso: Double(camera.value(.iso)) ?? 200)
-            take(.init(level: -2.5 - Double(n) / 10 + now.stops - 3.6, clipped: 0, exposure: now))
+            take(.init(level: -2.5 - Double(min(n, 25)) / 10 + now.stops - 3.6, clipped: 0, exposure: now))
             n += 1
             try? await Task.sleep(for: .milliseconds(600))
         }
