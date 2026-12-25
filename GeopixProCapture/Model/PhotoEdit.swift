@@ -926,6 +926,14 @@ enum XMPPreset {
 enum PhotoRenderer {
     static let context = CIContext(options: [.cacheIntermediates: false])
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    /// BT.709 as video players read it. The space CGColorSpace calls itur_709 has another curve:
+    /// written with that one, a video comes out brighter than its preview.
+    static let video: CGColorSpace = {
+        let tags = [kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+                    kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
+                    kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2] as CFDictionary
+        return CVImageBufferCreateColorSpaceFromAttachments(tags)?.takeRetainedValue() ?? sRGB
+    }()
 
     /// The picture to edit. `maxPixels` nil = full size (Export). RAW goes through Apple's RAW engine;
     /// Refuse unsupported RAW files instead of silently exporting an embedded thumbnail.

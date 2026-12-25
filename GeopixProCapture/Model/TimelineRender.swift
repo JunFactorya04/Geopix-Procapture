@@ -43,7 +43,6 @@ final class TimelineInstruction: NSObject, AVVideoCompositionInstructionProtocol
 
 /// Draws the clips of a timeline: each through its own edit, then the change between two, then what lies on top.
 final class TimelineCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
-    static let colours = CGColorSpace(name: CGColorSpace.itur_709) ?? PhotoRenderer.sRGB
     private let queue = DispatchQueue(label: "timeline.compositor", qos: .userInitiated)
 
     var sourcePixelBufferAttributes: [String: any Sendable]? {
@@ -64,7 +63,7 @@ final class TimelineCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
                 }
                 let canvas = CGRect(origin: .zero, size: CGSize(width: CVPixelBufferGetWidth(out), height: CVPixelBufferGetHeight(out)))
                 let image = Self.picture(part, at: request.compositionTime.seconds, canvas: canvas) { request.sourceFrame(byTrackID: $0) }
-                PhotoRenderer.context.render(image, to: out, bounds: canvas, colorSpace: Self.colours)
+                PhotoRenderer.context.render(image, to: out, bounds: canvas, colorSpace: PhotoRenderer.video)
                 CVBufferSetAttachment(out, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
                 CVBufferSetAttachment(out, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
                 request.finish(withComposedVideoFrame: out)
@@ -105,7 +104,8 @@ final class TimelineCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
     }
 
     private static func draw(_ layer: TimelineLayer, _ buffer: CVPixelBuffer, at time: Double, into canvas: CGSize, fill: Bool) -> CIImage {
-        var source = CIImage(cvPixelBuffer: buffer)
+        // Read with the same curve that it is written with: an untouched clip stays as it is.
+        var source = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: PhotoRenderer.video])
         if !layer.upright.isIdentity {
             // Track transforms count y downwards, Core Image upwards.
             let h = source.extent.height

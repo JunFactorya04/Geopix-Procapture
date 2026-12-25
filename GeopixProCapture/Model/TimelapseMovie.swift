@@ -309,7 +309,6 @@ final class TimelapseMovie {
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? EditError.export }
         writer.startSession(atSourceTime: .zero)
-        let colors = CGColorSpace(name: CGColorSpace.itur_709) ?? PhotoRenderer.sRGB
 
         do {
             // Reading a big JPEG takes longest: a few are read ahead.
@@ -335,7 +334,7 @@ final class TimelapseMovie {
                     var buffer: CVPixelBuffer?
                     guard let pool = adaptor.pixelBufferPool,
                           CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else { return false }
-                    PhotoRenderer.context.render(image, to: buffer, bounds: CGRect(origin: .zero, size: canvas), colorSpace: colors)
+                    PhotoRenderer.context.render(image, to: buffer, bounds: CGRect(origin: .zero, size: canvas), colorSpace: PhotoRenderer.video)
                     return adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(written), timescale: CMTimeScale(fps)))
                 }
                 guard ok else { throw writer.error ?? EditError.export }
