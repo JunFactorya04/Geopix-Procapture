@@ -181,7 +181,9 @@ final class TimelapseMovie {
         let pixels = (max(facts.width, facts.height) * fill).rounded(.up)
         guard var image = PhotoRenderer.source(url, raw: raw, maxPixels: Int(pixels)), !image.extent.isEmpty else { return nil }
         if gain != 0 { image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: gain]) }
-        if let recipe {
+        if var recipe {
+            // Faces found anew in every photo would flicker.
+            recipe.skin = nil
             let full = max(PhotoRenderer.longSide(url, raw: raw), 1)
             image = PhotoRenderer.apply(recipe, to: image, cube: cube, shrink: min(pixels / full, 1))
         }

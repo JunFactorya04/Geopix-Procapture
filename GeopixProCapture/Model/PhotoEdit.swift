@@ -181,11 +181,13 @@ struct PhotoRecipe: Codable, Hashable {
     var trimEnd: Double?
     /// Mist, streaks, rays and leaks (Effect tab), for photos and clips.
     var lights: [LightEffect] = []
+    /// Photos only: retouched faces.
+    var skin: SkinEdit?
     /// Video only: speed, framing and sound.
     var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -195,7 +197,7 @@ struct PhotoRecipe: Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case develop, regions
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, skin
     }
 
     init(from decoder: Decoder) throws {
@@ -230,6 +232,7 @@ struct PhotoRecipe: Codable, Hashable {
         trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEnd)
         clip = try c.decodeIfPresent(ClipEdit.self, forKey: .clip)
         lights = try c.decodeIfPresent([LightEffect].self, forKey: .lights) ?? []
+        skin = try c.decodeIfPresent(SkinEdit.self, forKey: .skin)
     }
 
     /// What a light follows belongs to its own clip; elsewhere the light stands still.
@@ -1035,6 +1038,8 @@ enum PhotoRenderer {
     static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?, photo: Bool = true, overlay: PhotoRegion? = nil,
                       shrink: CGFloat = 1, moment: LightMoment = LightMoment()) -> CIImage {
         var image = input
+        // On the untouched picture, so the faces are measured once and every other setting stays quick.
+        if photo, let skin = r.skin { image = SkinRenderer.apply(skin, to: image) }
         if r.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: r.exposure])
         }

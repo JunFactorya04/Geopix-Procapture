@@ -135,6 +135,7 @@ for light in "Black Mist" "Light Mist" Anamorphic Rays Star Leak; do
   shot "50_${n}_effect_photo"  light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Effect -demoLook cam:NC-XE5 -demoLight "$light"
 done
 shot 50_7_effect_clip         dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoEditor Effect -demoLight "Black Mist,Anamorphic"
+shot 50_8_skin                light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Skin -demoLook cam:PORTRA400-B
 # Timeline: the rows, a template, sounds for the cuts.
 shot 51_timeline              light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoTimelineEdit Timeline
 shot 51b_timeline_template    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoMediaPage video -demoTimelineEdit Template

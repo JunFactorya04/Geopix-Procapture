@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// Cancel or Done: every change is kept as it is made, and Undo sits on the picture.
 struct PhotoEditorView: View {
     enum Tab: String, CaseIterable {
-        case looks = "Looks", effect = "Effect", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
+        case looks = "Looks", effect = "Effect", skin = "Skin", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
         case frame = "Frame", trim = "Trim", speed = "Speed", crop = "Crop", sound = "Sound", export = "Export"
         /// Tools only a clip has.
         static let clipOnly: [Tab] = [.trim, .speed, .crop, .sound]
@@ -22,6 +22,7 @@ struct PhotoEditorView: View {
             switch self {
             case .looks: return "camera.filters"
             case .effect: return "sparkles"
+            case .skin: return "face.smiling"
             case .adjust: return "slider.horizontal.3"
             case .color: return "paintpalette"
             case .curve: return "point.topleft.down.to.point.bottomright.curvepath"
@@ -175,10 +176,10 @@ struct PhotoEditorView: View {
     private var tabs: [Tab] {
         if segment != nil { return [.looks, .effect, .adjust, .speed, .crop] }
         if isVideo { return [.looks, .effect, .adjust, .trim, .speed, .crop, .sound, .export] }
-        return [.looks, .effect, .adjust, .color] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
+        return [.looks, .effect, .skin, .adjust, .color] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
     }
     /// Tools that work on the picture itself: shown without its frame.
-    private var finePicture: Bool { [.effect, .curve, .grade, .raw, .mask].contains(tab) }
+    private var finePicture: Bool { [.effect, .skin, .curve, .grade, .raw, .mask].contains(tab) }
     private var panelHeight: CGFloat { panelOpen || sideways ? openHeight : 0 }
     private var openHeight: CGFloat {
         switch tab {
@@ -267,6 +268,7 @@ struct PhotoEditorView: View {
             EffectPanel(lights: recipe.lights, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo, following: following,
                         change: lightChange, follow: follow)
                 .task(id: small == nil) { await renderLightThumbs() }
+        case .skin: SkinPanel(skin: recipe.skin ?? SkinEdit(), change: changeSkin) { dragging = false }
         case .adjust: adjustPanel
         case .color: VStack(spacing: 6) { colorPages; colorPanel }
         case .curve: VStack(spacing: 6) { colorPages; card { curvePanel } }
@@ -1692,6 +1694,19 @@ struct PhotoEditorView: View {
         }, done: { dragging = false })
     }
 
+    private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
+        var skin = recipe.skin ?? SkinEdit()
+        edit(&skin)
+        let new = skin == SkinEdit() ? nil : skin
+        guard new != recipe.skin else { return }
+        if live {
+            if !dragging { push(); dragging = true }
+            recipe.skin = new
+        } else {
+            commit { $0.skin = new }
+        }
+    }
+
     /// Moving a light by hand ends what it followed.
     private func moveLight(_ spot: LightEffect.Spot) {
         followJob?.cancel()
@@ -2320,16 +2335,17 @@ struct PhotoEditorView: View {
             guard !Task.isCancelled, g == generation else { return }
             let cube = await looks.cube(for: r.look)
             guard !Task.isCancelled, g == generation else { return }
-            let (output, chart, missing) = await Task.detached(priority: .userInitiated) {
+            let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
                 let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
                 let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
                 let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
                 let cg = PhotoRenderer.cgImage(result)
                 let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
-                return (cg,chart,missing)
+                return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
             }.value
             guard !Task.isCancelled, g == generation, let output else { return }
             if missing { note = "No subject detected. Reset Subject before exporting." }
+            if faceless, tab == .skin { note = "No face found" }
             if let chart { stats = chart }
             after = UIImage(cgImage:output)
         }
