@@ -147,6 +147,18 @@ final class LightEffectTests: XCTestCase {
 
     func testDepthModelIsInTheAppAndSteadyMapsStay() throws {
         XCTAssertTrue(DepthFinder.isAvailable)
+        // A floor that comes towards the viewer: the model must find the bottom nearer than the top.
+        let size = CGSize(width: 518, height: 392), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let floor = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(red: 0.6, green: 0.75, blue: 0.9, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            for i in 0..<14 {
+                let y = 150 + 242 * pow(Double(i) / 14, 2), below = 150 + 242 * pow(Double(i + 1) / 14, 2)
+                (i % 2 == 0 ? UIColor.darkGray : .lightGray).setFill(); ctx.fill(CGRect(x: 0, y: y, width: 518, height: below - y))
+            }
+        }
+        let map = try XCTUnwrap(DepthFinder.find(in: CIImage(cgImage: try XCTUnwrap(floor.cgImage))), "the model runs")
+        XCTAssertGreaterThan(map.near(0.5, 0.95), map.near(0.5, 0.2) + 0.3)
         let a = try XCTUnwrap(DepthMap(raw: (0..<100).map(Float.init), width: 10, height: 10))
         XCTAssertGreaterThan(a.near(0.5, 0.95), a.near(0.5, 0.05))
         let b = try XCTUnwrap(DepthMap(raw: (0..<100).map { Float($0) + ($0 % 2 == 0 ? 1 : -1) }, width: 10, height: 10))
