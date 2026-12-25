@@ -111,16 +111,45 @@ struct RampISOTile: View {
 /// Exposure compensation: how much brighter or darker than the first photo the ramp keeps the next ones.
 struct RampEVMenu: View {
     let ramps: [AutoRamp]
+    @State private var isOpen = false
 
     var body: some View {
         let ev = ramps.first?.ev ?? 0
-        Menu {
-            Picker("EV", selection: Binding(get: { ev }, set: { value in for ramp in ramps { ramp.ev = value } })) {
-                ForEach(AutoRamp.evChoices.reversed(), id: \.self) { Text(AutoRamp.evText($0) + " EV").tag($0) }
-            }
-        } label: { RampTile(title: "EV", value: AutoRamp.evText(ev)) }
+        Button { isOpen = true } label: { RampTile(title: "EV", value: AutoRamp.evText(ev)) }
+            .buttonStyle(.plain)
             .accessibilityLabel("EV")
             .accessibilityValue(AutoRamp.evText(ev))
+            // Every value in sight: a menu of 13 rows has to be scrolled.
+            .popover(isPresented: $isOpen) {
+                VStack(spacing: 6) {
+                    row(Array(1...6), ev)
+                    row([0], ev)
+                    row((1...6).map { -$0 }, ev)
+                }
+                .padding(12)
+                .presentationCompactAdaptation(.popover)
+            }
+    }
+
+    private func row(_ values: [Int], _ ev: Int) -> some View {
+        HStack(spacing: 6) {
+            ForEach(values, id: \.self) { value in
+                Button {
+                    for ramp in ramps { ramp.ev = value }
+                    isOpen = false
+                } label: {
+                    Text(AutoRamp.evText(value))
+                        .font(.subheadline.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(value == ev ? Color.white : Color.primary)
+                        .frame(minWidth: 46, maxWidth: values.count == 1 ? .infinity : 46, minHeight: 44)
+                        .background(value == ev ? Color.orange : Color(.tertiarySystemFill),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(AutoRamp.evText(value) + " EV")
+                .accessibilityAddTraits(value == ev ? .isSelected : [])
+            }
+        }
     }
 }
 

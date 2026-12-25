@@ -171,6 +171,8 @@ final class OneScreenUITests: XCTestCase {
         ev.tap()
         let choice = app.buttons["+0.7 EV"]
         XCTAssertTrue(choice.waitForExistence(timeout: 8))
+        settle(choice)
+        for value in ["+2.0 EV", "0 EV", "-2.0 EV"] { XCTAssertTrue(app.buttons[value].isHittable, value) }
         choice.tap()
         wait(for: [expectation(for: NSPredicate(format: "value == '+0.7'"), evaluatedWith: ev)], timeout: 8)
     }
