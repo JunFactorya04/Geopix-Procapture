@@ -2,15 +2,16 @@ import SwiftUI
 import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
-/// from a camera card, from each new shot, or from iPhone Photos. Library and Edit are its two pages.
+/// from a camera card, from each new shot, or from iPhone Photos. Library, Photo and Video are its pages.
 struct MediaView: View {
     enum Filter: String, CaseIterable { case all = "All", raw = "RAW", notInPhotos = "Not in Photos", inPhotos = "In Photos" }
 
     private let library = MediaLibrary.shared
-    enum Page: String, CaseIterable { case library = "Library", edit = "Edit" }
+    enum Page: String, CaseIterable { case library = "Library", photo = "Photo", video = "Video" }
 
-    @State private var page = UserDefaults.standard.bool(forKey: "demoMediaEdit") ? Page.edit : .library
-    @State private var editing: MediaShot.ID?
+    @State private var page = startPage
+    @State private var editingPhoto: MediaShot.ID?
+    @State private var editingClip: MediaShot.ID?
     @State private var filter = Filter.all
     @State private var selecting = false
     @State private var selection = Set<MediaShot.ID>()
@@ -61,12 +62,8 @@ struct MediaView: View {
         SwiftUI.Group {
             switch page {
             case .library: grid
-            case .edit: MediaEditView(current: $editing, tab: demoTab, importPhotos: { showImport = true },
-                                       openLog: { movie = .init(source: .log($0)) }) {
-                selection = []
-                selecting = true
-                page = .library
-            }
+            case .photo: editor(.photo, $editingPhoto).id(Page.photo)
+            case .video: editor(.video, $editingClip).id(Page.video)
             }
         }
         .background(Color(.systemGroupedBackground))
@@ -80,10 +77,38 @@ struct MediaView: View {
                     ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 150)
+                .frame(width: 204)
                 .disabled(selecting)
             }
-            if page == .library { libraryTools }
+            if page == .library { libraryTools } else { backTool }
+        }
+        // Editing gets the room of the tab bar; Back returns to the library and brings it back.
+        .toolbar(page == .library ? .automatic : .hidden, for: .tabBar)
+        // Photo and Video turn with the phone, unless its rotation is locked.
+        .onChange(of: page, initial: true) { _, page in turn(page != .library) }
+        .onDisappear { turn(false) }
+    }
+
+    private func turn(_ free: Bool) {
+        let mask: UIInterfaceOrientationMask = free ? .allButUpsideDown : .portrait
+        if OrientationLock.mask != mask, !OrientationLock.reviewOpen { OrientationLock.set(mask) }
+    }
+
+    private var backTool: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { withAnimation { page = .library } } label: { Image(systemName: "chevron.backward").fontWeight(.semibold) }
+                .accessibilityLabel("Back to Library")
+        }
+    }
+
+    private func editor(_ kind: MediaEditView.Kind, _ current: Binding<MediaShot.ID?>) -> some View {
+        let tab = Self.demoTab ?? .looks
+        return MediaEditView(kind: kind, current: current,
+                             tab: kind == .photo && PhotoEditorView.Tab.clipOnly.contains(tab) ? .looks : tab,
+                             importPhotos: { showImport = true }, openLog: { movie = .init(source: .log($0)) }) {
+            selection = []
+            selecting = true
+            page = .library
         }
     }
 
@@ -108,7 +133,7 @@ struct MediaView: View {
             // Screenshots: -demoEditor Looks|Adjust|Export opens the editor on the first demo shot.
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil, page == .library, demoEditor == nil {
                 // Trim opens the demo clip (it is written a moment after the library).
-                let wantsClip = UserDefaults.standard.string(forKey: "demoEditor") == "Trim"
+                let wantsClip = Self.demoTab.map(PhotoEditorView.Tab.clipOnly.contains) == true
                 for _ in 0..<200 where wantsClip && !library.shots.contains(where: \.isVideo) {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
@@ -161,9 +186,16 @@ struct MediaView: View {
         }
     }
 
+    /// Screenshots: -demoMediaEdit YES opens an editor, -demoMediaPage video that of the clips.
+    private static var startPage: Page {
+        guard UserDefaults.standard.bool(forKey: "demoMediaEdit") else { return .library }
+        let clip = demoTab.map(PhotoEditorView.Tab.clipOnly.contains) == true || UserDefaults.standard.string(forKey: "demoMediaPage") == "video"
+        return clip ? .video : .photo
+    }
+
     /// Screenshots: which panel -demoMediaEdit opens on.
-    private var demoTab: PhotoEditorView.Tab {
-        DemoMode.launched ? PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") ?? .looks : .looks
+    private static var demoTab: PhotoEditorView.Tab? {
+        DemoMode.launched ? PhotoEditorView.Tab(rawValue: UserDefaults.standard.string(forKey: "demoEditor") ?? "") : nil
     }
 
     @ToolbarContentBuilder

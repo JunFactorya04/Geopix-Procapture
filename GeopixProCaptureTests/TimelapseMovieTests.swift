@@ -102,7 +102,8 @@ final class TimelapseMovieTests: XCTestCase {
         let movie = TimelapseMovie()
         movie.size = .hd
         let out = folder.appendingPathComponent("out.mov")
-        try await movie.write(row, gains: Deflicker.strong.gains(row.map(\.facts.level)), to: out)
+        let gains = Deflicker.strong.gains(row.map(\.facts.level))
+        try await movie.write(row, gains: gains, to: out)
         let info = await VideoTools.info(AVURLAsset(url: out))
         XCTAssertEqual(info.size, CGSize(width: 1920, height: 1080))
         XCTAssertEqual(info.duration, 12.0 / 25, accuracy: 0.01)
@@ -110,6 +111,9 @@ final class TimelapseMovieTests: XCTestCase {
         let levels = try pictures.map { try XCTUnwrap(PhotoMeter.read(XCTUnwrap($0.cgImage))).level }
         XCTAssertEqual(levels.count, 2)
         XCTAssertEqual(levels[0], levels[1], accuracy: 0.12, "0.5 stops apart before")
+        let shown = TimelapseMovie.draw(row[4].url, raw: false, facts: row[4].facts, gain: gains[4], recipe: nil, cube: nil, canvas: CGSize(width: 384, height: 216))
+        let preview = try XCTUnwrap(PhotoMeter.read(XCTUnwrap(shown.flatMap(PhotoRenderer.cgImage)))).level
+        XCTAssertEqual(levels[0], preview, accuracy: 0.12, "the video is as bright as its preview")
     }
 
     // MARK: Log
