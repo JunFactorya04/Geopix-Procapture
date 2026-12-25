@@ -248,12 +248,12 @@ final class TimelapseLog {
             let out = session.folder.appendingPathComponent(String(format: "%06d.jpg", i + 1))
             if i < 6 {
                 let light = -Double(i) * 0.12
-                let facts = await Task.detached(priority: .userInitiated) { () -> PhotoFacts? in
+                let read = await Task.detached(priority: .userInitiated) { () -> PhotoFacts? in
                     let dimmed = base.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: light])
                     guard let cg = PhotoRenderer.cgImage(dimmed), let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else { return nil }
                     return PhotoProxy.make(from: jpeg, to: out, pixels: 720)
                 }.value
-                guard let facts else { return remove(session) }
+                guard let facts = read else { return remove(session) }
                 made.append((out, facts))
             } else {
                 try? FileManager.default.copyItem(at: made[i % 6].file, to: out)
