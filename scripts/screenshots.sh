@@ -113,7 +113,7 @@ shot 41_media_inbox          light media ""   "AUTO SHOOT" -demoInbox YES -demoI
 shot 43_editor_frame_3d       light media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame 3D
 shot 45_editor_frame_float    light media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame Float
 shot 44_editor_signature      dark  media ""   "AUTO SHOOT" -demoEditor Frame -demoFrame Border -demoFramePart Signature
-# Media › Edit: the editor inside the tab, camera looks by group.
+# Media › Photo and Video: the editor inside the tab, camera looks by group.
 shot 46_media_edit            light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoLook cam:NC-XE5
 shot 46b_media_edit_kodak     dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoLook cam:PORTRA400-B
 shot 46c_media_edit_adjust    light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Adjust -demoLook cam:VN
@@ -124,4 +124,8 @@ shot 47c_media_edit_mask      light media ""   "AUTO SHOOT" -demoMediaEdit YES -
 shot 48_media_edit_detail     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Adjust -demoAdjust Detail -demoLook cam:NC-XE5
 shot 48b_media_edit_sharpen   dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Adjust -demoAdjust Sharpen -demoLook cam:NC-XE5
 shot 48c_media_full_screen    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Looks -demoFullScreen YES -demoLook cam:PORTRA400-B
+shot 49_media_video_speed     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Speed
+shot 49b_media_video_crop     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Crop
+shot 49c_media_video_sound    dark  media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Sound
+shot 49d_media_video_trim     light media ""   "AUTO SHOOT" -demoMediaEdit YES -demoEditor Trim
 shot 42_media_inbox_steps    dark  media ""   "AUTO SHOOT" -demoInbox YES -demoMediaImport YES -demoInboxSteps YES

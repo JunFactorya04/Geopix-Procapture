@@ -8,10 +8,11 @@ import UniformTypeIdentifiers
 // the camera's file is never written. A new file is made only on Export, as a separate shot.
 
 enum EditError: LocalizedError {
-    case badLook, unreadable, export
+    case badLook, unreadable, export, badMusic
     var errorDescription: String? {
         switch self {
         case .badLook: return "This file is not a 3D LUT (.cube, 2…65 points, values 0…1) or a Lightroom preset (.xmp)."
+        case .badMusic: return "Geopix can't read this song. Pick an audio file without copy protection."
         case .unreadable: return "Geopix can't read this photo."
         case .export: return "The photo could not be written. Check free space and try again."
         }
@@ -117,6 +118,7 @@ extension PhotoRecipe {
         if !raw { r.develop = RawDevelopment() }
         r.trimStart = nil
         r.trimEnd = nil
+        r.clip = nil
         r.regions = [:]
         return r
     }
@@ -176,9 +178,11 @@ struct PhotoRecipe: Codable, Hashable {
     /// Video only: the part of the clip to keep, in seconds (nil = from the start / to the end).
     var trimStart: Double?
     var trimEnd: Double?
+    /// Video only: speed, framing and sound.
+    var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -188,7 +192,7 @@ struct PhotoRecipe: Codable, Hashable {
     enum CodingKeys: String, CodingKey {
         case develop, regions
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
-        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd
+        case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip
     }
 
     init(from decoder: Decoder) throws {
@@ -221,12 +225,15 @@ struct PhotoRecipe: Codable, Hashable {
         useRaw = try c.decodeIfPresent(Bool.self, forKey: .useRaw) ?? false
         trimStart = try c.decodeIfPresent(Double.self, forKey: .trimStart)
         trimEnd = try c.decodeIfPresent(Double.self, forKey: .trimEnd)
+        clip = try c.decodeIfPresent(ClipEdit.self, forKey: .clip)
     }
 
-    /// Same adjustments, ignoring which file it is developed from.
+    /// Same adjustments, ignoring which file it is developed from and how a clip is cut.
     func sameLook(as other: PhotoRecipe) -> Bool {
         var a = self, b = other
         a.useRaw = false; b.useRaw = false
+        a.trimStart = nil; a.trimEnd = nil; a.clip = nil
+        b.trimStart = nil; b.trimEnd = nil; b.clip = nil
         return a == b
     }
 }
@@ -630,6 +637,7 @@ final class LookStore {
         r.regions = [:]
         r.trimStart = nil
         r.trimEnd = nil
+        r.clip = nil
         let entry = UserLook(name: name, recipe: r)
         user.append(entry)
         save()

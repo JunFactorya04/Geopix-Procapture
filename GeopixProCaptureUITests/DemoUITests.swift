@@ -152,11 +152,11 @@ final class DemoUITests: XCTestCase {
         expectSavedToPhotos(within: 20)
     }
 
-    /// Media › Edit opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
+    /// Media › Photo opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
     func testMediaEditPageKeepsEdits() {
         app.tabBars.buttons["Media"].tap()
-        let edit = app.navigationBars.buttons["Edit"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has an Edit page")
+        let edit = app.navigationBars.buttons["Photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has a Photo page")
         edit.tap()
         let group = app.buttons["Street looks"]
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
@@ -247,6 +247,42 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
         expectSavedToPhotos(within: 60)
+    }
+
+    /// Media › Video: faster, upright and faded, then exported; the edit stays on the clip.
+    func testVideoPageSpeedCropSound() {
+        app.tabBars.buttons["Media"].tap()
+        let page = app.navigationBars.buttons["Video"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Video page")
+        page.tap()
+        let speed = app.buttons["Speed"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 45), "the editor opens on the demo clip")
+        XCTAssertFalse(app.buttons["Curve"].exists, "tools of photos stay on Photo")
+        XCTAssertFalse(app.tabBars.buttons["Control"].exists && app.tabBars.buttons["Control"].isHittable, "the tab bar makes room for the editor")
+        speed.tap()
+        let double = app.buttons["Speed 2×"]
+        XCTAssertTrue(double.waitForExistence(timeout: 5))
+        double.tap()
+        XCTAssertTrue(double.isSelected)
+        app.buttons["Ramp"].tap()
+        XCTAssertTrue(app.buttons["Speed 4×"].isSelected, "the ramp rises in the middle")
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(double.isSelected)
+        app.buttons["Crop"].firstMatch.tap()
+        let tall = app.buttons["Shape 9:16"]
+        XCTAssertTrue(tall.waitForExistence(timeout: 5))
+        tall.tap()
+        XCTAssertTrue(tall.isSelected)
+        XCTAssertTrue(app.sliders["Straighten"].exists)
+        app.buttons["Sound"].tap()
+        XCTAssertTrue(app.buttons["Add music"].waitForExistence(timeout: 5))
+        app.buttons["Fade out"].tap()
+        app.buttons["Export to Photos"].tap()
+        expectSavedToPhotos(within: 60)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit C0042' AND label ENDSWITH 'edited'")).firstMatch
+            .waitForExistence(timeout: 5), "the edit stays on the clip")
+        app.buttons["Back to Library"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Control"].waitForExistence(timeout: 5), "Back brings the tab bar back")
     }
 
     /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.

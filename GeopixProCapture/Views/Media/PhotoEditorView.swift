@@ -10,11 +10,13 @@ import UniformTypeIdentifiers
 /// folds the panel away and gives its room to the photo. Adjust works like the Live View
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
 /// Done keeps the recipe, Export writes a new copy into the library. Inside Media › Edit there is no
-/// Cancel or Done: every change is kept as it is made, and Undo sits in the navigation bar.
+/// Cancel or Done: every change is kept as it is made, and Undo sits on the picture.
 struct PhotoEditorView: View {
     enum Tab: String, CaseIterable {
         case looks = "Looks", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
-        case frame = "Frame", trim = "Trim", export = "Export"
+        case frame = "Frame", trim = "Trim", speed = "Speed", crop = "Crop", sound = "Sound", export = "Export"
+        /// Tools only a clip has.
+        static let clipOnly: [Tab] = [.trim, .speed, .crop, .sound]
 
         var symbol: String {
             switch self {
@@ -27,6 +29,9 @@ struct PhotoEditorView: View {
             case .mask: return "person.and.background.dotted"
             case .frame: return "photo.artframe"
             case .trim: return "scissors"
+            case .speed: return "gauge.with.needle"
+            case .crop: return "crop.rotate"
+            case .sound: return "music.note"
             case .export: return "square.and.arrow.up"
             }
         }
@@ -108,7 +113,17 @@ struct PhotoEditorView: View {
     @State private var part = ColorMix.Part.hue
 
     // Video
-    @State private var player: AVPlayer?
+    @State private var clipPlayer = ClipPlayer()
+    @State private var timeline: ClipTimeline?
+    @State private var timelineKey: TimelineKey?
+    @State private var playerJob: Task<Void, Never>?
+    /// Framing and sound the player has now.
+    @State private var playedFraming: [Double] = []
+    @State private var playedSound: [Double] = []
+    @State private var cropImage: UIImage?
+    @State private var cropFrame: CIImage?
+    @State private var cropJob: Task<Void, Never>?
+    @State private var levels: [Float] = []
     @State private var info = VideoInfo()
     @State private var frames: [UIImage] = []
     @State private var box = RecipeBox()
@@ -136,7 +151,7 @@ struct PhotoEditorView: View {
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
     private var tabs: [Tab] {
-        if isVideo { return [.looks, .adjust, .color, .trim, .export] }
+        if isVideo { return [.looks, .adjust, .color, .trim, .speed, .crop, .sound, .export] }
         return [.looks, .adjust, .color, .curve, .grade] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
     }
     /// Tools that work on the picture itself: shown without its frame.
@@ -148,6 +163,7 @@ struct PhotoEditorView: View {
         VStack(spacing: 0) {
             if !embedded { topBar }
             stage
+            if isVideo { playBar }
             toolRow
             panel
                 .frame(height: panelHeight, alignment: .top)
@@ -207,6 +223,11 @@ struct PhotoEditorView: View {
         case .raw: card { rawPanel }
         case .mask: card { maskPanel }
         case .trim: trimPanel
+        case .speed: SpeedPanel(clip: clipEdit, length: keptLength, change: clipChange)
+        case .crop: CropPanel(clip: clipEdit, size: info.size, change: clipChange)
+        case .sound:
+            SoundPanel(clip: clipEdit, hasSound: info.hasAudio, map: timeline?.map ?? SpeedMap(start: 0, length: 1, clip: nil),
+                       levels: levels, length: info.duration, change: clipChange) { note = $0 }
         case .frame: framePanel
         case .export: if isVideo { videoExportPanel } else { exportPanel }
         }
@@ -251,6 +272,12 @@ struct PhotoEditorView: View {
                 }
             } else { render() }
         }
+        .onChange(of: tab) { old, new in
+            guard isVideo else { return }
+            if new == .crop { openCrop() }
+            // Trim shows the whole clip, the others what is kept of it.
+            if new == .trim || old == .trim || old == .crop { refreshPlayer() }
+        }
         .onChange(of: visibleMask) { _,_ in render() }
         .onChange(of: showGraph) { _,_ in render() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.lookTypes) { result in
@@ -288,7 +315,7 @@ struct PhotoEditorView: View {
             previewTask?.cancel()
             baseTask?.cancel()
             exportJob?.cancel()
-            player?.pause()
+            clipPlayer.pause()
             keep()
         }
     }
@@ -297,10 +324,6 @@ struct PhotoEditorView: View {
 
     @ToolbarContentBuilder
     private var embeddedTools: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
-            undoButton
-            redoButton
-        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canUseRaw { rawButton }
             if !isVideo { compareButton }
@@ -350,13 +373,13 @@ struct PhotoEditorView: View {
     }
 
     private var undoButton: some View {
-        Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+        Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(height: 20) }
             .disabled(undoStack.isEmpty)
             .accessibilityLabel("Undo")
     }
 
     private var redoButton: some View {
-        Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+        Button { redo() } label: { Image(systemName: "arrow.uturn.forward").frame(height: 20) }
             .disabled(redoStack.isEmpty)
             .accessibilityLabel("Redo")
     }
@@ -383,9 +406,12 @@ struct PhotoEditorView: View {
 
     private var picture: some View {
         ZStack {
-            if isVideo, let player {
-                VideoPlayer(player: player)
-                    .overlay(alignment: .topLeading) {
+            if isVideo, tab == .crop, let cropImage {
+                CropStage(image: cropImage, box: clipEdit.crop, aspect: clipEdit.boxAspect(info.size.width, info.size.height), change: clipChange)
+            } else if isVideo, timeline != nil {
+                PlayerSurface(player: clipPlayer.player)
+                    .onTapGesture { clipPlayer.toggle() }
+                    .overlay(alignment: .bottomLeading) {
                         if info.isHDR {
                             Text("HDR clip")
                                 .font(.caption2.weight(.semibold))
@@ -395,6 +421,7 @@ struct PhotoEditorView: View {
                                 .padding(8)
                         }
                     }
+                    .accessibilityLabel("Clip")
             } else if !finePicture, options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
@@ -449,6 +476,18 @@ struct PhotoEditorView: View {
         .clipped()
         .contentShape(Rectangle())
         .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
+        .overlay(alignment: .topLeading) {
+            if embedded {
+                HStack {
+                    undoButton
+                    redoButton
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .background(.black.opacity(0.6), in: Capsule())
+                .padding(6)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             VStack(alignment: .trailing, spacing: 6) {
                 HStack {
@@ -998,12 +1037,13 @@ struct PhotoEditorView: View {
                     } else {
                         let raw = r.useRaw
                         let local = r.regions
-                        let start = r.trimStart, end = r.trimEnd
+                        let start = r.trimStart, end = r.trimEnd, clip = r.clip
                         r = u.recipe
                         r.useRaw = raw
                         r.regions = local
                         r.trimStart = start
                         r.trimEnd = end
+                        r.clip = clip
                     }
                 }
             }
@@ -1693,12 +1733,14 @@ struct PhotoEditorView: View {
                     start: Binding(get: { recipe.trimStart ?? 0 }, set: { v in
                         if !dragging { push(); dragging = true }
                         recipe.trimStart = v <= 0.05 ? nil : v
-                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        clipPlayer.pause()
+                        clipPlayer.seek(v)
                     }),
                     end: Binding(get: { recipe.trimEnd ?? info.duration }, set: { v in
                         if !dragging { push(); dragging = true }
                         recipe.trimEnd = v >= info.duration - 0.05 ? nil : v
-                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        clipPlayer.pause()
+                        clipPlayer.seek(v)
                     }),
                     onEnd: { dragging = false })
                 .frame(height: 56)
@@ -1716,13 +1758,7 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 16)
             HStack(spacing: 10) {
                 Button {
-                    guard let player else { return }
-                    if player.rate == 0 {
-                        player.seek(to: CMTime(seconds: recipe.trimStart ?? 0, preferredTimescale: 600))
-                        player.play()
-                    } else {
-                        player.pause()
-                    }
+                    clipPlayer.toggle(from: recipe.trimStart ?? 0, to: recipe.trimEnd)
                 } label: {
                     Label("Play Selection", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
@@ -1794,7 +1830,7 @@ struct PhotoEditorView: View {
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(player == nil)
+                    .disabled(timeline == nil)
                     .accessibilityLabel("Export now")
                     if let exported {
                         ShareLink(item: exported) {
@@ -1812,7 +1848,7 @@ struct PhotoEditorView: View {
 
     private func startVideoExport() {
         guard let shot, !exporting else { return }
-        player?.pause()
+        clipPlayer.pause()
         exporting = true
         progress = 0
         let r = recipe
@@ -1843,25 +1879,138 @@ struct PhotoEditorView: View {
         base = big
         let scale = 200 / max(big.extent.width, big.extent.height)
         small = big.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        box.set(recipe, await looks.cube(for: recipe.look))
-        do {
-            let item = AVPlayerItem(asset: asset)
-            item.videoComposition = try await VideoTools.composition(asset, box: box)
-            player = AVPlayer(playerItem: item)
-        } catch {
-            failed = true
-            return
-        }
-        applyTrimToPlayer()
+        refreshPlayer()
+        if tab == .crop { openCrop() }
         await renderThumbs(fresh: true)
-        let count = 8
+        // More pictures for a long clip, so that a short kept part still shows its own.
+        let count = min(40, max(8, Int(info.duration)))
         frames = await VideoTools.frames(asset, at: (0..<count).map { info.duration * (Double($0) + 0.5) / Double(count) }, maxPixels: 160)
+        if info.hasAudio {
+            let url = library.url(of: file)
+            levels = await Task.detached(priority: .utility) { await VideoTools.levels(url, count: 600) }.value
+        }
     }
 
-    private func applyTrimToPlayer() {
-        guard let item = player?.currentItem else { return }
-        item.forwardPlaybackEndTime = recipe.trimEnd.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
-        item.reversePlaybackEndTime = recipe.trimStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+    // MARK: The clip as it plays
+
+    /// What the player's composition was made of; anything else changes without a new one.
+    private struct TimelineKey: Equatable {
+        let whole: Bool
+        let start: Double?, end: Double?, speed: Double, ramp: [ClipEdit.Point]?, music: String?
+
+        init(_ r: PhotoRecipe, whole: Bool) {
+            self.whole = whole
+            start = whole ? nil : r.trimStart
+            end = whole ? nil : r.trimEnd
+            speed = whole ? 1 : r.clip?.speed ?? 1
+            ramp = whole ? nil : r.clip?.ramp
+            music = whole ? nil : r.clip?.music
+        }
+    }
+
+    private var clipEdit: ClipEdit { recipe.clip ?? ClipEdit() }
+    private var keptLength: Double { max(0, (recipe.trimEnd ?? info.duration) - (recipe.trimStart ?? 0)) }
+
+    private var clipChange: ClipChange {
+        ClipChange(apply: { live, edit in
+            var clip = clipEdit
+            edit(&clip)
+            let new = clip == ClipEdit() ? nil : clip
+            guard new != recipe.clip else { return }
+            if live {
+                if !dragging { push(); dragging = true }
+                recipe.clip = new
+            } else {
+                commit { $0.clip = new }
+            }
+        }, done: { dragging = false })
+    }
+
+    /// Gone while cropping, where the picture stands still; Trim has its own film.
+    private var playBar: some View {
+        Group {
+            if tab != .crop, tab != .trim {
+                PlayBar(clip: clipPlayer, frames: frames, map: timeline?.map ?? SpeedMap(start: 0, length: 1, clip: nil), length: info.duration)
+                    .background(Color.black)
+            }
+        }
+    }
+
+    /// Brings the player in line with the recipe: colours at the next frame, the rest only when it changed.
+    private func refreshPlayer() {
+        let r = recipe
+        let key = TimelineKey(r, whole: tab == .trim)
+        playerJob?.cancel()
+        playerJob = Task {
+            let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled else { return }
+            box.set(r, cube)
+            if tab == .crop { return }
+            guard let file = shot?.files.first(where: \.isVideo) else { return }
+            do {
+                if key != timelineKey || timeline == nil {
+                    if timeline != nil { try await Task.sleep(for: .milliseconds(150)) }
+                    let asset = AVURLAsset(url: library.url(of: file))
+                    let new = try await VideoTools.timeline(asset, info: info, recipe: r, whole: key.whole)
+                    let item = AVPlayerItem(asset: new.composition)
+                    item.audioTimePitchAlgorithm = .spectral
+                    item.videoComposition = try await VideoTools.composition(new, box: box, clip: r.clip, size: .p1080)
+                    item.audioMix = VideoTools.mix(new, clip: key.whole ? nil : r.clip)
+                    try Task.checkCancellation()
+                    // Stays on the same moment of the clip.
+                    let at = timeline.map { new.map.output(at: $0.map.source(at: clipPlayer.position)) } ?? 0
+                    timeline = new
+                    timelineKey = key
+                    clipPlayer.load(item, duration: new.map.duration, at: at)
+                } else if let timeline, let item = clipPlayer.player.currentItem {
+                    if clipEdit.framing != playedFraming {
+                        item.videoComposition = try await VideoTools.composition(timeline, box: box, clip: r.clip, size: .p1080)
+                        try Task.checkCancellation()
+                    }
+                    if !key.whole, clipEdit.sound != playedSound { item.audioMix = VideoTools.mix(timeline, clip: r.clip) }
+                    clipPlayer.redraw()
+                }
+                playedFraming = (r.clip ?? ClipEdit()).framing
+                playedSound = key.whole ? [] : (r.clip ?? ClipEdit()).sound
+            } catch {
+                if !Task.isCancelled, timeline == nil { failed = true }
+            }
+        }
+    }
+
+    /// Crop works on the frame the player stands on.
+    private func openCrop() {
+        clipPlayer.pause()
+        cropFrame = base
+        renderCrop()
+        guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
+        let at = timeline.map.source(at: clipPlayer.position)
+        let url = library.url(of: file)
+        Task {
+            guard let cg = await VideoTools.frames(AVURLAsset(url: url), at: [at], maxPixels: 1600).first?.cgImage else { return }
+            cropFrame = CIImage(cgImage: cg)
+            renderCrop()
+        }
+    }
+
+    /// The whole frame turned, mirrored and straightened, in its colours; the crop is drawn over it.
+    private func renderCrop() {
+        guard let frame = cropFrame ?? base else { return }
+        let r = recipe
+        var clip = clipEdit
+        clip.crop = CropBox()
+        cropJob?.cancel()
+        cropJob = Task {
+            let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled else { return }
+            let shown = clip
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let size = shown.turned(frame.extent.width, frame.extent.height)
+                let placed = ClipFraming.place(frame, clip: shown, into: CGSize(width: size.width, height: size.height)).image
+                return PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: placed, cube: cube, photo: false)).map(UIImage.init(cgImage:))
+            }.value
+            if !Task.isCancelled, let image { cropImage = image }
+        }
     }
 
     private func start() async {
@@ -1975,15 +2124,8 @@ struct PhotoEditorView: View {
     /// Latest-wins: a render that finishes after a newer change is dropped.
     private func render() {
         if isVideo {
-            let r = recipe
-            Task {
-                box.set(r, await looks.cube(for: r.look))
-                applyTrimToPlayer()
-                // Paused: draw the current frame again with the new recipe.
-                if let player, player.rate == 0 {
-                    _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
-                }
-            }
+            if tab == .crop { renderCrop() }
+            refreshPlayer()
             return
         }
         guard let base else { return }
@@ -2075,12 +2217,13 @@ struct PhotoEditorView: View {
                 } else {
                     let raw = r.useRaw
                     let local = r.regions
-                    let start = r.trimStart, end = r.trimEnd
+                    let start = r.trimStart, end = r.trimEnd, clip = r.clip
                     r = entry.recipe
                     r.useRaw = raw
                     r.regions = local
                     r.trimStart = start
                     r.trimEnd = end
+                    r.clip = clip
                 }
             }
             if !isVideo && !recipe.useRaw && entry.recipe.develop.kelvin > 0 {
