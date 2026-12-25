@@ -101,8 +101,9 @@ final class OneScreenUITests: XCTestCase {
         }
         wait(ramp, "Timelapse paused", 120)
         wait(stars, "Stars in focus", 120)
-        // Only the next photo changes this: a whole interval of the night preset, plus its measurement.
-        wait(ramp, "photos", 60)
+        // The sunset of the demo goes on too: about 20 s later the night is darker than Max ISO can follow.
+        let follows = NSPredicate(format: "value CONTAINS 'photos' OR value == 'At max ISO'")
+        self.wait(for: [expectation(for: follows, evaluatedWith: ramp)], timeout: 20)
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 20), "the box is shooting again")
     }
 
