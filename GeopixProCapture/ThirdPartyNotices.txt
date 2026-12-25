@@ -4,6 +4,10 @@ separate page state per card slot. Canon CCAPI behaviour was checked against Ope
 (github.com/js051/open-eos-control, Copyright 2026 Open EOS Control contributors).
 Both are licensed under the Apache License 2.0, below.
 
+Lens blur measures distances with Depth Anything V2 Small (github.com/DepthAnything/Depth-Anything-V2,
+Lihe Yang et al.), in the Core ML form published by Apple
+(huggingface.co/apple/coreml-depth-anything-v2-small), unchanged. Apache License 2.0, below.
+
 ---- alpha2go NOTICE ----
 
 alpha2go
@@ -242,6 +246,12 @@ The looks imitate the named films and cameras. Fujifilm, Kodak, Nikon, Leica, Ca
 and their product names are trademarks of their owners, who have not made, checked or endorsed
 these looks. The ΔE00 shown on a look is its author's figure from a simulation, not a
 measurement on a camera.
+
+---- Sound effects ----
+
+The 60 sound effects of Media › Video (whooshes, risers, impacts, glitches, pops) come from the
+OpenStar project (github.com/xiiisix/OpenStar), under the MIT License below.
+Copyright (c) 2026 OpenStar Contributors
 
 ---- MIT License ----
 

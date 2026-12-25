@@ -48,6 +48,21 @@ final class DemoUITests: XCTestCase {
         }
     }
 
+    /// Chooses a page in the title bar. The bar slides in with the tab, and the 50 ms of tap() are lost now and
+    /// then on a busy page in the simulator: waits until it stands still, then presses as long as a finger does.
+    private func choose(_ page: XCUIElement, line: UInt = #line) {
+        var last = CGRect.null, still = 0
+        for _ in 0..<40 where still < 3 {
+            let now = page.frame
+            still = now == last ? still + 1 : 0
+            last = now
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        page.press(forDuration: 0.12)
+        let open = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: page)
+        XCTAssertEqual(XCTWaiter().wait(for: [open], timeout: 15), .completed, "the page did not open", line: line)
+    }
+
     func testEveryTabOpens() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 10))
@@ -152,12 +167,12 @@ final class DemoUITests: XCTestCase {
         expectSavedToPhotos(within: 20)
     }
 
-    /// Media › Edit opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
+    /// Media › Photo opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
     func testMediaEditPageKeepsEdits() {
         app.tabBars.buttons["Media"].tap()
-        let edit = app.navigationBars.buttons["Edit"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has an Edit page")
-        edit.tap()
+        let edit = app.navigationBars.buttons["Photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has a Photo page")
+        choose(edit)
         let group = app.buttons["Street looks"]
         XCTAssertTrue(group.waitForExistence(timeout: 10), "the editor is open without picking a photo")
         reveal(group, alongside: app.buttons["Geopix looks"])
@@ -174,6 +189,32 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].isEnabled)
         app.buttons["Export to Photos"].tap()
         expectSavedToPhotos(within: 30)
+        app.buttons["Effect"].tap()
+        let mist = app.buttons["Black Mist"]
+        XCTAssertTrue(mist.waitForExistence(timeout: 5))
+        if !mist.isSelected { mist.tap() }
+        XCTAssertTrue(mist.isSelected)
+        XCTAssertTrue(app.sliders["Amount"].isEnabled)
+        app.buttons["Rays"].tap()
+        XCTAssertTrue(app.buttons["Rays"].isSelected)
+        XCTAssertTrue(mist.isSelected, "effects work together")
+        XCTAssertFalse(app.buttons["Follow"].exists, "nothing moves in a photo")
+        app.buttons["Rays"].tap()
+        XCTAssertFalse(app.buttons["Rays"].isSelected)
+        app.buttons["Lens blur"].tap()
+        app.buttons["Oval"].tap()
+        XCTAssertTrue(app.buttons["Oval"].isSelected)
+        app.buttons["Oval"].tap()
+        XCTAssertFalse(app.buttons["Oval"].isSelected)
+        app.buttons["Retro"].tap()
+        XCTAssertTrue(app.buttons["Film"].waitForExistence(timeout: 5))
+        app.buttons["Particles"].tap()
+        XCTAssertTrue(app.buttons["Snow"].waitForExistence(timeout: 5))
+        app.buttons["Skin"].tap()
+        app.buttons["Teeth"].tap()
+        XCTAssertTrue(app.buttons["Teeth"].isSelected)
+        XCTAssertTrue(app.buttons["All faces"].isHittable && app.buttons["Reset"].isHittable, "all on one screen")
+        app.buttons["Color"].tap()
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
@@ -241,12 +282,101 @@ final class DemoUITests: XCTestCase {
         edit.tap()
         let trim = app.buttons["Trim"]
         XCTAssertTrue(trim.waitForExistence(timeout: 10), "clips get a Trim tab")
-        XCTAssertTrue(app.buttons["Color"].exists, "and the Color tab")
+        app.buttons["Adjust"].tap()
+        XCTAssertTrue(app.buttons["Color"].waitForExistence(timeout: 5), "and the colours inside Adjust")
         app.buttons["Export"].tap()
         let export = app.buttons["Export now"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         export.tap()
         expectSavedToPhotos(within: 60)
+    }
+
+    /// Media › Video: faster, upright and faded, then exported; the edit stays on the clip.
+    func testVideoPageSpeedCropSound() {
+        app.tabBars.buttons["Media"].tap()
+        let page = app.navigationBars.buttons["Video"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Video page")
+        choose(page)
+        let speed = app.buttons["Speed"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 45), "the editor opens on the demo clip")
+        XCTAssertFalse(app.buttons["Curve"].exists, "tools of photos stay on Photo")
+        XCTAssertFalse(app.tabBars.buttons["Control"].exists && app.tabBars.buttons["Control"].isHittable, "the tab bar makes room for the editor")
+        speed.tap()
+        let double = app.buttons["Speed 2×"]
+        XCTAssertTrue(double.waitForExistence(timeout: 5))
+        double.tap()
+        XCTAssertTrue(double.isSelected)
+        app.buttons["Ramp"].tap()
+        XCTAssertTrue(app.buttons["Speed 4×"].isSelected, "the ramp rises in the middle")
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(double.isSelected)
+        app.buttons["Crop"].firstMatch.tap()
+        let tall = app.buttons["Shape 9:16"]
+        XCTAssertTrue(tall.waitForExistence(timeout: 5))
+        tall.tap()
+        XCTAssertTrue(tall.isSelected)
+        XCTAssertTrue(app.sliders["Straighten"].exists)
+        app.buttons["Effect"].tap()
+        let streak = app.buttons["Anamorphic"]
+        XCTAssertTrue(streak.waitForExistence(timeout: 5))
+        streak.tap()
+        XCTAssertTrue(streak.isSelected)
+        XCTAssertFalse(app.buttons["Follow"].isEnabled, "there is no light to follow with yet")
+        app.buttons["Add a light"].tap()
+        XCTAssertTrue(app.buttons["Follow"].isEnabled)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["Sound"].waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "the page turns with the phone")
+        XCTAssertTrue(streak.isHittable, "and keeps its tool open")
+        XCUIDevice.shared.orientation = .portrait
+        app.buttons["Sound"].tap()
+        XCTAssertTrue(app.buttons["Add music"].waitForExistence(timeout: 5))
+        app.buttons["Fade out"].tap()
+        app.buttons["Export to Photos"].tap()
+        expectSavedToPhotos(within: 60)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edit C0042' AND label ENDSWITH 'edited'")).firstMatch
+            .waitForExistence(timeout: 5), "the edit stays on the clip")
+        app.buttons["Back to Library"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Control"].waitForExistence(timeout: 5), "Back brings the tab bar back")
+    }
+
+    /// Media › Video › Timeline: a transition, a template, sounds on the cuts, one piece in the clip editor, then the export.
+    func testTimelineOfSeveralClips() {
+        app.terminate()
+        app.launchArguments += ["-demoTimelineEdit", "Timeline"]
+        app.launch()
+        app.tabBars.buttons["Media"].tap()
+        let page = app.navigationBars.buttons["Video"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10))
+        choose(page)
+        let cut = app.buttons["Transition 1, Dissolve"]
+        XCTAssertTrue(cut.waitForExistence(timeout: 60), "the demo clip lies there in three pieces")
+        cut.tap()
+        app.buttons["Whip"].tap()
+        XCTAssertTrue(app.buttons["Transition 1, Whip"].waitForExistence(timeout: 5))
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(cut.waitForExistence(timeout: 5))
+        app.buttons["Volume"].tap()
+        XCTAssertTrue(app.buttons["Auto duck"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Detach"].isEnabled, "the demo clip has no sound")
+        app.buttons["Template"].tap()
+        let night = app.buttons["Template Night Drive"]
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        night.tap()
+        XCTAssertTrue(night.isSelected)
+        app.buttons["Sound"].tap()
+        app.buttons["Riser"].tap()
+        app.buttons["Riser 2"].tap()
+        app.buttons["Add at every cut"].tap()
+        XCTAssertTrue(app.staticTexts["2 × Riser 2"].waitForExistence(timeout: 5), "three pieces, two cuts")
+        app.buttons["Looks"].tap()
+        XCTAssertTrue(app.buttons["Original"].waitForExistence(timeout: 20), "one piece opens in the clip editor")
+        app.buttons["Timeline"].tap()
+        XCTAssertTrue(app.buttons["Split"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Split"].isHittable && app.buttons["Export"].isHittable, "all on one screen")
+        app.buttons["Export"].tap()
+        app.buttons["Export now"].tap()
+        expectSavedToPhotos(within: 120, most: 300)
     }
 
     /// Import › Wi-Fi Inbox: switching it on starts the FTP server and shows the camera values.

@@ -10,15 +10,19 @@ import UniformTypeIdentifiers
 /// folds the panel away and gives its room to the photo. Adjust works like the Live View
 /// console: tap a setting cell, the toothed ring changes it. Nothing is written to the camera's file;
 /// Done keeps the recipe, Export writes a new copy into the library. Inside Media › Edit there is no
-/// Cancel or Done: every change is kept as it is made, and Undo sits in the navigation bar.
+/// Cancel or Done: every change is kept as it is made, and Undo sits on the picture.
 struct PhotoEditorView: View {
     enum Tab: String, CaseIterable {
-        case looks = "Looks", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
-        case frame = "Frame", trim = "Trim", export = "Export"
+        case looks = "Looks", effect = "Effect", skin = "Skin", adjust = "Adjust", color = "Color", curve = "Curve", grade = "Grade", raw = "RAW", mask = "Mask"
+        case frame = "Frame", trim = "Trim", speed = "Speed", crop = "Crop", sound = "Sound", export = "Export"
+        /// Tools only a clip has.
+        static let clipOnly: [Tab] = [.trim, .speed, .crop, .sound]
 
         var symbol: String {
             switch self {
             case .looks: return "camera.filters"
+            case .effect: return "sparkles"
+            case .skin: return "face.smiling"
             case .adjust: return "slider.horizontal.3"
             case .color: return "paintpalette"
             case .curve: return "point.topleft.down.to.point.bottomright.curvepath"
@@ -27,8 +31,20 @@ struct PhotoEditorView: View {
             case .mask: return "person.and.background.dotted"
             case .frame: return "photo.artframe"
             case .trim: return "scissors"
+            case .speed: return "gauge.with.needle"
+            case .crop: return "crop.rotate"
+            case .sound: return "music.note"
             case .export: return "square.and.arrow.up"
             }
+        }
+    }
+
+    /// Tools that share one button of the row: Curve and Grade sit in Color; for a clip Color sits in Adjust.
+    private func home(_ t: Tab) -> Tab {
+        switch t {
+        case .curve, .grade: return .color
+        case .color: return isVideo ? .adjust : .color
+        default: return t
         }
     }
 
@@ -50,10 +66,15 @@ struct PhotoEditorView: View {
     }
 
     let shotID: MediaShot.ID
+    /// A piece of the timeline instead of the clip in the library: its own edit is changed.
+    private let segment: UUID?
+    /// Clips: opens the timeline. Tools that work on the whole timeline are pages of it.
+    private let openTimeline: ((TimelinePage) -> Void)?
     private let embedded: Bool
     private let library: MediaLibrary
     private let looks = LookStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     @State private var tab: Tab
     @State private var recipe = PhotoRecipe()
@@ -108,7 +129,22 @@ struct PhotoEditorView: View {
     @State private var part = ColorMix.Part.hue
 
     // Video
-    @State private var player: AVPlayer?
+    @State private var clipPlayer = ClipPlayer()
+    @State private var timeline: ClipTimeline?
+    @State private var timelineKey: TimelineKey?
+    @State private var playerJob: Task<Void, Never>?
+    /// Framing and sound the player has now.
+    @State private var playedFraming: [Double] = []
+    @State private var playedSound: [Double] = []
+    @State private var lightKind = LightEffect.Kind.blackMist
+    @State private var blurOpen = false
+    @State private var lightThumbs: [LightEffect.Kind: UIImage] = [:]
+    @State private var following: Double?
+    @State private var followJob: Task<Void, Never>?
+    @State private var cropImage: UIImage?
+    @State private var cropFrame: CIImage?
+    @State private var cropJob: Task<Void, Never>?
+    @State private var levels: [Float] = []
     @State private var info = VideoInfo()
     @State private var frames: [UIImage] = []
     @State private var box = RecipeBox()
@@ -125,8 +161,11 @@ struct PhotoEditorView: View {
     @State private var choosingLogo = false
     @State private var pickedLogo: PhotosPickerItem?
 
-    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false, library: MediaLibrary = .shared) {
+    init(shotID: MediaShot.ID, tab: Tab = .looks, embedded: Bool = false, segment: UUID? = nil, openTimeline: ((TimelinePage) -> Void)? = nil,
+         library: MediaLibrary = .shared) {
         self.library = library
+        self.segment = segment
+        self.openTimeline = openTimeline
         self.shotID = shotID
         self.embedded = embedded
         _tab = State(initialValue: tab)
@@ -136,25 +175,53 @@ struct PhotoEditorView: View {
     private var canUseRaw: Bool { (shot?.hasRaw ?? false) && (shot?.hasJPEG ?? false) && !isVideo }
     private var isVideo: Bool { shot?.isVideo ?? false }
     private var tabs: [Tab] {
-        if isVideo { return [.looks, .adjust, .color, .trim, .export] }
-        return [.looks, .adjust, .color, .curve, .grade] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
+        if segment != nil { return [.looks, .effect, .adjust, .speed, .crop] }
+        if isVideo { return [.looks, .effect, .adjust, .trim, .speed, .crop, .sound, .export] }
+        return [.looks, .effect, .skin, .adjust, .color] + (shot?.hasRaw == true ? [.raw] : []) + [.mask, .frame, .export]
     }
     /// Tools that work on the picture itself: shown without its frame.
-    private var finePicture: Bool { [.curve, .grade, .raw, .mask].contains(tab) }
-    private var panelHeight: CGFloat { panelOpen ? (tab == .looks ? 186 : 236) : 0 }
+    private var finePicture: Bool { [.effect, .skin, .curve, .grade, .raw, .mask].contains(tab) }
+    private var panelHeight: CGFloat { panelOpen || sideways ? openHeight : 0 }
+    private var openHeight: CGFloat {
+        switch tab {
+        case .looks: return 186
+        // One row more: the switch between the pages.
+        case .color, .curve, .grade, .effect: return 278
+        default: return 236
+        }
+    }
+    /// The phone lies on its side: tools beside the picture instead of under it.
+    private var sideways: Bool { verticalSize == .compact }
 
     /// The screen itself; `body` adds what reacts to changes. In one expression the compiler gives up.
     private var screen: some View {
         VStack(spacing: 0) {
             if !embedded { topBar }
-            stage
-            toolRow
-            panel
-                .frame(height: panelHeight, alignment: .top)
-                .clipped()
-                .opacity(panelOpen ? 1 : 0)
-                .allowsHitTesting(panelOpen)
-                .accessibilityHidden(!panelOpen)
+            if sideways {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        stage
+                        if isVideo { playBar }
+                    }
+                    VStack(spacing: 0) {
+                        toolRow
+                        // Only a small iPhone is too low for the tallest panel.
+                        ScrollView { panel.frame(height: panelHeight, alignment: .top) }
+                            .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(width: 370)
+                }
+            } else {
+                stage
+                if isVideo { playBar }
+                toolRow
+                panel
+                    .frame(height: panelHeight, alignment: .top)
+                    .clipped()
+                    .opacity(panelOpen ? 1 : 0)
+                    .allowsHitTesting(panelOpen)
+                    .accessibilityHidden(!panelOpen)
+            }
         }
         .background(Color(.systemGroupedBackground))
         .toolbar { if embedded { embeddedTools } }
@@ -170,26 +237,24 @@ struct PhotoEditorView: View {
 
     private var toolRow: some View {
         HStack(spacing: 0) {
+            if let openTimeline {
+                ForEach(TimelinePage.allCases.filter { $0.leads && (segment != nil || $0 == .timeline) }) { p in
+                    ToolButton(p.rawValue, p.symbol, on: false) { openTimeline(p) }
+                }
+            }
             ForEach(tabs, id: \.self) { t in
-                let on = tab == t
-                Button {
+                let on = home(tab) == t
+                ToolButton(t.rawValue, t.symbol, on: on) {
                     withAnimation(.snappy) {
                         if on { panelOpen.toggle() } else { tab = t; panelOpen = true }
                     }
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: t.symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
-                        Text(t.rawValue).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.rawValue)
-                .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityHint(on ? (panelOpen ? "Hides the panel" : "Shows the panel") : "")
+            }
+            if let openTimeline, segment != nil {
+                ForEach(TimelinePage.allCases.filter { !$0.leads }) { p in
+                    ToolButton(p.rawValue, p.symbol, on: false) { openTimeline(p) }
+                }
             }
         }
         .padding(.horizontal, 6)
@@ -200,16 +265,42 @@ struct PhotoEditorView: View {
     private var panel: some View {
         switch tab {
         case .looks: looksPanel
+        case .effect:
+            EffectPanel(lights: recipe.lights, blur: recipe.blur, page: effectPage, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo,
+                        following: following, change: lightChange, changeBlur: changeBlur, follow: follow)
+                .task(id: small == nil) { await renderLightThumbs() }
+        case .skin: SkinPanel(skin: recipe.skin ?? SkinEdit(), change: changeSkin) { dragging = false }
         case .adjust: adjustPanel
-        case .color: colorPanel
-        case .curve: card { curvePanel }
-        case .grade: card { wheels }
+        case .color: VStack(spacing: 6) { colorPages; colorPanel }
+        case .curve: VStack(spacing: 6) { colorPages; card { curvePanel } }
+        case .grade: VStack(spacing: 6) { colorPages; card { wheels } }
         case .raw: card { rawPanel }
         case .mask: card { maskPanel }
         case .trim: trimPanel
+        case .speed: SpeedPanel(clip: clipEdit, length: keptLength, change: clipChange)
+        case .crop: CropPanel(clip: clipEdit, size: info.size, change: clipChange)
+        case .sound:
+            SoundPanel(clip: clipEdit, hasSound: info.hasAudio, map: timeline?.map ?? SpeedMap(start: 0, length: 1, clip: nil),
+                       levels: levels, length: info.duration, change: clipChange) { note = $0 }
         case .frame: framePanel
         case .export: if isVideo { videoExportPanel } else { exportPanel }
         }
+    }
+
+    /// The pages of Color; for a clip the way back to the other settings.
+    private var colorPages: some View {
+        Picker("Color page", selection: $tab) {
+            if isVideo {
+                Text("Basic").tag(Tab.adjust)
+                Text("Color").tag(Tab.color)
+            } else {
+                Text("Mixer").tag(Tab.color)
+                Text("Curve").tag(Tab.curve)
+                Text("Grade").tag(Tab.grade)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12)
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -251,6 +342,12 @@ struct PhotoEditorView: View {
                 }
             } else { render() }
         }
+        .onChange(of: tab) { old, new in
+            guard isVideo else { return }
+            if new == .crop { openCrop() }
+            // Trim shows the whole clip, the others what is kept of it.
+            if new == .trim || old == .trim || old == .crop { refreshPlayer() }
+        }
         .onChange(of: visibleMask) { _,_ in render() }
         .onChange(of: showGraph) { _,_ in render() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.lookTypes) { result in
@@ -288,7 +385,8 @@ struct PhotoEditorView: View {
             previewTask?.cancel()
             baseTask?.cancel()
             exportJob?.cancel()
-            player?.pause()
+            followJob?.cancel()
+            clipPlayer.pause()
             keep()
         }
     }
@@ -297,10 +395,6 @@ struct PhotoEditorView: View {
 
     @ToolbarContentBuilder
     private var embeddedTools: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
-            undoButton
-            redoButton
-        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canUseRaw { rawButton }
             if !isVideo { compareButton }
@@ -320,6 +414,7 @@ struct PhotoEditorView: View {
         keeping?.cancel()
         guard embedded, let last = kept, last != recipe else { return }
         kept = recipe
+        if let segment { TimelineStore.shared.setRecipe(recipe, for: segment); return }
         library.setEdit(recipe == initial && !hadEdit ? nil : recipe, for: shotID)
     }
 
@@ -350,13 +445,13 @@ struct PhotoEditorView: View {
     }
 
     private var undoButton: some View {
-        Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+        Button { undo() } label: { Image(systemName: "arrow.uturn.backward").frame(height: 20) }
             .disabled(undoStack.isEmpty)
             .accessibilityLabel("Undo")
     }
 
     private var redoButton: some View {
-        Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+        Button { redo() } label: { Image(systemName: "arrow.uturn.forward").frame(height: 20) }
             .disabled(redoStack.isEmpty)
             .accessibilityLabel("Redo")
     }
@@ -383,9 +478,12 @@ struct PhotoEditorView: View {
 
     private var picture: some View {
         ZStack {
-            if isVideo, let player {
-                VideoPlayer(player: player)
-                    .overlay(alignment: .topLeading) {
+            if isVideo, tab == .crop, let cropImage {
+                CropStage(image: cropImage, box: clipEdit.crop, aspect: clipEdit.boxAspect(info.size.width, info.size.height), change: clipChange)
+            } else if isVideo, timeline != nil {
+                PlayerSurface(player: clipPlayer.player)
+                    .onTapGesture { clipPlayer.toggle() }
+                    .overlay(alignment: .bottomLeading) {
                         if info.isHDR {
                             Text("HDR clip")
                                 .font(.caption2.weight(.semibold))
@@ -393,6 +491,13 @@ struct PhotoEditorView: View {
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(.orange.opacity(0.85), in: Capsule())
                                 .padding(8)
+                        }
+                    }
+                    .accessibilityLabel("Clip")
+                    .overlay {
+                        if tab == .effect, let mark {
+                            LightMarker(at: mark.at, follows: mark.follows, name: mark.name, size: shownClip, place: clipPlace, clip: clipPlayer,
+                                        map: timeline?.map, move: moveLight, done: lightChange.done)
                         }
                     }
             } else if !finePicture, options.frame.isActive, let framed {
@@ -421,6 +526,11 @@ struct PhotoEditorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if !isVideo, tab == .effect, let after, let mark {
+                LightMarker(at: mark.at, follows: mark.follows, name: mark.name, size: after.size, move: moveLight, done: lightChange.done)
+            }
+        }
     }
 
     private var stage: some View {
@@ -449,6 +559,18 @@ struct PhotoEditorView: View {
         .clipped()
         .contentShape(Rectangle())
         .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
+        .overlay(alignment: .topLeading) {
+            if embedded {
+                HStack {
+                    undoButton
+                    redoButton
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+                .background(.black.opacity(0.6), in: Capsule())
+                .padding(6)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             VStack(alignment: .trailing, spacing: 6) {
                 HStack {
@@ -456,7 +578,8 @@ struct PhotoEditorView: View {
                         Button { showGraph.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .accessibilityLabel("RGB histogram")
                     }
-                    exportButton
+                    // The timeline is written as a whole, from its own Export.
+                    if segment == nil { exportButton }
                     moreMenu
                 }
                 .buttonStyle(.bordered)
@@ -998,12 +1121,13 @@ struct PhotoEditorView: View {
                     } else {
                         let raw = r.useRaw
                         let local = r.regions
-                        let start = r.trimStart, end = r.trimEnd
+                        let start = r.trimStart, end = r.trimEnd, clip = r.clip
                         r = u.recipe
                         r.useRaw = raw
                         r.regions = local
                         r.trimStart = start
                         r.trimEnd = end
+                        r.clip = clip
                     }
                 }
             }
@@ -1112,7 +1236,7 @@ struct PhotoEditorView: View {
                         .contentTransition(.numericText())
                 }
                 .frame(width: 88, alignment: .leading)
-                if isVideo { Spacer() } else {
+                if isVideo { colorPages } else {
                     Picker("Settings", selection: $adjustPage) {
                         ForEach(AdjustPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
@@ -1555,6 +1679,144 @@ struct PhotoEditorView: View {
 
     // MARK: Loading and rendering
 
+    // MARK: Effect
+
+    private var lightChange: LightChange {
+        LightChange(apply: { live, edit in
+            var lights = recipe.lights
+            edit(&lights)
+            guard lights != recipe.lights else { return }
+            if live {
+                if !dragging { push(); dragging = true }
+                recipe.lights = lights
+            } else {
+                commit { $0.lights = lights }
+            }
+        }, done: { dragging = false })
+    }
+
+    private var effectPage: Binding<EffectPage> {
+        Binding(get: { blurOpen ? .blur : EffectPage(lightKind) }, set: { page in
+            followJob?.cancel()
+            blurOpen = page == .blur
+            // An effect of the page that is on, else its first.
+            if page != .blur, let kind = page.kinds.first(where: { recipe.lights[$0] != nil }) ?? page.kinds.first { lightKind = kind }
+        })
+    }
+
+    /// What the ring on the picture stands for.
+    private struct Mark {
+        let at: (Double) -> (spot: LightEffect.Spot, strength: Double)?
+        let follows: Bool
+        let name: String
+    }
+    private var mark: Mark? {
+        if blurOpen {
+            guard let blur = recipe.blur else { return nil }
+            return Mark(at: { time in (spot: blur.focus(at: time), strength: 1) }, follows: blur.track != nil, name: "Focus")
+        }
+        guard let light = recipe.lights[lightKind] else { return nil }
+        return Mark(at: { time in light.light(at: time) }, follows: light.track != nil, name: "Light")
+    }
+
+    private func changeBlur(_ live: Bool, _ edit: (inout LensBlur?) -> Void) {
+        var blur = recipe.blur
+        edit(&blur)
+        guard blur != recipe.blur else { return }
+        if live {
+            if !dragging { push(); dragging = true }
+            recipe.blur = blur
+        } else {
+            commit { $0.blur = blur }
+        }
+    }
+
+    private func changeSkin(_ live: Bool, _ edit: (inout SkinEdit) -> Void) {
+        var skin = recipe.skin ?? SkinEdit()
+        edit(&skin)
+        let new = skin == SkinEdit() ? nil : skin
+        guard new != recipe.skin else { return }
+        if live {
+            if !dragging { push(); dragging = true }
+            recipe.skin = new
+        } else {
+            commit { $0.skin = new }
+        }
+    }
+
+    /// Moving a light by hand ends what it followed.
+    private func moveLight(_ spot: LightEffect.Spot) {
+        followJob?.cancel()
+        if blurOpen {
+            changeBlur(true) { $0?.focus = spot; $0?.track = nil }
+            return
+        }
+        lightChange.apply(true) { l in
+            l[lightKind]?.spot = spot
+            l[lightKind]?.track = nil
+        }
+    }
+
+    /// The clip as shown, and from its untouched picture (0…1, top left) to that.
+    private var shownClip: CGSize {
+        let size = clipEdit.outputSize(info.size.width, info.size.height, long: 1920, short: 1080)
+        return CGSize(width: size.width, height: size.height)
+    }
+    private var clipPlace: CGAffineTransform {
+        let out = shownClip
+        guard out.width > 0, out.height > 0 else { return .identity }
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 1)
+        return flip.concatenating(CGAffineTransform(scaleX: info.size.width, y: info.size.height))
+            .concatenating(ClipFraming.transform(from: CGRect(origin: .zero, size: info.size), clip: recipe.clip, into: out))
+            .concatenating(CGAffineTransform(scaleX: 1 / out.width, y: 1 / out.height))
+            .concatenating(flip)
+    }
+
+    /// Follows what is under the light from the frame the player stands on; tapped again, stops.
+    private func follow() {
+        if following != nil { followJob?.cancel(); return }
+        let kind = lightKind
+        let blur = blurOpen
+        if (blur ? recipe.blur?.track : recipe.lights[kind]?.track) != nil {
+            if blur { commit { $0.blur?.track = nil } } else { commit { $0.lights[kind]?.track = nil } }
+            return
+        }
+        guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
+        clipPlayer.pause()
+        let at = timeline.map.source(at: clipPlayer.position)
+        guard let spot = blur ? recipe.blur?.focus(at: at) : recipe.lights[kind]?.light(at: at)?.spot else { return }
+        let asset = AVURLAsset(url: library.url(of: file)), info = info
+        let range = (recipe.trimStart ?? 0)...max(recipe.trimEnd ?? info.duration, (recipe.trimStart ?? 0) + 0.1)
+        following = 0
+        followJob = Task {
+            defer { following = nil }
+            do {
+                let track = try await ObjectTracker.follow(asset, info: info, spot: spot, at: at, in: range) { share in
+                    Task { @MainActor in if following != nil { following = min(1, max(following ?? 0, share)) } }
+                }
+                try Task.checkCancellation()
+                if blur { commit { $0.blur?.track = track } } else { commit { $0.lights[kind]?.track = track } }
+            } catch {
+                if !(error is CancellationError), !Task.isCancelled { note = error.localizedDescription }
+            }
+        }
+    }
+
+    /// The photo or the clip's first frame through each effect.
+    private func renderLightThumbs() async {
+        guard let small else { return }
+        for kind in LightEffect.Kind.allCases {
+            let image = await Task.detached(priority: .utility) { () -> UIImage? in
+                var light = LightEffect(kind)
+                light.amount = 80
+                if kind.takesPoint { light.spot = .start }
+                return PhotoRenderer.cgImage(LightRenderer.apply([light], to: small)).map(UIImage.init(cgImage:))
+            }.value
+            guard !Task.isCancelled else { return }
+            lightThumbs[kind] = image
+        }
+    }
+
     // MARK: Color (8 bands × hue / saturation / luminance, same ring)
 
     private var mono: Bool { recipe.mix?.gray != nil }
@@ -1693,12 +1955,14 @@ struct PhotoEditorView: View {
                     start: Binding(get: { recipe.trimStart ?? 0 }, set: { v in
                         if !dragging { push(); dragging = true }
                         recipe.trimStart = v <= 0.05 ? nil : v
-                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        clipPlayer.pause()
+                        clipPlayer.seek(v)
                     }),
                     end: Binding(get: { recipe.trimEnd ?? info.duration }, set: { v in
                         if !dragging { push(); dragging = true }
                         recipe.trimEnd = v >= info.duration - 0.05 ? nil : v
-                        player?.seek(to: CMTime(seconds: v, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        clipPlayer.pause()
+                        clipPlayer.seek(v)
                     }),
                     onEnd: { dragging = false })
                 .frame(height: 56)
@@ -1716,13 +1980,7 @@ struct PhotoEditorView: View {
             .padding(.horizontal, 16)
             HStack(spacing: 10) {
                 Button {
-                    guard let player else { return }
-                    if player.rate == 0 {
-                        player.seek(to: CMTime(seconds: recipe.trimStart ?? 0, preferredTimescale: 600))
-                        player.play()
-                    } else {
-                        player.pause()
-                    }
+                    clipPlayer.toggle(from: recipe.trimStart ?? 0, to: recipe.trimEnd)
                 } label: {
                     Label("Play Selection", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
@@ -1794,7 +2052,7 @@ struct PhotoEditorView: View {
                             .frame(maxWidth: .infinity, minHeight: 34)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(player == nil)
+                    .disabled(timeline == nil)
                     .accessibilityLabel("Export now")
                     if let exported {
                         ShareLink(item: exported) {
@@ -1812,7 +2070,7 @@ struct PhotoEditorView: View {
 
     private func startVideoExport() {
         guard let shot, !exporting else { return }
-        player?.pause()
+        clipPlayer.pause()
         exporting = true
         progress = 0
         let r = recipe
@@ -1843,34 +2101,151 @@ struct PhotoEditorView: View {
         base = big
         let scale = 200 / max(big.extent.width, big.extent.height)
         small = big.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        box.set(recipe, await looks.cube(for: recipe.look))
-        do {
-            let item = AVPlayerItem(asset: asset)
-            item.videoComposition = try await VideoTools.composition(asset, box: box)
-            player = AVPlayer(playerItem: item)
-        } catch {
-            failed = true
-            return
-        }
-        applyTrimToPlayer()
+        refreshPlayer()
+        if tab == .crop { openCrop() }
         await renderThumbs(fresh: true)
-        let count = 8
+        // More pictures for a long clip, so that a short kept part still shows its own.
+        let count = min(40, max(8, Int(info.duration)))
         frames = await VideoTools.frames(asset, at: (0..<count).map { info.duration * (Double($0) + 0.5) / Double(count) }, maxPixels: 160)
+        if info.hasAudio {
+            let url = library.url(of: file)
+            levels = await Task.detached(priority: .utility) { await VideoTools.levels(url, count: 600) }.value
+        }
     }
 
-    private func applyTrimToPlayer() {
-        guard let item = player?.currentItem else { return }
-        item.forwardPlaybackEndTime = recipe.trimEnd.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
-        item.reversePlaybackEndTime = recipe.trimStart.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+    // MARK: The clip as it plays
+
+    /// What the player's composition was made of; anything else changes without a new one.
+    private struct TimelineKey: Equatable {
+        let whole: Bool
+        let start: Double?, end: Double?, speed: Double, ramp: [ClipEdit.Point]?, music: String?
+
+        init(_ r: PhotoRecipe, whole: Bool) {
+            self.whole = whole
+            start = whole ? nil : r.trimStart
+            end = whole ? nil : r.trimEnd
+            speed = whole ? 1 : r.clip?.speed ?? 1
+            ramp = whole ? nil : r.clip?.ramp
+            music = whole ? nil : r.clip?.music
+        }
+    }
+
+    private var clipEdit: ClipEdit { recipe.clip ?? ClipEdit() }
+    private var keptLength: Double { max(0, (recipe.trimEnd ?? info.duration) - (recipe.trimStart ?? 0)) }
+
+    private var clipChange: ClipChange {
+        ClipChange(apply: { live, edit in
+            var clip = clipEdit
+            edit(&clip)
+            let new = clip == ClipEdit() ? nil : clip
+            guard new != recipe.clip else { return }
+            if live {
+                if !dragging { push(); dragging = true }
+                recipe.clip = new
+            } else {
+                commit { $0.clip = new }
+            }
+        }, done: { dragging = false })
+    }
+
+    /// Gone while cropping, where the picture stands still; Trim has its own film.
+    private var playBar: some View {
+        Group {
+            if tab != .crop, tab != .trim {
+                PlayBar(clip: clipPlayer, frames: frames, map: timeline?.map ?? SpeedMap(start: 0, length: 1, clip: nil), length: info.duration)
+                    .background(Color.black)
+            }
+        }
+    }
+
+    /// Brings the player in line with the recipe: colours at the next frame, the rest only when it changed.
+    private func refreshPlayer() {
+        let r = recipe
+        let key = TimelineKey(r, whole: tab == .trim)
+        playerJob?.cancel()
+        playerJob = Task {
+            let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled else { return }
+            box.set(r, cube)
+            if tab == .crop { return }
+            guard let file = shot?.files.first(where: \.isVideo) else { return }
+            do {
+                if key != timelineKey || timeline == nil {
+                    if timeline != nil { try await Task.sleep(for: .milliseconds(150)) }
+                    let asset = AVURLAsset(url: library.url(of: file))
+                    let new = try await VideoTools.timeline(asset, info: info, recipe: r, whole: key.whole)
+                    let item = AVPlayerItem(asset: new.composition)
+                    item.audioTimePitchAlgorithm = .spectral
+                    item.videoComposition = try await VideoTools.composition(new, box: box, clip: r.clip, size: .p1080)
+                    item.audioMix = VideoTools.mix(new, clip: key.whole ? nil : r.clip)
+                    try Task.checkCancellation()
+                    // Stays on the same moment of the clip.
+                    let at = timeline.map { new.map.output(at: $0.map.source(at: clipPlayer.position)) } ?? 0
+                    timeline = new
+                    timelineKey = key
+                    clipPlayer.load(item, duration: new.map.duration, at: at)
+                } else if let timeline, let item = clipPlayer.player.currentItem {
+                    if clipEdit.framing != playedFraming {
+                        item.videoComposition = try await VideoTools.composition(timeline, box: box, clip: r.clip, size: .p1080)
+                        try Task.checkCancellation()
+                    }
+                    if !key.whole, clipEdit.sound != playedSound { item.audioMix = VideoTools.mix(timeline, clip: r.clip) }
+                    clipPlayer.redraw()
+                }
+                playedFraming = (r.clip ?? ClipEdit()).framing
+                playedSound = key.whole ? [] : (r.clip ?? ClipEdit()).sound
+            } catch {
+                if !Task.isCancelled, timeline == nil { failed = true }
+            }
+        }
+    }
+
+    /// Crop works on the frame the player stands on.
+    private func openCrop() {
+        clipPlayer.pause()
+        cropFrame = base
+        renderCrop()
+        guard let timeline, let file = shot?.files.first(where: \.isVideo) else { return }
+        let at = timeline.map.source(at: clipPlayer.position)
+        let url = library.url(of: file)
+        Task {
+            guard let cg = await VideoTools.frames(AVURLAsset(url: url), at: [at], maxPixels: 1600).first?.cgImage else { return }
+            cropFrame = CIImage(cgImage: cg)
+            renderCrop()
+        }
+    }
+
+    /// The whole frame turned, mirrored and straightened, in its colours; the crop is drawn over it.
+    private func renderCrop() {
+        guard let frame = cropFrame ?? base else { return }
+        let r = recipe
+        var clip = clipEdit
+        clip.crop = CropBox()
+        let at = timeline?.map.source(at: clipPlayer.position) ?? 0
+        cropJob?.cancel()
+        cropJob = Task {
+            let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled else { return }
+            let shown = clip
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let size = shown.turned(frame.extent.width, frame.extent.height)
+                let out = CGSize(width: size.width, height: size.height)
+                let placed = ClipFraming.place(frame, clip: shown, into: out).image
+                let moment = LightMoment(time: at, from: frame.extent, clip: shown, into: out)
+                return PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: placed, cube: cube, photo: false, moment: moment)).map(UIImage.init(cgImage:))
+            }.value
+            if !Task.isCancelled, let image { cropImage = image }
+        }
     }
 
     private func start() async {
         guard let shot else { return }
         // Coming back to the tab runs this again: what is loaded stays, with its undo steps.
         if kept != nil, base != nil { return }
-        var r = shot.edit ?? PhotoRecipe()
+        let own = segment.flatMap { TimelineStore.shared.clip($0)?.recipe }
+        var r = own ?? shot.edit ?? PhotoRecipe()
         hadEdit = shot.edit != nil
-        if shot.edit == nil {
+        if shot.edit == nil, own == nil {
             r.useRaw = !shot.hasJPEG
             if DemoMode.launched, UserDefaults.standard.string(forKey: "demoEditor") != nil {
                 r.look = UserDefaults.standard.string(forKey: "demoLook") ?? "Japan_Daylight"
@@ -1885,6 +2260,21 @@ struct PhotoEditorView: View {
                     band = .orange
                     part = .saturation
                 }
+            }
+        }
+        if DemoMode.launched, UserDefaults.standard.bool(forKey: "demoBlur"), DepthFinder.isAvailable {
+            r.blur = LensBlur()
+            r.blur?.amount = 95
+            blurOpen = true
+        }
+        // Screenshots: -demoLight "Black Mist,Anamorphic" puts these on, the last one open.
+        if DemoMode.launched, let names = UserDefaults.standard.string(forKey: "demoLight") {
+            for kind in names.split(separator: ",").compactMap({ LightEffect.Kind(rawValue: String($0)) }) {
+                var light = LightEffect(kind)
+                light.amount = 70
+                if kind.takesPoint { light.spot = .start }
+                r.lights[kind] = light
+                lightKind = kind
             }
         }
         initial = r
@@ -1975,15 +2365,8 @@ struct PhotoEditorView: View {
     /// Latest-wins: a render that finishes after a newer change is dropped.
     private func render() {
         if isVideo {
-            let r = recipe
-            Task {
-                box.set(r, await looks.cube(for: r.look))
-                applyTrimToPlayer()
-                // Paused: draw the current frame again with the new recipe.
-                if let player, player.rate == 0 {
-                    _ = await player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
-                }
-            }
+            if tab == .crop { renderCrop() }
+            refreshPlayer()
             return
         }
         guard let base else { return }
@@ -1999,16 +2382,17 @@ struct PhotoEditorView: View {
             guard !Task.isCancelled, g == generation else { return }
             let cube = await looks.cube(for: r.look)
             guard !Task.isCancelled, g == generation else { return }
-            let (output, chart, missing) = await Task.detached(priority: .userInitiated) {
+            let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
                 let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
                 let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
                 let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
                 let cg = PhotoRenderer.cgImage(result)
                 let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
-                return (cg,chart,missing)
+                return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
             }.value
             guard !Task.isCancelled, g == generation, let output else { return }
             if missing { note = "No subject detected. Reset Subject before exporting." }
+            if faceless, tab == .skin { note = "No face found" }
             if let chart { stats = chart }
             after = UIImage(cgImage:output)
         }
@@ -2075,12 +2459,13 @@ struct PhotoEditorView: View {
                 } else {
                     let raw = r.useRaw
                     let local = r.regions
-                    let start = r.trimStart, end = r.trimEnd
+                    let start = r.trimStart, end = r.trimEnd, clip = r.clip
                     r = entry.recipe
                     r.useRaw = raw
                     r.regions = local
                     r.trimStart = start
                     r.trimEnd = end
+                    r.clip = clip
                 }
             }
             if !isVideo && !recipe.useRaw && entry.recipe.develop.kelvin > 0 {
@@ -2221,5 +2606,33 @@ struct TrimBar: View {
             .frame(width: handle)
             .overlay(Capsule().fill(.black.opacity(0.6)).frame(width: 3, height: 18))
             .contentShape(Rectangle().inset(by: -10))
+    }
+}
+
+/// One tool of the row under the picture.
+struct ToolButton: View {
+    let name: String, symbol: String
+    let on: Bool
+    let tap: () -> Void
+
+    init(_ name: String, _ symbol: String, on: Bool, tap: @escaping () -> Void) {
+        self.name = name; self.symbol = symbol; self.on = on; self.tap = tap
+    }
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(height: 20)
+                Text(name).font(.system(size: 10, weight: on ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 2)
+            }
+            .foregroundStyle(on ? Color.accentColor : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
