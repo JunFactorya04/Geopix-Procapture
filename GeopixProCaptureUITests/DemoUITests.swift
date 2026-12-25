@@ -99,15 +99,23 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
-    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
-    func testTimelapseVideoFromTheLog() {
+    /// Media with a followed timelapse of 48 photos, which is made at the start, and opens it.
+    private func openDemoTimelapse(line: UInt = #line) {
         app.terminate()
         app.launchArguments += ["-demoTimelapse", "YES"]
         app.launch()
-        app.tabBars.buttons["Media"].tap()
+        let media = app.tabBars.buttons["Media"]
+        XCTAssertTrue(media.waitForExistence(timeout: 20), line: line)
+        choose(media, line: line)
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 60))
-        tile.tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 60), "no timelapse in Media", line: line)
+        tile.press(forDuration: 0.12)
+        XCTAssertTrue(app.segmentedControls.buttons["Star Trail"].waitForExistence(timeout: 20), "the timelapse did not open", line: line)
+    }
+
+    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
+    func testTimelapseVideoFromTheLog() {
+        openDemoTimelapse()
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 1.9 s video'")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 20), "48 photos at 25 a second")
         XCTAssertTrue(save.isHittable, "on one screen")
@@ -123,16 +131,8 @@ final class DemoUITests: XCTestCase {
 
     /// The same photos as one picture of star trails.
     func testStarTrailFromTheLog() {
-        app.terminate()
-        app.launchArguments += ["-demoTimelapse", "YES"]
-        app.launch()
-        app.tabBars.buttons["Media"].tap()
-        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 60))
-        tile.tap()
-        let trail = app.segmentedControls.buttons["Star Trail"]
-        XCTAssertTrue(trail.waitForExistence(timeout: 20))
-        trail.tap()
+        openDemoTimelapse()
+        choose(app.segmentedControls.buttons["Star Trail"])
         XCTAssertTrue(app.navigationBars["Star Trail"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Style Line"].exists)
         let save = app.buttons["Save photo"]
@@ -142,7 +142,7 @@ final class DemoUITests: XCTestCase {
         shot.name = "star-trail"
         shot.lifetime = .keepAlways
         add(shot)
-        app.segmentedControls.buttons["Video"].tap()
+        choose(app.segmentedControls.buttons["Video"])
         XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
     }
 

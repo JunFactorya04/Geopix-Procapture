@@ -237,18 +237,28 @@ final class TimelapseLog {
 
     /// Demo: a sunset of 48 photos in 1/3 stop steps.
     func addDemo() async {
+        // Left half done when the app was closed meanwhile.
+        for session in sessions where session.info.ended == nil && session !== open { remove(session) }
         guard sessions.isEmpty, let scene = CameraModel.renderDemoScene(focus: 0.42, scale: 2),
               let session = try? TimelapseSession(in: root, camera: "ILCE-7M4") else { return }
         let base = CIImage(cgImage: scene)
+        // Six different photos, each used eight times.
+        var made: [(file: URL, facts: PhotoFacts)] = []
         for i in 0..<48 {
-            let light = -Double(i % 6) * 0.12
             let out = session.folder.appendingPathComponent(String(format: "%06d.jpg", i + 1))
-            let facts = await Task.detached(priority: .utility) { () -> PhotoFacts? in
-                let dimmed = base.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: light])
-                guard let cg = PhotoRenderer.cgImage(dimmed), let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else { return nil }
-                return PhotoProxy.make(from: jpeg, to: out, pixels: 720)
-            }.value
-            if let facts { session.add(.init(file: out.lastPathComponent, name: out.lastPathComponent, data: facts)) }
+            if i < 6 {
+                let light = -Double(i) * 0.12
+                let facts = await Task.detached(priority: .userInitiated) { () -> PhotoFacts? in
+                    let dimmed = base.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: light])
+                    guard let cg = PhotoRenderer.cgImage(dimmed), let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) else { return nil }
+                    return PhotoProxy.make(from: jpeg, to: out, pixels: 720)
+                }.value
+                guard let facts else { return remove(session) }
+                made.append((out, facts))
+            } else {
+                try? FileManager.default.copyItem(at: made[i % 6].file, to: out)
+            }
+            session.add(.init(file: out.lastPathComponent, name: out.lastPathComponent, data: made[i % 6].facts))
         }
         session.change { $0.ended = Date() }
         sessions.insert(session, at: 0)
