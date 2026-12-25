@@ -114,18 +114,23 @@ enum CameraClock {
 
     /// What each camera answered since the app started, so a link that drops and returns is not checked again.
     private static var checks: [String: Check] = [:]
-    /// Links that broke while asking for the clock: such a camera is left alone until the app starts again.
-    private static var broken: Set<String> = []
+    /// Links that broke while asking for the clock. Once may be the WiFi; after the second time the
+    /// camera is left alone until the app starts again.
+    private static var breaks: [String: Int] = [:]
     nonisolated static let quiet = 30 * 60.0
 
     static func forget() {
         checks = [:]
-        broken = []
+        breaks = [:]
     }
 
     /// Called again and again by a running link; does something only when a check is due and nothing is being shot.
     static func tick(_ model: CameraModel?, key: String, port: ClockPort) async {
-        guard let model, !broken.contains(key) else { return }
+        guard let model else { return }
+        guard breaks[key, default: 0] < 2 else {
+            if model.clock != .refused { model.clock = .refused }
+            return
+        }
         let clock = WorldClock.shared
         let offset = clock.zone.secondsFromGMT(for: clock.now)
         if let last = checks[key], last.offset == offset {
@@ -143,9 +148,9 @@ enum CameraClock {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled else { return }
             CameraLog.add("Camera clock: \(error.localizedDescription)")
-            broken.insert(key)
-            model.clock = .refused
+            breaks[key, default: 0] += 1
         }
     }
 }

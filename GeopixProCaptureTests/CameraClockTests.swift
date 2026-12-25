@@ -128,6 +128,24 @@ final class CameraClockTests: XCTestCase {
         XCTAssertEqual(again.clock, .right)
     }
 
+    /// A camera that drops the link over its clock is asked twice, then never again, and the page says so.
+    @MainActor
+    func testACameraThatBreaksTheLinkIsLeftAlone() async {
+        CameraClock.forget()
+        defer { CameraClock.forget() }
+        var asked = 0
+        let port = ClockPort(read: { asked += 1; throw PTPError.timeout("Clock") }, write: { _ in true })
+        while WorldClock.shared.isSettling { try? await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<4 {
+            let model = CameraModel()
+            await CameraClock.tick(model, key: "test", port: port)
+        }
+        XCTAssertEqual(asked, 2)
+        let model = CameraModel()
+        await CameraClock.tick(model, key: "test", port: port)
+        XCTAssertEqual(model.clock, .refused)
+    }
+
     func testSonyClockBytes() {
         let summer = Date(timeIntervalSince1970: 1_782_900_672) // 2026-07-01 10:11:12 UTC
         let time = ClockTime(summer, zone: berlin)
