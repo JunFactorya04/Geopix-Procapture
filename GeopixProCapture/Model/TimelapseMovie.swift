@@ -1,4 +1,6 @@
 import SwiftUI
+import ImageIO
+import os
 import AVFoundation
 import CoreImage
 
@@ -34,6 +36,9 @@ final class TimelapseMovie {
     enum Shape: String, CaseIterable { case wide = "16:9", photo = "3:2", tall = "9:16" }
     enum Size: String, CaseIterable { case uhd = "4K", hd = "1080p" }
 
+    /// What the photos are made into.
+    enum Result: String, CaseIterable { case video = "Video", starTrail = "Star Trail" }
+
     enum State: Equatable {
         case reading(Double)
         case ready
@@ -61,6 +66,16 @@ final class TimelapseMovie {
     /// Some photos have a RAW beside the JPEG.
     private(set) var hasBoth = false
     private(set) var useRaw = false
+    var result = Result.video { didSet { if result != oldValue, state == .saved || isError { state = .ready } } }
+    var trail = StarTrail.Style.line { didSet { if trail != oldValue, state == .saved || isError { state = .ready } } }
+    private var camera: String {
+        switch source {
+        case .log(let session): return session.info.camera
+        case .shots(let shots): return shots.first?.camera ?? ""
+        case nil: return ""
+        }
+    }
+    private var isError: Bool { if case .error = state { true } else { false } }
     @ObservationIgnored private var source: Source?
     /// The camera's card, asked for when a log needs its originals.
     @ObservationIgnored var cards: () -> [CardSource] = { [] }
@@ -226,6 +241,122 @@ final class TimelapseMovie {
         return (own, shot.id)
     }
 
+    // MARK: Star Trail
+
+    /// The darkest part of the shoot, in one piece: a photo of the evening would bleach the night.
+    nonisolated static func night(_ frames: [Frame]) -> [Frame] {
+        let light = frames.map { $0.facts.exposure.map { log2($0.shutter * $0.iso) } }
+        guard let most = light.compactMap({ $0 }).max() else { return frames }
+        var best = 0..<0, start = 0
+        for i in 0...frames.count {
+            let dark = i < frames.count && (light[i] ?? most) > most - 1.7
+            if !dark {
+                if i - start > best.count { best = start..<i }
+                start = i + 1
+            }
+        }
+        return Array(frames[best])
+    }
+
+    /// The part of the time from photo to photo in which the shutter was closed.
+    nonisolated static func gap(_ frames: [Frame]) -> Double {
+        let dates = frames.compactMap(\.facts.date).sorted()
+        let shutters = frames.compactMap(\.facts.shutter).sorted()
+        guard dates.count > 2, !shutters.isEmpty else { return 0.15 }
+        // The clock counts whole seconds, so the mean of the steps says more than one of them. A pause is not a step.
+        let steps = zip(dates, dates.dropFirst()).map { $1.timeIntervalSince($0) }, middle = steps.sorted()[steps.count / 2]
+        let usual = steps.filter { $0 <= middle * 1.5 + 1 }, step = usual.reduce(0, +) / Double(max(usual.count, 1))
+        return step > 0 ? min(max(1 - shutters[shutters.count / 2] / step, 0), 0.6) : 0.15
+    }
+
+    /// `pixels`: long side at most. nil = as large as the photos are and the memory allows.
+    nonisolated static func starTrail(_ frames: [Frame], style: StarTrail.Style, pixels: Int?, small: Bool = false,
+                                      progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> CGImage {
+        let stop = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                let night = night(frames)
+                let files = night.map { (url: small ? $0.proxy : $0.url, raw: !small && $0.raw) }
+                guard let first = night.first else { throw StarTrail.Problem.tooFew }
+                var side = Double(pixels ?? (first.raw ? 6000 : 20000))
+                // About 32 bytes a pixel at the most, in half of what the iPhone still gives. The simulator says 0.
+                let room = Double(os_proc_available_memory()) / 2 / 32
+                if room > 0 {
+                    let long = max(first.facts.width, first.facts.height, 3), short = max(min(first.facts.width, first.facts.height), 2)
+                    side = min(side, (room * long / short).squareRoot())
+                }
+                let limit = Int(side)
+                let made = try StarTrail.make(count: night.count, style: style, gap: gap(night), load: { i in
+                    autoreleasepool { Bitmap.read(files[i].url, raw: files[i].raw, maxPixels: limit) }
+                }, cancelled: { stop.isOn }, progress: progress)
+                guard let made else { throw CancellationError() }
+                guard let image = made.image.cgImage() else { throw EditError.export }
+                return image
+            }.value
+        } onCancel: { stop.set() }
+    }
+
+    /// Made of the small copies.
+    func trailPreview() async -> CGImage? {
+        try? await Self.starTrail(frames, style: trail, pixels: 1280, small: true)
+    }
+
+    /// Writes the photo into iPhone Photos and into Media, where it can be edited.
+    func saveTrail(into library: MediaLibrary) {
+        guard !isExporting, frames.count > 1 else { return }
+        let needsOriginals: TimelapseSession? = if size == .uhd, case .log(let session) = source { session } else { nil }
+        state = needsOriginals == nil ? .exporting(0) : .copying(0, 0)
+        UIApplication.shared.isIdleTimerDisabled = true
+        export = Task { [weak self] in
+            guard let self else { return }
+            do {
+                var frames = self.frames
+                if let needsOriginals {
+                    frames = try await self.originals(of: needsOriginals)
+                    self.state = .exporting(0)
+                }
+                let start = Date(), image = try await Self.starTrail(frames, style: self.trail, pixels: nil) { part in
+                    Task { @MainActor [weak self] in self?.report(part) }
+                }
+                CameraLog.add("Star Trail: \(Self.night(frames).count) photos, \(image.width) x \(image.height), \(Int(Date().timeIntervalSince(start))) s, \(Self.peakMemory()) MB at most")
+                let url = try MediaLibrary.exportFile(Self.fileName("STARTRAIL", "JPG")), facts = frames.last?.facts
+                try await Task.detached(priority: .userInitiated) { try Self.write(image, facts: facts, to: url) }.value
+                try Task.checkCancellation()
+                try await library.add(data: Data(contentsOf: url), name: url.lastPathComponent, camera: self.camera, source: .edited)
+                try await MediaLibrary.addToPhotos(url, video: false)
+                self.state = .saved
+            } catch is CancellationError {
+                self.state = .ready
+            } catch {
+                self.state = .error(error.localizedDescription)
+            }
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    nonisolated private static func write(_ image: CGImage, facts: PhotoFacts?, to url: URL) throws {
+        guard let out = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { throw EditError.export }
+        var info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95,
+                                     kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: "Geopix"]]
+        if let facts, !facts.taken.isEmpty {
+            var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: String(facts.taken.prefix(19))]
+            if let zone = facts.zone { exif[kCGImagePropertyExifOffsetTimeOriginal] = zone }
+            info[kCGImagePropertyExifDictionary] = exif
+        }
+        CGImageDestinationAddImage(out, image, info as CFDictionary)
+        guard CGImageDestinationFinalize(out) else { throw EditError.export }
+    }
+
+    /// The most memory the app has held since it was started.
+    nonisolated private static func peakMemory() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let ok = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return ok == KERN_SUCCESS ? Int(info.ledger_phys_footprint_peak) / 1_048_576 : 0
+    }
+
     // MARK: Export
 
     /// Writes the video and puts it into iPhone Photos.
@@ -243,7 +374,7 @@ final class TimelapseMovie {
                     gains = self.deflicker.gains(frames.map(\.facts.level))
                     self.state = .exporting(0)
                 }
-                let url = try MediaLibrary.exportFile(Self.fileName())
+                let url = try MediaLibrary.exportFile(Self.fileName("TIMELAPSE", "MOV"))
                 try await self.write(frames, gains: gains, to: url)
                 try await MediaLibrary.addToPhotos(url, video: true)
                 self.state = .saved
@@ -258,11 +389,11 @@ final class TimelapseMovie {
 
     func cancel() { export?.cancel() }
 
-    private static func fileName() -> String {
+    private static func fileName(_ kind: String, _ ext: String) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyyMMdd_HHmm"
-        return "TIMELAPSE_\(f.string(from: Date())).MOV"
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        return "\(kind)_\(f.string(from: Date())).\(ext)"
     }
 
     private func originals(of session: TimelapseSession) async throws -> [Frame] {
@@ -351,5 +482,50 @@ final class TimelapseMovie {
             try? FileManager.default.removeItem(at: url)
             throw error
         }
+    }
+}
+
+/// Tells work on another thread to stop.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isOn: Bool { lock.withLock { on } }
+    func set() { lock.withLock { on = true } }
+}
+
+extension Bitmap {
+    /// Size of the picture in a file, not turned.
+    static func size(_ url: URL) -> (Int, Int)? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (w, h)
+    }
+
+    /// Upright, long side at most `maxPixels`.
+    static func read(_ url: URL, raw: Bool, maxPixels: Int) -> Bitmap? {
+        let image: CGImage?
+        if raw {
+            image = PhotoRenderer.source(url, raw: true, maxPixels: maxPixels).flatMap(PhotoRenderer.cgImage)
+        } else {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), let (w, h) = size(url) else { return nil }
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: min(maxPixels, max(w, h))] as CFDictionary)
+        }
+        return image.flatMap(Bitmap.init)
+    }
+
+    convenience init?(_ image: CGImage) {
+        self.init(width: image.width, height: image.height)
+        guard let context = CGContext(data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: PhotoRenderer.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    func cgImage() -> CGImage? {
+        CGContext(data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: PhotoRenderer.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
     }
 }

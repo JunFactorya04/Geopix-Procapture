@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The picked photos as a timelapse video, on one screen: picture, brightness before and after,
-/// format, and Save.
+/// The picked photos as a timelapse video or a photo of star trails, on one screen: picture, brightness
+/// before and after, format, and Save.
 struct TimelapseMovieView: View {
     let source: TimelapseMovie.Source
     @Environment(CameraRig.self) private var rig
@@ -11,6 +11,8 @@ struct TimelapseMovieView: View {
     @State private var picture: CGImage?
     @State private var playing: Task<Void, Never>?
     @State private var coloring: Coloring?
+    @State private var trails: [StarTrail.Style: CGImage] = [:]
+    @State private var trailFailed = false
     private let library = MediaLibrary.shared
 
     private struct Coloring: Identifiable {
@@ -21,6 +23,11 @@ struct TimelapseMovieView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
+                Picker("Result", selection: $movie.result) {
+                    ForEach(TimelapseMovie.Result.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .disabled(movie.isExporting)
                 stage
                 switch movie.state {
                 case .reading(let part):
@@ -29,9 +36,13 @@ struct TimelapseMovieView: View {
                 case .failed:
                     ContentUnavailableView("No photos to read", systemImage: "photo.badge.exclamationmark")
                 default:
-                    scrubber
-                    curve
-                    options.disabled(movie.isExporting)
+                    if movie.result == .video {
+                        scrubber
+                        curve
+                        options.disabled(movie.isExporting)
+                    } else {
+                        trailOptions.disabled(movie.isExporting)
+                    }
                     Spacer(minLength: 0)
                     saveButton
                 }
@@ -39,7 +50,7 @@ struct TimelapseMovieView: View {
             .padding(.horizontal)
             .padding(.bottom, 8)
             .background(Color.black)
-            .navigationTitle("Timelapse video")
+            .navigationTitle(movie.result == .video ? "Timelapse video" : "Star Trail")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(movie.isExporting) }
@@ -55,6 +66,15 @@ struct TimelapseMovieView: View {
             guard !movie.frames.isEmpty, playing == nil else { return }
             if let new = await movie.preview(index), !Task.isCancelled { picture = new }
         }
+        .task(id: TrailKey(movie)) {
+            guard movie.result == .starTrail, !TrailKey(movie).reading, !movie.frames.isEmpty, trails[movie.trail] == nil else { return }
+            stop()
+            trailFailed = false
+            let style = movie.trail, new = await movie.trailPreview()
+            guard !Task.isCancelled else { return }
+            if let new { trails[style] = new } else { trailFailed = true }
+        }
+        .onChange(of: movie.useRaw) { trails = [:] }
         .fullScreenCover(item: $coloring) { photo in
             // The edit of this one photo becomes the edit of all.
             PhotoEditorView(shotID: photo.id, library: photo.library)
@@ -83,12 +103,22 @@ struct TimelapseMovieView: View {
         }
     }
 
+    private struct TrailKey: Equatable {
+        let result: TimelapseMovie.Result, style: StarTrail.Style, raw: Bool, reading: Bool
+        @MainActor init(_ movie: TimelapseMovie) {
+            (result, style, raw) = (movie.result, movie.trail, movie.useRaw)
+            if case .reading = movie.state { reading = true } else { reading = false }
+        }
+    }
+
     // MARK: Picture
 
     private var stage: some View {
         ZStack {
             Color(white: 0.08)
-            if let picture {
+            if movie.result == .starTrail, trailFailed {
+                Text("Too few photos").foregroundStyle(.secondary)
+            } else if let picture = movie.result == .video ? picture : trails[movie.trail] {
                 Image(decorative: picture, scale: 1).resizable().scaledToFit()
             } else {
                 ProgressView()
@@ -192,17 +222,7 @@ struct TimelapseMovieView: View {
                 choice("Speed", "speedometer", "\(movie.fps) fps") {
                     Picker("Speed", selection: $movie.fps) { ForEach([24, 25, 30, 60], id: \.self) { Text("\($0) fps").tag($0) } }
                 }
-                if movie.hasBoth {
-                    choice("Source", "camera.aperture", movie.useRaw ? "RAW" : "JPEG") {
-                        Picker("Source", selection: Binding(get: { movie.useRaw }, set: { raw in
-                            stop()
-                            Task { await movie.use(raw: raw, library: library) }
-                        })) {
-                            Text("JPEG").tag(false)
-                            Text("RAW").tag(true)
-                        }
-                    }
-                }
+                if movie.hasBoth { sourceChoice }
                 Button {
                     stop()
                     Task {
@@ -217,6 +237,34 @@ struct TimelapseMovieView: View {
             if movie.leftOut > 0 {
                 Text("\(movie.leftOut) Star Focus test photos left out").font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var sourceChoice: some View {
+        choice("Source", "camera.aperture", movie.useRaw ? "RAW" : "JPEG") {
+            Picker("Source", selection: Binding(get: { movie.useRaw }, set: { raw in
+                stop()
+                Task { await movie.use(raw: raw, library: library) }
+            })) {
+                Text("JPEG").tag(false)
+                Text("RAW").tag(true)
+            }
+        }
+    }
+
+    private var trailOptions: some View {
+        HStack(spacing: 8) {
+            choice("Style", "sparkles", movie.trail.rawValue) {
+                Picker("Style", selection: $movie.trail) { ForEach(StarTrail.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+            }
+            if movie.hasBoth { sourceChoice }
+            // Photos of the library are used as they are.
+            if case .log = source {
+                choice("Size", "arrow.up.left.and.arrow.down.right", movie.size.rawValue) {
+                    Picker("Size", selection: $movie.size) { ForEach(TimelapseMovie.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                }
+            }
+            cell("Photos", "photo.stack", "\(TimelapseMovie.night(movie.frames).count)")
         }
     }
 
@@ -263,12 +311,13 @@ struct TimelapseMovieView: View {
                 if movie.state == .saved { Label("Saved to Photos", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.green) }
                 Button {
                     stop()
-                    movie.save()
+                    if movie.result == .video { movie.save() } else { movie.saveTrail(into: library) }
                 } label: {
-                    Label("Save \(length) video", systemImage: "film.stack")
+                    Label(movie.result == .video ? "Save \(length) video" : "Save photo", systemImage: movie.result == .video ? "film.stack" : "photo")
                         .font(.headline.monospacedDigit()).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(movie.result == .starTrail && trails[movie.trail] == nil)
             }
         }
     }
