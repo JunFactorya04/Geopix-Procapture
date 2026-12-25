@@ -84,6 +84,12 @@ struct RootView: View {
         .environment(\.zoomNamespace, zoom)
         .overlay(alignment: .bottom) { ToastView() }
         .onAppear(perform: restorePlace)
+        .onAppear {
+            rig.boxShoots = { [store] in
+                store.boxes.keys.contains { box in ["TIMELAPSE", "TRAIL MODE", "MULTI BOX"].contains { store.rampRuns($0, box: box) } }
+            }
+            WorldClock.shared.refresh()
+        }
         .onChange(of: rig.resumeKey(store), initial: true) { rig.resumeRamps(store) }
         // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
         .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
@@ -103,7 +109,9 @@ struct RootView: View {
         .onChange(of: nav.tab) { _, t in savedTab = t.rawValue }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: rig.appBecameActive()
+            case .active:
+                WorldClock.shared.refresh()
+                rig.appBecameActive()
             case .background: rig.appEnteredBackground()
             default: break
             }

@@ -3,7 +3,7 @@
 ## Đã đạt trong mã nguồn
 - Build bằng Xcode 26 / iOS 26 SDK (CI macos-26). Tối thiểu iOS 17, chỉ iPhone, dọc.
 - Privacy Manifest (`PrivacyInfo.xcprivacy`) cho app và widget: không theo dõi, không thu thập dữ liệu; lý do API UserDefaults `CA92.1`.
-- Chuỗi xin quyền: Mạng cục bộ (`NSLocalNetworkUsageDescription` + `NSBonjourServices`), Camera (quét mã QR WiFi). Mỗi quyền chỉ xin khi người dùng bấm tính năng cần nó.
+- Chuỗi xin quyền: Mạng cục bộ (`NSLocalNetworkUsageDescription` + `NSBonjourServices`), Camera (quét mã QR WiFi), Vị trí khi dùng app (`NSLocationWhenInUseUsageDescription`: hiện nơi đang đứng ở trang Device và lấy múi giờ để đặt giờ máy ảnh; chỉ lưu trên máy, tên nơi do Apple tra). Mỗi quyền chỉ xin khi người dùng bấm tính năng cần nó.
 - ATS: chỉ mở HTTP cho mạng cục bộ (`NSAllowsLocalNetworking`, `192.168.4.1`, `geopix.local`); máy ảnh Canon nối bằng địa chỉ IP nên không cần ngoại lệ thêm.
 - `ITSAppUsesNonExemptEncryption = false` (không tự mã hóa, khỏi hỏi xuất khẩu mỗi lần nộp).
 - Entitlement Hotspot Configuration (vào WiFi của box). Phải bật capability này cho App ID trên developer.apple.com.

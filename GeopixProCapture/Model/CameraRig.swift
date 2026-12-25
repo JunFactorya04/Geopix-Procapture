@@ -79,6 +79,8 @@ final class CameraRig {
     /// the first one, Trail and Multi Box ramp every connected camera.
     let ramps = [AutoRamp(), AutoRamp()]
     var ramp: AutoRamp { ramps[0] }
+    /// A box is in the middle of a timelapse, trail or multi box shoot.
+    @ObservationIgnored var boxShoots: () -> Bool = { false }
     func stopRamps() { for ramp in ramps { ramp.stop() } }
     private(set) var recents: [CameraEntry] = []
     /// Cameras auto-connected once this session (so a manual disconnect is not undone by the scan).
@@ -140,6 +142,11 @@ final class CameraRig {
             guard let self, let slot else { return true }
             return self.verify(slot, name: name, id: id)
         }
+        model.shootRuns = { [weak self, weak model] in
+            guard let self else { return false }
+            return self.boxShoots() || self.ramps.contains { $0.isOn && $0.camera === model }
+        }
+        WorldClock.shared.refresh()
         slot.boxes = assignments[slot.storageKey] ?? []
         slots.append(slot)
         selectedID = slot.id

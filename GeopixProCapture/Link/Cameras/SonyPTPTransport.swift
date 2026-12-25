@@ -38,6 +38,7 @@ final class SonyPTPTransport: CameraTransport {
         client = .usb(usbDevice)
     }
 
+    private lazy var clockPort = SonyClock.port(client)
     private var pace = LiveViewPace()
     /// Read the settings again at this time (a new file format brings its own list of qualities).
     private var propsDue: Date?
@@ -102,6 +103,10 @@ final class SonyPTPTransport: CameraTransport {
                     pause = LiveViewPace.pause(reply: Date().timeIntervalSince(asked), fresh: fresh)
                 }
                 await syncProps()
+                // Only once pictures come: a camera that breaks the link over its clock is then linked again.
+                if model?.isLive == true, (props[SonyPropCode.objectInMemory]?.current ?? 0) <= 0x8000 {
+                    await CameraClock.tick(model, key: "sony \(model?.cameraName ?? "") \(host)", port: clockPort)
+                }
                 if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
             }
         } catch {

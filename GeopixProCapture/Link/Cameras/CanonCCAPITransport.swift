@@ -82,6 +82,9 @@ final class CanonCCAPITransport: CameraTransport {
                     let data = try await getData("shooting/liveview/flip")
                     model?.showJPEG(data)
                     failures = 0
+                    if model?.isLive == true, !fetching {
+                        await CameraClock.tick(model, key: "canon \(model?.cameraName ?? "") \(base.host ?? "")", port: clockPort)
+                    }
                 } catch is CancellationError {
                     return
                 } catch {
@@ -97,6 +100,16 @@ final class CanonCCAPITransport: CameraTransport {
             CameraLog.add("CCAPI failed: \(error.localizedDescription)")
             model?.connectionFailed("Could not reach the Canon camera: \(error.localizedDescription)")
         }
+    }
+
+    private var clockPort: ClockPort {
+        ClockPort(read: { [weak self] in
+            guard let json = try? await self?.getJSON("functions/datetime") else { return nil }
+            return json.str("datetime").flatMap(CanonClock.parse)
+        }, write: { [weak self] time in
+            let body: [String: Any] = ["datetime": CanonClock.text(time), "dst": time.summer]
+            return (try? await self?.send("PUT", "functions/datetime", body)) != nil
+        })
     }
 
     private func refreshSettings() async {
