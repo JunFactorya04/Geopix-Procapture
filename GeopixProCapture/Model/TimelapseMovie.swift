@@ -290,8 +290,8 @@ final class TimelapseMovie {
     }
 
     /// Made of the small copies.
-    func trailPreview() async -> CGImage? {
-        try? await Self.starTrail(frames, style: trail, pixels: 960, small: true)
+    func trailPreview() async throws -> CGImage {
+        try await Self.starTrail(frames, style: trail, pixels: 960, small: true)
     }
 
     /// Writes the photo into iPhone Photos and into Media, where it can be edited.

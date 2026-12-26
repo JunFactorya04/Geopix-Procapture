@@ -12,7 +12,7 @@ struct TimelapseMovieView: View {
     @State private var playing: Task<Void, Never>?
     @State private var coloring: Coloring?
     @State private var trails: [StarTrail.Style: CGImage] = [:]
-    @State private var trailFailed = false
+    @State private var trailProblem: String?
     @State private var brush: MilkyWayBrush?
     private let library = MediaLibrary.shared
 
@@ -72,10 +72,14 @@ struct TimelapseMovieView: View {
         .task(id: TrailKey(movie)) {
             guard movie.result == .starTrail, !TrailKey(movie).reading, !movie.frames.isEmpty, trails[movie.trail] == nil else { return }
             stop()
-            trailFailed = false
-            let style = movie.trail, new = await movie.trailPreview()
-            guard !Task.isCancelled else { return }
-            if let new { trails[style] = new } else { trailFailed = true }
+            trailProblem = nil
+            let style = movie.trail
+            do {
+                let new = try await movie.trailPreview()
+                if !Task.isCancelled { trails[style] = new }
+            } catch {
+                if !Task.isCancelled { trailProblem = error.localizedDescription }
+            }
         }
         .task(id: MilkyWayKey(movie)) {
             guard movie.result == .milkyWay, !TrailKey(movie).reading, !movie.frames.isEmpty else { return }
@@ -133,8 +137,8 @@ struct TimelapseMovieView: View {
             Color(white: 0.08)
             if movie.result == .milkyWay {
                 MilkyWayStage(maker: movie.milkyWay, brush: brush)
-            } else if movie.result == .starTrail, trailFailed {
-                Text("Too few photos").foregroundStyle(.secondary)
+            } else if movie.result == .starTrail, let trailProblem {
+                Text(trailProblem).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
             } else if let picture = movie.result == .video ? picture : trails[movie.trail] {
                 Image(decorative: picture, scale: 1).resizable().scaledToFit()
             } else {
