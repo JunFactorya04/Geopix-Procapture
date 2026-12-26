@@ -264,6 +264,8 @@ final class CameraRig {
 
     /// A camera found by the scan that was used before connects by itself, once per app session.
     func autoConnect(_ found: [CameraEntry]) {
+        // The demo's list shows a camera that is Online; there is nothing behind it to link to.
+        guard !DemoMode.launched else { return }
         NetworkBook.shared.refresh()
         guard NetworkBook.shared.autoConnect else { return }
         for entry in found where !isFull && !isConnected(entry) && !autoTried.contains(entry.id) {
