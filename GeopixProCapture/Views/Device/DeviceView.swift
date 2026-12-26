@@ -28,6 +28,7 @@ struct DeviceView: View {
                 ClockCard()
                 ConnectionCard()
                 NetworkCard()
+                CameraLogCard()
                 AppearanceCard()
                 if store.isDemo {
                     Button(role: .destructive) {
@@ -117,6 +118,20 @@ struct DeviceView: View {
                 .font(.caption).foregroundStyle(.tertiary)
             NavigationLink("Acknowledgements") { AcknowledgementsView() }
                 .font(.caption)
+        }
+        .padding()
+        .card()
+    }
+}
+
+/// What the app and the cameras said to each other, for finding out why one did not connect.
+private struct CameraLogCard: View {
+    var body: some View {
+        HStack {
+            Label("Camera log", systemImage: "list.bullet.rectangle").font(.subheadline.weight(.semibold))
+            Spacer(minLength: 8)
+            CopyLogButton(compact: true)
+                .buttonStyle(.bordered)
         }
         .padding()
         .card()

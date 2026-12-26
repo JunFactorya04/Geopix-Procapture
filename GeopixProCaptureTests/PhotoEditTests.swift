@@ -448,6 +448,12 @@ final class PhotoEditTests: XCTestCase {
             XCTAssertGreaterThan(dial.shown, last)
             last = dial.shown
         }
+        // Live settings stand further apart: one value for every 44 points.
+        dial = SettingDetents(travel: 44)
+        XCTAssertEqual([26.0, 28, 70, 72, 44, 0].map { dial.move(points: $0) }, [0, 1, 0, 1, -1, -1])
+        // Engraved: the current value, every second one beside it, none past the end.
+        XCTAssertEqual((-2...2).map { SettingDetents.mark(7, $0, step: 1, range: -100...100) }, [nil, 6, 7, 8, nil])
+        XCTAssertNil(SettingDetents.mark(100, 2, step: 1, range: -100...100))
         for c in EditControl.allCases {
             let expected = c == .exposure || c == .radius ? 0.1 : c == .strength ? 0.01 : 1
             XCTAssertEqual(c.step, expected)

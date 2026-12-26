@@ -32,6 +32,15 @@ final class FocusAnalyzerTests: XCTestCase {
         return FocusAnalyzer.makeImage(px, width: size, height: size)!
     }
 
+    func testVectorscopeKeepsGreyInTheMiddle() throws {
+        let side = FocusAnalyzer.Vectorscope.side
+        let grey = try XCTUnwrap(FocusAnalyzer.analyze(flat(128))).vector
+        let lit = grey.cells.indices.filter { grey.cells[$0] > 0 }
+        XCTAssertEqual(lit.count, 1)
+        XCTAssertEqual(Double(lit[0] % side), Double(side) / 2, accuracy: 1)
+        XCTAssertEqual(Double(lit[0] / side), Double(side) / 2, accuracy: 1)
+    }
+
     func testSharpScoresHigherThanBlurred() throws {
         let sharp = try XCTUnwrap(FocusAnalyzer.analyze(checkerboard()))
         let soft = try XCTUnwrap(FocusAnalyzer.analyze(checkerboard(blurred: true)))

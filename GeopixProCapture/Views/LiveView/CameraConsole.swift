@@ -45,6 +45,8 @@ struct CameraConsole: View {
 
     /// Below this height (iPhone SE) the console scrolls instead of shrinking the picture further.
     static let minimumHeight: CGFloat = 600
+    /// Height of everything in Video but the live card and the ring.
+    static let videoRows: CGFloat = 336
 
     var body: some View {
         let camera = slot.model
@@ -52,15 +54,15 @@ struct CameraConsole: View {
         // short screen (iPhone SE) scrolls, with the picture at its smallest useful size.
         GeometryReader { geo in
             let height = max(geo.size.height, Self.minimumHeight)
+            let ring: CGFloat = height < 700 ? 60 : 74
+            // The same card in Photo and Video: what Video, with one row more, has room for.
+            let card = min(LiveCard.fullHeight(width: geo.size.width - 32), height - Self.videoRows - ring)
             ScrollView {
                 VStack(spacing: 6) {
                     ConsoleStatusLine(slot: slot)
-                    Viewfinder(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store),
-                               onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil,
-                               fill: true)
-                        .frame(maxHeight: .infinity)
-                        // As wide as the phone: the whole picture shows, so its width sets its size.
-                        .padding(.horizontal, -13)
+                    LiveCard(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store),
+                             onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
+                        .frame(maxHeight: max(150, card))
                     if camera.captureMode == .video { LUTStrip() }
                     HStack(spacing: 5) {
                         SettingCells(dial: $dial).frame(maxWidth: .infinity)
@@ -69,7 +71,7 @@ struct CameraConsole: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .disabled(camera.isOffline)
                     .opacity(camera.isOffline ? 0.5 : 1)
-                    CentralDial(target: $dial) { turned.at = Date() }
+                    CentralDial(target: $dial, ringHeight: ring) { turned.at = Date() }
                         .disabled(camera.isOffline)
                         .opacity(camera.isOffline ? 0.5 : 1)
                     if camera.captureMode == .video {
@@ -83,7 +85,7 @@ struct CameraConsole: View {
                 .padding(.horizontal)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
-                .frame(height: height)
+                .frame(height: height, alignment: .top)
             }
             .scrollDisabled(geo.size.height >= Self.minimumHeight)
             .scrollBounceBehavior(.basedOnSize)
@@ -346,24 +348,24 @@ struct SettingCells: View {
 struct CentralDial: View {
     @Environment(CameraModel.self) private var camera
     @Binding var target: DialTarget
+    var ringHeight: CGFloat = 74
     let onTouch: () -> Void
     @State private var settingKick = 0.0
     @State private var presses = 0
 
-    /// Ring travel (focus units) per value step: exactly one tooth passing the needle.
-    /// (FocusRing.toothTravel / FocusRing.fullRange = 27 pt of 600 pt.)
+    /// What `kick` must grow by for the ring to roll on by one value.
     private static let stepTravel = SettingDetents.pitch / Double(FocusRing.fullRange)
 
     var body: some View {
         VStack(spacing: 6) {
             header
             if target == .focus {
-                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 40, feel: camera.ringFeel,
+                FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: ringHeight, feel: camera.ringFeel,
                           onEnd: { camera.endFocusNudge() }, onDelta: { camera.nudgeFocus(by: $0) })
                 focusButtons
             } else {
-                ValueStrip(options: options, index: index, neighbours: target.isVideoOnly && target != .lutLevel ? 1 : 2)
-                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34,
+                FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: ringHeight, pitch: pitch,
+                          label: { k in options.indices.contains(index + k) ? options[index + k] : nil },
                           onStep: { steps in
                     onTouch()
                     move(steps, roll: false)
@@ -460,6 +462,12 @@ struct CentralDial: View {
 
     // MARK: Values of the selected setting
 
+    /// Long values stand further apart on the ring, so they can be read.
+    private var pitch: Double {
+        let longest = options.map(\.count).max() ?? 0
+        return min(84, max(44, Double(longest) * 6.5 + 6))
+    }
+
     private var options: [String] {
         switch target {
         case .focus: return []
@@ -534,30 +542,6 @@ struct ZoomButtons: View {
         .tint(camera.magnification > 1 ? .accentColor : tint)
         .disabled(camera.magnification >= (CameraModel.zoomLevels.last ?? 10))
         .accessibilityLabel("Zoom in, now \(Int(camera.magnification)) times")
-    }
-}
-
-/// Neighbouring values above the ring, the current one large in the middle.
-private struct ValueStrip: View {
-    let options: [String]
-    let index: Int
-    /// Values shown on each side (long names get one).
-    var neighbours = 2
-
-    var body: some View {
-        HStack(spacing: neighbours == 1 ? 8 : 0) {
-            ForEach(Array(-neighbours...neighbours), id: \.self) { offset in
-                let i = index + offset
-                Text(options.indices.contains(i) ? options[i] : " ")
-                    .font(offset == 0 ? .subheadline.weight(.heavy) : .caption)
-                    .foregroundStyle(offset == 0 ? Color.primary : Color.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 

@@ -191,6 +191,18 @@ final class BLEPairingTests: XCTestCase {
         XCTAssertEqual(model.value(.iso), "800")
     }
 
+    func testACameraWithANewAddressIsTheSameCamera() {
+        let old = CameraEntry(brand: "Sony", host: "192.168.31.250", name: "Sony ILCE-7M4", identity: "abc")
+        var now = old
+        now.host = "192.168.31.77"
+        XCTAssertTrue(now.hasMoved(from: old))
+        XCTAssertFalse(old.hasMoved(from: old), "the same row")
+        now.identity = "xyz"
+        XCTAssertFalse(now.hasMoved(from: old), "a second body of the same model")
+        now.identity = nil
+        XCTAssertFalse(now.hasMoved(from: old))
+    }
+
     func testOnlyCamerasWithAnAddressAreAsked() {
         let list = [CameraEntry(brand: "Sony", host: "192.168.31.250", name: "ILCE-7M4"), CameraEntry(brand: "Sony", host: "", name: ""),
                     CameraEntry(brand: "Canon", host: CameraEntry.usbHost, name: "Canon EOS R5")]

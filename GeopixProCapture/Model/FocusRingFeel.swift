@@ -71,15 +71,21 @@ struct SettingDetents {
     private var origin = 0.0
     private var place = 0.0
 
-    init(room: ClosedRange<Int>? = nil) { self.room = room }
+    /// Points from one value to the next.
+    private let travel: Double
+
+    init(room: ClosedRange<Int>? = nil, travel: Double = SettingDetents.pitch) {
+        self.room = room
+        self.travel = travel
+    }
 
     mutating func move(points: Double) -> Int {
         guard points.isFinite, abs(points) < 1_000_000 else { return 0 }
-        place = (points - origin) / Self.pitch
+        place = (points - origin) / travel
         if let room {
             // Past the last value the finger slides over the ring, so turning back counts at once.
             let end = min(Double(room.upperBound) + Self.grip, max(Double(room.lowerBound) - Self.grip, place))
-            origin += (place - end) * Self.pitch
+            origin += (place - end) * travel
             place = end
         }
         var next = count
@@ -101,13 +107,22 @@ struct SettingDetents {
     /// Where the ring is drawn, in points: it holds on to its tooth, then gives way to the next one.
     var shown: Double {
         let away = place - Double(count)
-        return (Double(count) + away * (0.35 + 0.65 * min(1, abs(away) / Self.grip))) * Self.pitch
+        return (Double(count) + away * (0.35 + 0.65 * min(1, abs(away) / Self.grip))) * travel
     }
 
     /// Clicks left below and above `value`.
     static func room(_ value: Double, step: Double, range: ClosedRange<Double>) -> ClosedRange<Int> {
         let down = Int(((value - range.lowerBound) / step - 1e-6).rounded(.up)), up = Int(((range.upperBound - value) / step - 1e-6).rounded(.up))
         return -max(0, down)...max(0, up)
+    }
+
+    /// The value to engrave `k` clicks from `current`: every second one, as all of them would touch.
+    static func mark(_ current: Double, _ k: Int, step: Double, range: ClosedRange<Double>) -> Double? {
+        if k == 0 { return current }
+        let tick = Int((current / step).rounded()) + k
+        let value = Double(tick) * step
+        guard tick % 2 == 0, value > range.lowerBound - step / 2, value < range.upperBound + step / 2 else { return nil }
+        return value
     }
 
     static func value(_ current: Double, clicks: Int, step: Double, range: ClosedRange<Double>) -> Double {

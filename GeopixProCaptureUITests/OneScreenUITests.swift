@@ -130,6 +130,14 @@ final class OneScreenUITests: XCTestCase {
         let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live view. Focus'")).firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 15))
         XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: 0.05)
+        // Video keeps the picture where it was.
+        let place = picture.frame
+        let video = app.buttons["Video"]
+        settle(video)
+        video.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
+        XCTAssertEqual(picture.frame.minY, place.minY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(picture.frame.minX, 0)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.

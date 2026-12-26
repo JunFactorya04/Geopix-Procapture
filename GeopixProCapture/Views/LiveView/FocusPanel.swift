@@ -140,16 +140,19 @@ private struct FocusScale: View {
     }
 }
 
-/// A ribbed lens focus ring seen from the side: ribs sit on a cylinder, so they bunch up and fade at the
-/// edges and roll past the centre like gear teeth. Drag sideways (left = nearer, right = farther); a flick
-/// keeps it spinning and slowing down, every rib passing the index mark gives a detent tick, and the
-/// Near/Far step buttons turn it too (`kick`, in focus units).
+/// A ring turned by the finger. For focus: drag right = farther; a flick keeps it spinning and slowing down,
+/// every rib passing the needle gives a click, and the Near/Far step buttons turn it too (`kick`, in focus
+/// units). With `onStep` it is a settings dial: the values stand on the ring, lower left and higher right, and
+/// move with the finger, so the next higher value is pulled in from the right.
 struct FocusRing: View {
     let enabled: Bool
     var kick: Double = 0
     var nearLabel = "Near"
     var farLabel = "Far"
-    var height: CGFloat = 56
+    var height: CGFloat = 60
+    /// Settings dial: points from one value to the next, and the value `k` places from the current one.
+    var pitch: Double = SettingDetents.pitch
+    var label: ((Int) -> String?)? = nil
     /// Settings dial: no coasting, snaps to a tooth when let go, no haptic of its own (the value change clicks).
     private var detents: Bool { onStep != nil }
     @State private var teeth = SettingDetents()
@@ -163,6 +166,8 @@ struct FocusRing: View {
     var room: (() -> ClosedRange<Int>)? = nil
     var onDelta: (Double) -> Void = { _ in }
     @State private var offset: CGFloat = 0
+    /// Where the current value stands under the needle; the ring rolls to it.
+    @State private var settled: CGFloat = 0
     @State private var lastX: CGFloat?
     @State private var spin: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -171,49 +176,13 @@ struct FocusRing: View {
     static let fullRange: CGFloat = 600
     /// Drag that brings the next tooth under the needle (one click, one value on the settings dial).
     static let toothTravel = CGFloat(SettingDetents.pitch)
-    private static let ribs = 36           // ribs around the whole ring
     private var tick: Int { Int((offset / Self.toothTravel).rounded(.down)) }
 
     var body: some View {
-        Canvas { ctx, size in
-            let mid = size.width / 2
-            let radius = mid * 1.02
-            let step = 2 * Double.pi / Double(Self.ribs)
-            // One tooth travel turns the ring by one rib angle, so a rib sits under the needle at each detent.
-            let phase = Double(offset / Self.toothTravel) * step
-            // Cylinder shading: lit in the middle, dark towards the top and bottom edges.
-            let shell = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12)
-            ctx.fill(shell, with: .linearGradient(
-                Gradient(stops: [.init(color: .black.opacity(0.28), location: 0),
-                                 .init(color: .white.opacity(0.10), location: 0.45),
-                                 .init(color: .black.opacity(0.32), location: 1)]),
-                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            for i in 0..<Self.ribs {
-                var a = (Double(i) * step + phase).truncatingRemainder(dividingBy: 2 * .pi)
-                if a > .pi { a -= 2 * .pi }
-                if a < -.pi { a += 2 * .pi }
-                guard abs(a) < .pi / 2 else { continue }   // back of the ring
-                let facing = cos(a)                         // 1 at the front, 0 at the edge
-                let x = mid + CGFloat(sin(a)) * radius
-                let w = max(0.6, 3.2 * facing)
-                let inset = size.height * (0.16 + 0.06 * (1 - facing))
-                let rib = Path(roundedRect: CGRect(x: x - w / 2, y: inset, width: w, height: size.height - 2 * inset),
-                               cornerRadius: w / 2)
-                ctx.fill(rib, with: .color(.primary.opacity(0.12 + 0.6 * facing * facing)))
-                // A highlight on the lit side of each tooth.
-                let edge = Path(CGRect(x: x - w / 2, y: inset, width: max(0.5, w * 0.35), height: size.height - 2 * inset))
-                ctx.fill(edge, with: .color(.white.opacity(0.18 * facing)))
-            }
-            var center = Path()
-            center.move(to: CGPoint(x: mid, y: 2))
-            center.addLine(to: CGPoint(x: mid, y: size.height - 2))
-            ctx.stroke(center, with: .color(.accentColor), lineWidth: 3)
-        }
-        .frame(height: height)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .leading) { if !nearLabel.isEmpty { edgeLabel(nearLabel).padding(.leading, 10) } }
-        .overlay(alignment: .trailing) { if !farLabel.isEmpty { edgeLabel(farLabel).padding(.trailing, 10) } }
+        MetalRing(roll: detents ? Double(offset - settled) : -Double(offset), pitch: detents ? pitch : SettingDetents.pitch,
+                  label: label, height: height)
+        .overlay(alignment: .topLeading) { edgeLabel(nearLabel) }
+        .overlay(alignment: .topTrailing) { edgeLabel(farLabel) }
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
         .onChange(of: detents ? 0 : tick) { _, _ in click.tooth() }
@@ -224,7 +193,7 @@ struct FocusRing: View {
                     guard enabled else { return }
                     spin?.cancel()
                     if detents {
-                        track(value.translation.width)
+                        track(-value.translation.width)
                         return
                     }
                     let dx = value.location.x - (lastX ?? value.location.x)
@@ -256,8 +225,13 @@ struct FocusRing: View {
         .onChange(of: kick) { old, new in
             // Step buttons: roll the ring the same way, at least one rib so small steps still click.
             let pts = CGFloat(new - old) * Self.fullRange
-            let minimum = detents ? Self.toothTravel : Self.toothTravel / 3
-            let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), minimum)
+            if detents {
+                // Fast repeated taps add up: the ring always ends on the current value.
+                settled += pts / Self.toothTravel * CGFloat(pitch)
+                animate(by: settled - offset)
+                return
+            }
+            let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), Self.toothTravel / 3)
             animate(by: min(max(shown, -90), 90))
         }
         .onDisappear {
@@ -287,12 +261,13 @@ struct FocusRing: View {
         if !dialActive {
             dialActive = true
             spin?.cancel()
-            teeth = SettingDetents(room: room?())
+            teeth = SettingDetents(room: room?(), travel: pitch)
             click.ready()
         }
         let ended = teeth.isAtEnd
         let clicks = teeth.move(points: Double(points))
         offset = CGFloat(teeth.shown)
+        settled = CGFloat(Double(teeth.count) * pitch)
         if clicks != 0 {
             click.tooth()
             onStep?(clicks)
@@ -303,10 +278,11 @@ struct FocusRing: View {
     private func finishDial() {
         guard dialActive else { return }
         dialActive = false
-        let correction = CGFloat(teeth.count) * Self.toothTravel - offset
+        let correction = settled - offset
         teeth = SettingDetents()
-        // The cylinder repeats every rib. Rebase to avoid carrying a partial step.
+        // The cylinder looks the same at every value. Rebase to avoid carrying a partial step.
         offset = -correction
+        settled = 0
         animate(by: correction)
         onEnd?()
     }
@@ -350,9 +326,9 @@ struct FocusRing: View {
     }
 
     private func edgeLabel(_ text: String) -> some View {
-        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color(.secondarySystemGroupedBackground).opacity(0.9), in: Capsule())
+        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.65)).textCase(.uppercase)
+            .padding(.horizontal, 12)
+            .frame(height: (height * 0.35).rounded())
             .allowsHitTesting(false)
     }
 }

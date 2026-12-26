@@ -1485,7 +1485,11 @@ struct PhotoEditorView: View {
                 .controlSize(.small)
                 .disabled(targetRecipe[keyPath: control.keyPath] == control.neutral)
             }
-            FocusRing(enabled: control != .strength || targetRecipe.look != nil, nearLabel: "", farLabel: "", height: 34,
+            FocusRing(enabled: control != .strength || targetRecipe.look != nil, nearLabel: "", farLabel: "", height: 58,
+                      label: { k in
+                          SettingDetents.mark(targetRecipe[keyPath: control.keyPath], k, step: control.step, range: control.range)
+                              .map { control.text($0) }
+                      },
                       onEnd: { dragging = false }, onStep: { nudge($0) },
                       room: { SettingDetents.room(targetRecipe[keyPath: control.keyPath], step: control.step, range: control.range) })
             .id("\(control.rawValue)-\(layerID?.uuidString ?? "global")")
@@ -2143,7 +2147,10 @@ struct PhotoEditorView: View {
                 .controlSize(.small)
                 .disabled(targetRecipe.mix?.isNeutral ?? true)
             }
-            FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 34,
+            FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 58,
+                      label: { k in
+                          SettingDetents.mark(mixValue, k, step: 1, range: -100...100).map { $0 == 0 ? "0" : String(format: "%+.0f", $0) }
+                      },
                       onEnd: { dragging = false }, onStep: { nudgeMix($0) },
                       room: { SettingDetents.room(mixValue, step: 1, range: -100...100) })
             .id("\(band.rawValue)-\(part.rawValue)-\(mono)-\(layerID?.uuidString ?? "global")")

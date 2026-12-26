@@ -476,7 +476,9 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Live View"].tap()
         let demo = app.buttons["Try the demo camera"]
         XCTAssertTrue(demo.waitForExistence(timeout: 10), "discovery screen offers the demo camera")
-        XCTAssertTrue(app.staticTexts["Camera discovery"].exists)
+        XCTAssertTrue(app.staticTexts["My cameras"].exists)
+        XCTAssertTrue(app.staticTexts["New on this network"].exists)
+        XCTAssertTrue(app.staticTexts["Online"].firstMatch.waitForExistence(timeout: 5), "a camera that answers shows it before it is connected")
         demo.tap()
         XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10), "console shows the shutter")
         XCTAssertTrue(app.descendants(matching: .any)["Focus ring"].exists, "focus ring is the default dial")

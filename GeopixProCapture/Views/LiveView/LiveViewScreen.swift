@@ -14,11 +14,13 @@ struct Viewfinder: View {
     var minimal = false
     /// Fill the whole screen: a 3:2 picture loses a strip at the top and bottom, but there are no bars.
     var cover = false
+    /// Console: only the focus frame on the picture; LiveCard shows the values below it.
+    var clean = false
 
     /// Width over height of the picture, so that all of it shows, as on the camera's screen. nil = all
     /// the room (offline message).
-    private var shape: CGFloat? {
-        if camera.isOffline || cover { return nil }
+    static func shape(of camera: CameraModel) -> CGFloat? {
+        if camera.isOffline { return nil }
         if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
         return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
     }
@@ -73,7 +75,7 @@ struct Viewfinder: View {
                         .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
                         .animation(.snappy, value: camera.focusPoint)
                         .allowsHitTesting(false)
-                    if minimal { minimalOverlays } else { overlays }
+                    if clean { movieSwitch } else if minimal { minimalOverlays } else { overlays }
                 }
                 LinkBanner()
                     .padding(.top, minimal ? 40 : 10)
@@ -88,7 +90,7 @@ struct Viewfinder: View {
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(.horizontal, 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, minimal ? 70 : 44)
+                        .padding(.bottom, minimal ? 70 : (clean ? 10 : 44))
                         .allowsHitTesting(false)
                         .task(id: hint) {
                             try? await Task.sleep(for: .seconds(4))
@@ -98,7 +100,7 @@ struct Viewfinder: View {
                 if camera.loupe && camera.magnification == 1 && !camera.isOffline {
                     LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
-                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : 92)
+                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : (clean ? 66 : 92))
                         .allowsHitTesting(false)
                 }
             }
@@ -120,11 +122,11 @@ struct Viewfinder: View {
                 }
             )
         }
-        .modifier(FrameShape(ratio: fill ? shape : 3 / 2))
-        .clipShape(RoundedRectangle(cornerRadius: minimal ? 0 : 16, style: .continuous))
+        .modifier(FrameShape(ratio: fill ? (cover ? nil : Self.shape(of: camera)) : 3 / 2))
+        .clipShape(RoundedRectangle(cornerRadius: minimal || clean ? 0 : 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.orange, lineWidth: badge == nil ? 0 : 3)
+                .strokeBorder(Color.orange, lineWidth: badge == nil || clean ? 0 : 3)
                 .allowsHitTesting(false)
         }
         .animation(.snappy, value: badge)
@@ -133,6 +135,20 @@ struct Viewfinder: View {
         .accessibilityElement(children: camera.isOffline ? .contain : .ignore)
         .accessibilityLabel(camera.isOffline ? "Camera offline" : "Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
         .frame(maxWidth: fill ? .infinity : nil, maxHeight: fill ? .infinity : nil)
+    }
+
+    @ViewBuilder
+    private var movieSwitch: some View {
+        if camera.captureMode == .video, camera.cameraInMovieMode == false {
+            Label("Set the camera's Photo/Movie switch to Movie", systemImage: "video.slash")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(.black)
+                .background(Color.yellow, in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 10)
+                .allowsHitTesting(false)
+        }
     }
 
     /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.

@@ -1,24 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Live Control in Video: the look on the phone's picture, and what the camera records. The two are
-// labelled apart, because only the second one changes the file.
-
-private struct RowCaption: View {
-    let title: String
-    let note: String
-
-    var body: some View {
-        HStack {
-            Text(title).fontWeight(.bold)
-            Spacer(minLength: 8)
-            Text(note).foregroundStyle(.secondary)
-        }
-        .font(.caption2)
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
-    }
-}
+// Live Control in Video: the look on the phone's picture (not recorded), and what the camera records.
 
 /// LOG switch, the looks as small pictures of the scene, and + for a .cube file.
 struct LUTStrip: View {
@@ -34,41 +17,38 @@ struct LUTStrip: View {
 
     var body: some View {
         let lut = camera.lut
-        VStack(spacing: 3) {
-            RowCaption(title: "LUT preview", note: "this screen only, not recorded")
-            HStack(spacing: 6) {
-                Button { lut.log.toggle() } label: {
-                    item("S-Log3", selected: false) {
-                        Text("LOG").font(.caption.weight(.heavy))
-                            .foregroundStyle(lut.log ? Color.black : Color.white)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(lut.log ? Color.orange : Color(white: 0.2))
-                    }
+        HStack(spacing: 6) {
+            Button { lut.log.toggle() } label: {
+                item(selected: false) {
+                    Text("LOG").font(.caption.weight(.heavy))
+                        .foregroundStyle(lut.log ? Color.black : Color.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(lut.log ? Color.orange : Color(white: 0.2))
                 }
-                .frame(width: 50)
-                .accessibilityLabel("S-Log3 to Rec.709")
-                .accessibilityValue(lut.log ? "On" : "Off")
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        lookButton(nil)
-                        ForEach(looks, id: \.self) { lookButton($0) }
-                    }
-                    .padding(.horizontal, 2)
-                }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                Button { importing = true } label: {
-                    item(".cube", selected: false) {
-                        Image(systemName: "plus").font(.headline)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(.tertiarySystemFill))
-                    }
-                }
-                .frame(width: 44)
-                .accessibilityLabel("Import a .cube LUT")
             }
-            .buttonStyle(.plain)
+            .frame(width: 50)
+            .accessibilityLabel("S-Log3 to Rec.709")
+            .accessibilityValue(lut.log ? "On" : "Off")
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    lookButton(nil)
+                    ForEach(looks, id: \.self) { lookButton($0) }
+                }
+                .padding(.horizontal, 2)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            Button { importing = true } label: {
+                item(selected: false) {
+                    Image(systemName: "plus").font(.headline)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(.tertiarySystemFill))
+                }
+            }
+            .frame(width: 44)
+            .accessibilityLabel("Import a .cube LUT")
         }
+        .buttonStyle(.plain)
         .fixedSize(horizontal: false, vertical: true)
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.cubeTypes) { result in
             guard case .success(let url) = result else { return }
@@ -87,7 +67,7 @@ struct LUTStrip: View {
         let name = id.map { LiveLUT.shortName($0) } ?? "None"
         let selected = camera.lut.look == id
         return Button { camera.lut.choose(id) } label: {
-            item(name, selected: selected) {
+            item(selected: selected) {
                 if let thumb = camera.lut.thumbs[id ?? ""] {
                     Color.clear.overlay { Image(uiImage: thumb).resizable().scaledToFill() }
                 } else {
@@ -100,17 +80,13 @@ struct LUTStrip: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func item<Picture: View>(_ name: String, selected: Bool, @ViewBuilder picture: () -> Picture) -> some View {
-        VStack(spacing: 2) {
-            picture()
-                .frame(height: 38)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5))
-            Text(name).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-        }
-        .contentShape(Rectangle())
+    private func item<Picture: View>(selected: Bool, @ViewBuilder picture: () -> Picture) -> some View {
+        picture()
+            .frame(height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2.5))
+            .contentShape(Rectangle())
     }
 
     private func add(_ url: URL) async {
@@ -134,8 +110,7 @@ struct MovieRow: View {
     @Binding var dial: DialTarget
 
     var body: some View {
-        VStack(spacing: 3) {
-            RowCaption(title: "Camera records", note: "changes the file on the card")
+        Group {
             if camera.movieValues.isEmpty {
                 // Canon reports one read-only line.
                 Text(camera.movieFormat ?? "--")
