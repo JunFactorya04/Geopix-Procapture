@@ -22,7 +22,8 @@ extension CreateEngine {
         for (index,src) in files.enumerated() {
             try Task.checkCancellation()
             let plane=dir.appendingPathComponent("plane-\(index)")
-            try autoreleasepool {
+            // A function of its own, with typed steps: Xcode 26.3 gives up on it as a closure.
+            func frame() throws {
                 var pose=AstroPose()
                 if index>0 {
                     let measured=try read(src,limit:1920,match:size).starField(horizon)
@@ -40,7 +41,8 @@ extension CreateEngine {
                 }
                 if index==0 {
                     width=Int(e.width); height=Int(e.height)
-                    let need=Int64(width*height*(8*(files.count+1)+10))+350_000_000
+                    let perPixel:Int=8*(files.count+1)+10
+                    let need:Int64=Int64(width*height*perPixel)+350_000_000
                     let attrs=try fm.attributesOfFileSystem(forPath:dir.path)
                     if let free=attrs[.systemFreeSize] as? NSNumber, free.int64Value<need {
                         throw CreateIssue("Free at least \(ByteCountFormatter.string(fromByteCount:need,countStyle:.file)) for this stack.")
@@ -48,22 +50,28 @@ extension CreateEngine {
                 }
                 guard Int(e.width)==width,Int(e.height)==height else { throw CreateIssue("Image dimensions differ.") }
                 let base=source.transformed(by:.init(translationX:-e.minX,y:-e.minY))
-                let w=CGFloat(width),h=CGFloat(height),sx=w/size.width,sy=h/size.height
+                let w=CGFloat(width),h=CGFloat(height)
+                let sx:CGFloat=w/size.width,sy:CGFloat=h/size.height
                 let rect=CGRect(x:0,y:0,width:w,height:h)
                 var image=base
                 if index>0 {
                     // Pixel centres are top-down. Core Image coordinates are bottom-up.
-                    let dx=pose.t.x+0.5*(1-pose.c+pose.s)
-                    let dy=pose.t.y+0.5*(1-pose.c-pose.s)
-                    let t=CGAffineTransform(a:pose.c,b:-pose.s*sy/sx,c:pose.s*sx/sy,d:pose.c,
-                                            tx:sx*(dx-pose.s*size.height),ty:h*(1-pose.c)-sy*dy)
+                    let dx:Double=pose.t.x+0.5*(1-pose.c+pose.s)
+                    let dy:Double=pose.t.y+0.5*(1-pose.c-pose.s)
+                    let c=CGFloat(pose.c),sn=CGFloat(pose.s)
+                    let b:CGFloat = -sn*sy/sx
+                    let c2:CGFloat=sn*sx/sy
+                    let tx:CGFloat=sx*(CGFloat(dx)-sn*size.height)
+                    let ty:CGFloat=h*(1-c)-sy*CGFloat(dy)
+                    let t=CGAffineTransform(a:c,b:b,c:c2,d:c,tx:tx,ty:ty)
                     let clear=CIImage(color:CIColor.clear).cropped(to:rect)
                     let aligned=base.transformed(by:t).composited(over:clear).cropped(to:rect)
                     image=aligned
                     if horizon<1 {
-                        let line=h*(1-horizon)
+                        let line:CGFloat=h*CGFloat(1-horizon)
+                        let upper:CGFloat=line+max(1,h*0.012)
                         let gradient=CIFilter(name:"CILinearGradient",parameters:[
-                            "inputPoint0":CIVector(x:0,y:line),"inputPoint1":CIVector(x:0,y:line+max(1,h*0.012)),
+                            "inputPoint0":CIVector(x:0,y:line),"inputPoint1":CIVector(x:0,y:upper),
                             "inputColor0":CIColor.black,"inputColor1":CIColor.white])
                         guard let mask=gradient?.outputImage else { throw EditError.export }
                         image=aligned.applyingFilter("CIBlendWithMask",parameters:[
@@ -85,6 +93,7 @@ extension CreateEngine {
                     try fh.write(contentsOf:bytes)
                 }
             }
+            try autoreleasepool(invoking:frame)
             planes.append(plane)
             await progress(0.58*Double(index+1)/Double(files.count))
         }

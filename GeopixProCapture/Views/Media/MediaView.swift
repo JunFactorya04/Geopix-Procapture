@@ -58,41 +58,60 @@ struct MediaView: View {
         return out
     }
 
+    @ViewBuilder private var openPage: some View {
+        switch page {
+        case .library: grid
+        case .create: creation
+        case .photo: editor(.photo, $editingPhoto).id(Page.photo)
+        case .video: editor(.video, $editingClip).id(Page.video)
+        }
+    }
+
+    /// Library and Create keep the tab bar and stay upright; the two editors get its room and turn with the phone.
+    private var isEditor: Bool { page == .photo || page == .video }
+
+    private var titled: some View {
+        openPage
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Media")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
+            .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
+    }
+
+    @ViewBuilder private var pickerBar: some View {
+        if !isEditor {
+            pagePicker
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.bar)
+        }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        if isEditor {
+            ToolbarItem(placement: .principal) { pagePicker.frame(maxWidth: 285) }
+        }
+        if page == .library { libraryTools } else { backTool }
+    }
+
     /// Media pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
     private var pages: some View {
-        SwiftUI.Group {
-            switch page {
-            case .library: grid
-            case .create: creation
-            case .photo: editor(.photo, $editingPhoto).id(Page.photo)
-            case .video: editor(.video, $editingClip).id(Page.video)
-            }
-        }
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle("Media")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
-        .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if page == .library || page == .create { pagePicker.padding(.horizontal, 12).padding(.vertical, 6).background(.bar) }
-        }
-        .toolbar {
-            if page == .photo || page == .video {
-                ToolbarItem(placement: .principal) { pagePicker.frame(maxWidth: 285) }
-            }
-            if page == .library { libraryTools } else { backTool }
-        }
-        .toolbar(page == .library || page == .create ? .automatic : .hidden, for: .tabBar)
-        .onChange(of: page, initial: true) { _, page in turn(page == .photo || page == .video) }
-        .onDisappear { turn(false) }
+        let bar: Visibility = isEditor ? .hidden : .automatic
+        return titled
+            .safeAreaInset(edge: .top, spacing: 0) { pickerBar }
+            .toolbar { tools }
+            .toolbar(bar, for: .tabBar)
+            .onChange(of: page, initial: true) { turn(isEditor) }
+            .onDisappear { turn(false) }
     }
 
     private var pagePicker: some View {
-            Picker("Media page", selection: $page) {
-                ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .disabled(selecting)
+        Picker("Media page", selection: $page) {
+            ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .disabled(selecting)
     }
 
     private var creation: some View {
