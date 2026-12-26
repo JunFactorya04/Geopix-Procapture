@@ -1,0 +1,17 @@
+== test_card_core
+PASS PTP: two stores, 600 files, busy retry, excluded virtual handles, properties, bad array, thumbnail, original, short file, denied
+PASS Sony card: same file after a dropped link, 0x9211 when 0x101B is refused
+PASS Sony V3: upstream Go fixture, 100 items, RAW/JPEG, video, dummy, marks, dedup, 64-bit cursor, preview types, chunks, session
+PASS Sony newest first: 1,000 shots in order, none missing or twice, dates per shot and per day
+PASS Sony V3: missing ops, busy without retry, absent/empty slot, stalled cursor, all truncated single-record responses
+PASS Canon CCAPI: stores, folders, pages, protection, types
+PASS Canon V3: mixed sort support across two folders
+PASS Canon V3: alternate count query, reverse paging, origin, lastmodifieddate, protect
+PASS USB containers: valid in both orders, missing response rejected
+PASS chunks: interruption, byte resume, mismatch restart
+== test_card_import
+PASS Media: 4K copies for a video, one per shot, not fetched twice
+PASS Media: import goes on after a dropped link, gives up once when it stays away
+PASS Media: duplicate names across slots, reject short original, pending retry, RAW/JPEG grouping, skip imported files
+== test_usb_reader
+PASS USB catalog: two slots, identical filenames, session conflict, thumbnail, block read, whole file, fallback, removal and close
