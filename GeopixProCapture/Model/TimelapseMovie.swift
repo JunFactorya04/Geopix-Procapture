@@ -1,6 +1,5 @@
 import SwiftUI
 import ImageIO
-import os
 import AVFoundation
 import CoreImage
 
@@ -31,13 +30,17 @@ final class TimelapseMovie {
     struct Order: Identifiable {
         let id = UUID()
         let source: Source
+        var result = Result.video
     }
 
     enum Shape: String, CaseIterable { case wide = "16:9", photo = "3:2", tall = "9:16" }
     enum Size: String, CaseIterable { case uhd = "4K", hd = "1080p" }
 
     /// What the photos are made into.
-    enum Result: String, CaseIterable { case video = "Video", starTrail = "Star Trail" }
+    enum Result: String, CaseIterable { case video = "Video", milkyWay = "Milky Way", starTrail = "Star Trail" }
+
+    /// What a photo of the stars is saved as. The video shows the trails grow.
+    enum Format: String, CaseIterable { case jpeg = "JPEG", tiff = "TIFF", video = "Video" }
 
     enum State: Equatable {
         case reading(Double)
@@ -68,6 +71,8 @@ final class TimelapseMovie {
     private(set) var useRaw = false
     var result = Result.video { didSet { if result != oldValue, state == .saved || isError { state = .ready } } }
     var trail = StarTrail.Style.line { didSet { if trail != oldValue, state == .saved || isError { state = .ready } } }
+    var format = Format.jpeg { didSet { if format != oldValue, state == .saved || isError { state = .ready } } }
+    let milkyWay = MilkyWayMaker()
     private var camera: String {
         switch source {
         case .log(let session): return session.info.camera
@@ -276,23 +281,55 @@ final class TimelapseMovie {
         let stop = CancelFlag()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                let night = night(frames)
-                let files = night.map { (url: small ? $0.proxy : $0.url, raw: !small && $0.raw) }
-                guard let first = night.first else { throw StarTrail.Problem.tooFew }
-                var side = Double(pixels ?? (first.raw ? 6000 : 20000))
-                // About 32 bytes a pixel at the most, in half of what the iPhone still gives. The simulator says 0.
-                let room = Double(os_proc_available_memory()) / 2 / 32
-                if room > 0 {
-                    let long = max(first.facts.width, first.facts.height, 3), short = max(min(first.facts.width, first.facts.height), 2)
-                    side = min(side, (room * long / short).squareRoot())
-                }
-                let limit = Int(side)
-                let made = try StarTrail.make(count: night.count, style: style, gap: gap(night), load: { i in
-                    autoreleasepool { Bitmap.read(files[i].url, raw: files[i].raw, maxPixels: limit) }
-                }, cancelled: { stop.isOn }, progress: progress)
-                guard let made else { throw CancellationError() }
+                guard let made = try stars(frames, style, pixels, small: small, stop, progress) else { throw CancellationError() }
                 guard let image = made.image.cgImage() else { throw EditError.export }
                 return image
+            }.value
+        } onCancel: { stop.set() }
+    }
+
+    nonisolated private static func stars(_ frames: [Frame], _ style: StarTrail.Style, _ pixels: Int?, small: Bool, _ stop: CancelFlag,
+                                          _ progress: @escaping @Sendable (Double) -> Void,
+                                          each: ((Bitmap) throws -> Void)? = nil) throws -> (image: Bitmap, drift: SkyDrift?)? {
+        let night = night(frames)
+        let files = night.map { (url: small ? $0.proxy : $0.url, raw: !small && $0.raw) }
+        guard let first = night.first else { throw StarTrail.Problem.tooFew }
+        let limit = min(pixels ?? .max, first.longest(bytesPerPixel: 32))
+        let load: @Sendable (Int) -> Bitmap? = { i in
+            autoreleasepool { Bitmap.read(files[i].url, raw: files[i].raw, maxPixels: limit) }
+        }
+        return try StarTrail.make(count: night.count, style: style, gap: gap(night), load: load, each: each, cancelled: { stop.isOn }, progress: progress)
+    }
+
+    /// The trails growing photo by photo. Gives the size of the video.
+    nonisolated static func trailVideo(_ frames: [Frame], style: StarTrail.Style, pixels: Int, fps: Int, to url: URL,
+                                       progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> CGSize {
+        let stop = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                var movie: CreateMovie?, size = CGSize.zero, count = 0
+                do {
+                    let made = try stars(frames, style, pixels, small: false, stop, progress) { picture in
+                        guard let image = picture.cgImage() else { throw EditError.export }
+                        if movie == nil {
+                            // The video format takes even sizes only.
+                            size = CGSize(width: picture.width / 2 * 2, height: picture.height / 2 * 2)
+                            movie = try CreateMovie(url, size, fps)
+                        }
+                        guard let movie else { return }
+                        try movie.wait()
+                        let frame = CIImage(cgImage: image).cropped(to: CGRect(origin: .zero, size: size))
+                        try autoreleasepool { try movie.push(frame, index: count) }
+                        count += 1
+                    }
+                    guard made != nil, let movie else { throw CancellationError() }
+                    try await movie.finish(count)
+                    return size
+                } catch {
+                    movie?.cancel()
+                    try? FileManager.default.removeItem(at: url)
+                    throw error
+                }
             }.value
         } onCancel: { stop.set() }
     }
@@ -303,7 +340,7 @@ final class TimelapseMovie {
     }
 
     /// Writes the photo into iPhone Photos and into Media, where it can be edited.
-    func saveTrail(into library: MediaLibrary) {
+    func savePhoto(into library: MediaLibrary) {
         guard !isExporting, frames.count > 1 else { return }
         let needsOriginals: TimelapseSession? = if size == .uhd, case .log(let session) = source { session } else { nil }
         state = needsOriginals == nil ? .exporting(0) : .copying(0, 0)
@@ -316,15 +353,27 @@ final class TimelapseMovie {
                     frames = try await self.originals(of: needsOriginals)
                     self.state = .exporting(0)
                 }
-                let start = Date(), image = try await Self.starTrail(frames, style: self.trail, pixels: nil) { part in
-                    Task { @MainActor [weak self] in self?.report(part) }
+                let start = Date(), stars = self.result == .starTrail
+                let tell: @Sendable (Double) -> Void = { part in Task { @MainActor [weak self] in self?.report(part) } }
+                let format = stars || self.format != .video ? self.format : .jpeg, film = format == .video
+                let name = Self.fileName(stars ? "STARTRAIL" : "MILKYWAY", film ? "MOV" : format == .tiff ? "TIF" : "JPG")
+                let url = try MediaLibrary.exportFile(name)
+                let size: CGSize
+                if film {
+                    size = try await Self.trailVideo(frames, style: self.trail, pixels: self.size == .uhd ? 3840 : 1920, fps: self.fps, to: url, progress: tell)
+                } else {
+                    let image = stars ? try await Self.starTrail(frames, style: self.trail, pixels: nil, progress: tell)
+                        : try await MilkyWayMaker.make(frames, self.milkyWay.order, deep: format == .tiff, progress: tell)
+                    size = CGSize(width: image.width, height: image.height)
+                    let facts = frames.last?.facts
+                    try await Task.detached(priority: .userInitiated) { try Self.write(image, facts: facts, to: url) }.value
                 }
-                CameraLog.add("Star Trail: \(Self.night(frames).count) photos, \(image.width) x \(image.height), \(Int(Date().timeIntervalSince(start))) s, \(Self.peakMemory()) MB at most")
-                let url = try MediaLibrary.exportFile(Self.fileName("STARTRAIL", "JPG")), facts = frames.last?.facts
-                try await Task.detached(priority: .userInitiated) { try Self.write(image, facts: facts, to: url) }.value
+                let photos = stars ? Self.night(frames).count : MilkyWayMaker.pick(frames, count: self.milkyWay.count).count
+                let seconds = Int(Date().timeIntervalSince(start)), pixels = "\(Int(size.width)) x \(Int(size.height))"
+                CameraLog.add("\(self.result.rawValue) \(format.rawValue): \(photos) photos, \(pixels), \(seconds) s, \(Self.peakMemory()) MB at most")
                 try Task.checkCancellation()
-                try await library.add(data: Data(contentsOf: url), name: url.lastPathComponent, camera: self.camera, source: .edited)
-                try await MediaLibrary.addToPhotos(url, video: false)
+                try await self.keep(url, in: library)
+                try await MediaLibrary.addToPhotos(url, video: film)
                 self.state = .saved
             } catch is CancellationError {
                 self.state = .ready
@@ -335,8 +384,17 @@ final class TimelapseMovie {
         }
     }
 
+    /// A copy for Media: the library takes the file it is given.
+    private func keep(_ url: URL, in library: MediaLibrary) async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try await Task.detached { try FileManager.default.copyItem(at: url, to: copy) }.value
+        _ = try await library.add(fileAt: copy, name: url.lastPathComponent, camera: camera, source: .edited)
+    }
+
     nonisolated private static func write(_ image: CGImage, facts: PhotoFacts?, to url: URL) throws {
-        guard let out = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else { throw EditError.export }
+        let kind = url.pathExtension == "TIF" ? "public.tiff" : "public.jpeg"
+        guard let out = CGImageDestinationCreateWithURL(url as CFURL, kind as CFString, 1, nil) else { throw EditError.export }
         var info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95,
                                      kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: "Geopix"]]
         if let facts, !facts.taken.isEmpty {

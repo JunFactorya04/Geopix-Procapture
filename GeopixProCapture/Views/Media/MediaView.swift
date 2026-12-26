@@ -395,7 +395,7 @@ struct MediaView: View {
                         .buttonStyle(.bordered)
                         .background(.regularMaterial, in: Capsule())
                 }
-                Button { movie = .init(source: .shots(selectedShots.filter { !$0.isVideo })) } label: { Label("Make video · \(photos)", systemImage: "film.stack") }
+                Button { movie = .init(source: .shots(selectedShots.filter { !$0.isVideo })) } label: { Label("Create · \(photos)", systemImage: "film.stack") }
                     .buttonStyle(.borderedProminent)
             }
             .buttonBorderShape(.capsule)

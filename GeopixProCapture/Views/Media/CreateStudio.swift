@@ -13,7 +13,8 @@ struct CreateStudio: View {
         _options = State(initialValue:initial)
         let available = Set(MediaLibrary.shared.shots.map(\.id))
         let use = (ids ?? []).filter { available.contains($0) }
-        _selected = State(initialValue:Set(mode == .milky ? Array(use.suffix(12)) : use))
+        // The Milky Way page takes the photos around the middle of the night by itself.
+        _selected = State(initialValue:Set(use))
     }
     private let library = MediaLibrary.shared
     @Environment(\.dismiss) private var dismiss
@@ -40,7 +41,7 @@ struct CreateStudio: View {
     }
     private var chosen: [MediaShot] { photos.filter { selected.contains($0.id) } }
     private var busy: Bool { saving || job != nil }
-    private var valid: Bool { selected.count >= 2 && (mode != .pano || selected.count <= 12) }
+    private var valid: Bool { selected.count >= mode.fewest && (mode != .pano || selected.count <= 12) }
     var body: some View {
         NavigationStack {
             VStack(spacing:0) {
@@ -57,8 +58,8 @@ struct CreateStudio: View {
                 ToolbarItem(placement:.confirmationAction) {
                     if picking {
                         Button("Next (\(selected.count))") {
-                            if mode == .lapse {
-                                timeOrder = .init(source:.shots(chosen))
+                            if let result = mode.result {
+                                timeOrder = .init(source:.shots(chosen),result:result)
                                 return
                             }
                             if chosen.allSatisfy({ $0.hasRaw }) && !chosen.allSatisfy({ $0.hasJPEG }) { options.raw = true }
@@ -69,7 +70,7 @@ struct CreateStudio: View {
                     }
                 }
             }
-            .fullScreenCover(item:$timeOrder) { TimelapseMovieView(source:$0.source,startRaw:options.raw) }
+            .fullScreenCover(item:$timeOrder) { TimelapseMovieView(source:$0.source,startRaw:options.raw,start:$0.result) }
             .sheet(isPresented:$importing) { MediaImportSheet() }
             .onChange(of:options) { _,_ in clear() }
             .interactiveDismissDisabled(busy)
@@ -82,7 +83,6 @@ struct CreateStudio: View {
             VStack(alignment:.leading,spacing:12) {
                 if let sessionIDs {
                     Text("Timelapse · \(photos.count) of \(sessionIDs.count) available").font(.headline)
-                    if mode == .milky { Text("Last 12 selected by default. Choose a short stretch of night with steady exposure.").font(.footnote) }
                 }
                 Text(mode.help).font(.subheadline).foregroundStyle(.secondary)
                 HStack {
@@ -94,7 +94,7 @@ struct CreateStudio: View {
                     }
                     Button("Clear") { selected.removeAll() }.disabled(selected.isEmpty)
                 }.buttonStyle(.bordered)
-                Text(mode == .pano ? "Choose 2–12 photos" : "Choose at least 2 photos").font(.caption)
+                Text(mode == .pano ? "2–12 photos" : "\(mode.fewest) photos or more").font(.caption)
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:92),spacing:4)],spacing:4) {
                     ForEach(photos) { shot in
                         Button {
@@ -120,7 +120,6 @@ struct CreateStudio: View {
                 }
                 .frame(height:245).clipped().clipShape(RoundedRectangle(cornerRadius:14))
                 if result != nil { Text(isPreview ? "Preview only" : "Export ready").font(.caption.bold()) }
-                Text(mode.help).font(.footnote).foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:12) {
                     Picker("Source",selection:$options.raw) {
                         Text("JPEG / HEIF").tag(false)

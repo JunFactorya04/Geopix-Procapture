@@ -10,11 +10,17 @@ enum CreateMode: String, Identifiable, CaseIterable, Sendable {
     var icon: String { switch self { case .lapse: return "timelapse"; case .milky: return "sparkles"; case .pano: return "pano"; case .trails: return "moon.stars" } }
     var help: String {
         switch self {
-        case .lapse: return "Select a sequence for the timelapse editor. Pick the first and last shots, then tap Range."
-        case .milky: return "Use a short fixed-tripod sequence with at least four common stars. Standard corrects translation. Precision also corrects rotation. The sky area starts at the top."
-        case .pano: return "One level row from left to right. Match exposure and focus. For distant subjects with little distortion. Check seams before saving."
-        case .trails: return "Keep the camera fixed. The sky area starts at the top. Each photo adds one video frame. Bright lights above the horizon may leave trails."
+        case .lapse: return "Pick the first and last photo, then Range."
+        case .milky, .trails: return "Same view, camera on a tripod."
+        case .pano: return "One level row, left to right, same exposure."
         }
+    }
+    /// The page these are made on. nil = the panorama, made here.
+    var result: TimelapseMovie.Result? {
+        switch self { case .lapse: return .video; case .milky: return .milkyWay; case .trails: return .starTrail; case .pano: return nil }
+    }
+    var fewest: Int {
+        switch self { case .lapse, .pano: return 2; case .milky: return MilkyWay.fewest; case .trails: return StarTrail.fewest }
     }
 }
 struct CreateSettings: Equatable, Sendable {
@@ -175,7 +181,7 @@ enum CreateEngine {
     }
 }
 
-private final class CreateMovie {
+final class CreateMovie {
     let writer: AVAssetWriter
     let input: AVAssetWriterInput
     let adapter: AVAssetWriterInputPixelBufferAdaptor
@@ -201,6 +207,14 @@ private final class CreateMovie {
         while !input.isReadyForMoreMediaData {
             guard writer.status == .writing, Date()<until else { throw writer.error ?? EditError.export }
             try await Task.sleep(for:.milliseconds(8))
+        }
+    }
+    /// As `ready`, for work that is not asynchronous.
+    func wait() throws {
+        let until = Date().addingTimeInterval(30)
+        while !input.isReadyForMoreMediaData {
+            guard writer.status == .writing, Date() < until else { throw writer.error ?? EditError.export }
+            Thread.sleep(forTimeInterval: 0.005)
         }
     }
     func push(_ frame: CIImage,index: Int) throws {

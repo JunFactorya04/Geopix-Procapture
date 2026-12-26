@@ -142,9 +142,34 @@ final class DemoUITests: XCTestCase {
         shot.name = "star-trail"
         shot.lifetime = .keepAlways
         add(shot)
+        // The demo's sky has no stars: the page says so.
+        choose(app.segmentedControls.buttons["Milky Way"])
+        XCTAssertTrue(app.staticTexts["Too few stars to line the photos up."].waitForExistence(timeout: 120))
+        XCTAssertTrue(app.buttons["Denoise 40"].isHittable, "on one screen")
+        XCTAssertFalse(app.buttons["Save photo"].isEnabled)
         // The Media page behind has a "Video" of its own.
         choose(app.segmentedControls.containing(.button, identifier: "Star Trail").buttons["Video"].firstMatch)
         XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
+    }
+
+    /// Media › Create: the Milky Way and the star trails open on the page of the timelapse, not on a second one.
+    func testCreateOpensTheMilkyWayPage() {
+        app.tabBars.buttons["Media"].tap()
+        let page = app.segmentedControls.buttons["Create"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Create page")
+        choose(page)
+        let stack = app.buttons["Milky Way Stack"]
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        stack.tap()
+        let all = app.buttons["Select all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next ('")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Milky Way"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Save as JPEG"].waitForExistence(timeout: 30))
+        choose(app.segmentedControls.buttons["Star Trail"])
+        XCTAssertTrue(app.buttons["Style Line"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save photo"].isHittable, "on one screen")
     }
 
     /// Two picked photos: everything between them can be added, and the run becomes a video.
@@ -158,7 +183,7 @@ final class DemoUITests: XCTestCase {
         let fill = app.buttons["Select all 4"]
         XCTAssertTrue(fill.waitForExistence(timeout: 5))
         fill.tap()
-        let make = app.buttons["Make video · 4"]
+        let make = app.buttons["Create · 4"]
         XCTAssertTrue(make.waitForExistence(timeout: 5))
         make.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 0.2 s video'")).firstMatch.waitForExistence(timeout: 30))

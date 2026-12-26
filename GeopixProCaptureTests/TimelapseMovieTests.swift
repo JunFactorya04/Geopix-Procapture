@@ -87,6 +87,23 @@ final class TimelapseMovieTests: XCTestCase {
             _ = try await TimelapseMovie.starTrail(Array(frames.prefix(3)), style: .line, pixels: 300)
             XCTFail("three photos are too few")
         } catch { XCTAssertTrue(error is StarTrail.Problem) }
+        let url = folder.appendingPathComponent("trail.mov")
+        let size = try await TimelapseMovie.trailVideo(frames, style: .comet, pixels: 301, fps: 6, to: url)
+        XCTAssertEqual(size, CGSize(width: 300, height: 200))
+        let asset = AVURLAsset(url: url), seconds = try await asset.load(.duration).seconds
+        XCTAssertEqual(seconds, 1, accuracy: 0.05, "one picture a photo")
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(tracks.count, 1)
+    }
+
+    func testSixteenBitsForATIFF() throws {
+        let picture = MilkyWay.Picture(width: 2, height: 1)
+        for (i, value) in [0, 256, 65280, 300, 32768, 1].enumerated() { picture.data[i] = UInt16(value) }
+        let image = try XCTUnwrap(picture.deep())
+        XCTAssertEqual(image.bitsPerComponent, 16)
+        let bytes = try XCTUnwrap(image.dataProvider?.data as Data?)
+        let values = bytes.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+        XCTAssertEqual(values, [0, 257, 65535, 301, 32896, 1])
     }
 
     // MARK: Files
