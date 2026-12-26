@@ -66,6 +66,8 @@ final class AutoRamp {
         var stars: Bool
         /// The app was closed while the box waited for it; the exposure to put back.
         var paused: ExposureRamp.Exposure?
+        /// The person's own f-number.
+        var aperture: Double? = nil
 
         static let longest: TimeInterval = 6 * 3600
     }
@@ -102,10 +104,17 @@ final class AutoRamp {
         didSet { UserDefaults.standard.set(maxISO, forKey: "ramp.maxISO") }
     }
 
-    /// The person's shutter time stays as it is: only the ISO follows the light.
+    /// What stays as the person set it: the shutter, and then the ISO follows the light and the aperture only
+    /// where the ISO ends; or else the aperture, and then the shutter and the ISO follow.
     var holdsShutter = UserDefaults.standard.bool(forKey: "ramp.holdsShutter") {
         didSet { UserDefaults.standard.set(holdsShutter, forKey: "ramp.holdsShutter") }
     }
+
+    /// The f-number the person set, and the last ones the ramp set: any other was turned by hand.
+    @ObservationIgnored private var ownAperture: Double?
+    @ObservationIgnored private var turnedTo: [Double] = []
+    /// Closed further, the photos get soft.
+    static let smallestAperture = 16.0
 
     /// Max ISO, or the one the person started with when that is higher (Milky Way starts at 6400).
     private(set) var startISO = 0.0
@@ -162,6 +171,8 @@ final class AutoRamp {
         shoot = nil
         lastLive = nil
         startISO = 0
+        ownAperture = resume?.aperture
+        turnedTo = resume?.aperture == nil ? [] : [CameraRecipe.fNumber(model.value(.aperture)) ?? 0]
         sequence = stars
         self.bulb = bulb
         self.place = place
@@ -172,7 +183,7 @@ final class AutoRamp {
         // The Milky Way needs what its own preset has.
         if stars != nil {
             if maxISO < 6400 { maxISO = 6400 }
-            // From daylight to the stars is far more than the ISO alone can follow.
+            // From daylight to the stars is far more than the ISO can follow.
             holdsShutter = false
         }
         breaksLeft = 3
@@ -247,16 +258,17 @@ final class AutoRamp {
                               isos: camera.options(.iso).compactMap { Double($0) }.sorted(), tuning: ramp.tuning)
         }
         guard let started = shoot?.started else { return }
+        let opening = exposure.opening.flatMap { abs($0) > 0.05 ? $0 : nil }
         shoot?.samples.append(.init(t: Date().timeIntervalSince(started), level: reading.level, clipped: reading.clipped,
                                     shutter: exposure.shutter, iso: exposure.iso, live: live, ev: ramp.offset,
-                                    held: kind == .timelapse && holdsShutter ? true : nil))
+                                    held: kind == .timelapse && holdsShutter ? true : nil, opening: opening))
         if let shoot, shoot.samples.count % 50 == 0 { book.keep(shoot) }
     }
 
     private func remember(paused: ExposureRamp.Exposure? = nil) {
         guard let place, ramp.reference != nil else { return }
         book.remember(Saved(place: place, ramp: ramp, photos: photos, startISO: startISO, shots: shots(), shoot: shoot?.id,
-                            stars: starBreak == .planned, paused: paused), camera: place.camera)
+                            stars: starBreak == .planned, paused: paused, aperture: ownAperture), camera: place.camera)
     }
 
     func take(_ reading: ExposureRamp.Reading, live: Double? = nil) {
@@ -276,6 +288,9 @@ final class AutoRamp {
             take(reading, held: bulb, live: live, on: camera)
             return
         }
+        noticeAperture(of: camera)
+        var reading = reading
+        reading.exposure?.opening = opening(reading.aperture ?? CameraRecipe.fNumber(camera.value(.aperture)))
         if let owed {
             self.owed = nil
             set(owed, on: camera)
@@ -473,14 +488,33 @@ final class AutoRamp {
     /// nil while the ISO is on Auto or the shutter on Bulb.
     func exposure(of camera: CameraModel) -> ExposureRamp.Exposure? {
         guard let s = CameraRecipe.seconds(camera.value(.shutter)), let iso = Double(camera.value(.iso)) else { return nil }
-        return .init(shutter: s, iso: iso)
+        return .init(shutter: s, iso: iso, opening: opening(CameraRecipe.fNumber(camera.value(.aperture))))
+    }
+
+    private func opening(_ aperture: Double?) -> Double? {
+        guard bulb == nil, let own = ownAperture, let aperture, aperture > 0 else { return nil }
+        return 2 * log2(own / aperture)
+    }
+
+    /// An aperture the ramp did not set is the person's new one.
+    private func noticeAperture(of camera: CameraModel) {
+        guard let now = CameraRecipe.fNumber(camera.value(.aperture)), now > 0 else { return }
+        if ownAperture == nil || (now != ownAperture && !turnedTo.contains(now)) {
+            ownAperture = now
+            turnedTo = []
+        }
     }
 
     private func range(of camera: CameraModel) -> ExposureRamp.Range {
         var range = ExposureRamp.Range(shutters: camera.options(.shutter).compactMap(CameraRecipe.seconds),
                                        isos: camera.options(.iso).compactMap { Double($0) },
                                        maxShutter: ExposureRamp.maxShutter(interval: interval()), maxISO: isoCeiling)
-        if holdsShutter, let now = exposure(of: camera)?.shutter { range.hold(now) }
+        if holdsShutter, let now = exposure(of: camera)?.shutter {
+            range.hold(now)
+            let limit = max(Self.smallestAperture, ownAperture ?? 0)
+            range.openings = camera.options(.aperture).compactMap(CameraRecipe.fNumber).filter { $0 > 0 && $0 <= limit }
+                .compactMap(opening)
+        }
         return range
     }
 
@@ -492,6 +526,15 @@ final class AutoRamp {
         if let i = CameraRecipe.nearest(next.shutter, in: shutters, CameraRecipe.seconds), camera.value(.shutter) != shutters[i] {
             camera.set(.shutter, index: i)
             sent[.shutter] = shutters[i]
+        }
+        let apertures = camera.options(.aperture)
+        if holdsShutter, let own = ownAperture, let opening = next.opening,
+           let i = CameraRecipe.nearest(own * pow(2, -opening / 2), in: apertures, CameraRecipe.fNumber),
+           camera.value(.aperture) != apertures[i], let f = CameraRecipe.fNumber(apertures[i]) {
+            // A camera slow to take it still shows the one before.
+            turnedTo = [CameraRecipe.fNumber(camera.value(.aperture)) ?? own, f]
+            camera.set(.aperture, index: i)
+            sent[.aperture] = apertures[i]
         }
         if let iso = sendISO(next.iso, on: camera) { sent[.iso] = iso }
         confirm(sent, on: camera)
@@ -544,7 +587,7 @@ final class AutoRamp {
     }
 
     private static func settings(of camera: CameraModel) -> String {
-        "\(camera.value(.shutter)) ISO \(camera.value(.iso))"
+        "\(camera.value(.shutter)) \(camera.value(.aperture)) ISO \(camera.value(.iso))"
     }
 
     private static func text(_ stops: Double) -> String { String(format: "%+.2f", stops) }
@@ -621,6 +664,7 @@ enum PhotoMeter {
         let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = info?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         reading.exposure = exposure(exif)
+        reading.aperture = (exif?[kCGImagePropertyExifFNumber] as? Double).flatMap { $0 > 0 ? $0 : nil }
         return reading
     }
 

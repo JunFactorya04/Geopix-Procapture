@@ -22,8 +22,7 @@ struct AutoRampCard: View {
             }
             if isOn, let camera = ramp.camera {
                 HStack(spacing: 8) {
-                    RampShutterTile(ramp: ramp, camera: camera)
-                    RampApertureTile(camera: camera)
+                    RampPriorityTiles(ramp: ramp, camera: camera)
                     RampISOTile(ramp: ramp, camera: camera)
                 }
                 HStack(spacing: 12) {

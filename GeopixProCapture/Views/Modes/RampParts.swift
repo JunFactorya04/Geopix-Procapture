@@ -77,36 +77,48 @@ struct RampTile: View {
     }
 }
 
-/// The shutter time; a tap keeps it as it is (lit), so that only the ISO follows the light.
-struct RampShutterTile: View {
+/// Shutter and aperture; the lit one stays as it is, and only one can be lit.
+struct RampPriorityTiles: View {
     let ramp: AutoRamp
     let camera: CameraModel
 
     var body: some View {
-        let held = ramp.holdsShutter, value = camera.value(.shutter)
-        Button { ramp.holdsShutter.toggle() } label: {
-            VStack(spacing: 1) {
-                Text(value).font(.headline).monospacedDigit().rollingNumber(value)
-                HStack(spacing: 3) {
-                    Image(systemName: held ? "lock.fill" : "lock.open")
-                    Text("Shutter")
-                }
-                .font(.caption2)
-                .foregroundStyle(held ? Color.orange : Color.secondary)
+        let held = ramp.holdsShutter
+        Button { ramp.holdsShutter = true } label: { tile("Shutter", camera.value(.shutter), lit: held) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Keep shutter")
+            .accessibilityValue(camera.value(.shutter))
+            .accessibilityAddTraits(held ? .isSelected : [])
+        // Held down: all apertures of the lens.
+        Menu {
+            Picker("Aperture", selection: Binding(get: { camera.settings[.aperture] ?? 0 },
+                                                  set: { camera.set(.aperture, index: $0) })) {
+                ForEach(Array(camera.options(.aperture).enumerated()), id: \.offset) { Text($1).tag($0) }
             }
-            .foregroundStyle(Color.primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 42)
-            .background(held ? Color.orange.opacity(0.18) : Color(.tertiarySystemFill),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } label: { tile("Aperture", camera.value(.aperture), lit: !held) } primaryAction: { ramp.holdsShutter = false }
+            .accessibilityLabel("Keep aperture")
+            .accessibilityValue(camera.value(.aperture))
+            .accessibilityAddTraits(held ? [] : .isSelected)
+    }
+
+    private func tile(_ title: String, _ value: String, lit: Bool) -> some View {
+        VStack(spacing: 1) {
+            Text(value).font(.headline).monospacedDigit().rollingNumber(value)
+            HStack(spacing: 3) {
+                Image(systemName: lit ? "lock.fill" : "lock.open")
+                Text(title)
+            }
+            .font(.caption2)
+            .foregroundStyle(lit ? Color.orange : Color.secondary)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(Color.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 42)
+        .background(lit ? Color.orange.opacity(0.18) : Color(.tertiarySystemFill),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Keep shutter")
-        .accessibilityValue(value)
-        .accessibilityAddTraits(held ? [.isButton, .isSelected] : .isButton)
     }
 }
 

@@ -82,11 +82,13 @@ final class OneScreenUITests: XCTestCase {
         let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
         wait(for: [counted], timeout: 20)
         XCTAssertFalse(app.buttons["Star Focus"].isEnabled, "no test photos while the light is followed")
-        // Lit = the shutter stays, dark = it may change.
-        let keep = app.buttons["Keep shutter"], lit = keep.isSelected
-        keep.press(forDuration: 0.12)
-        wait(for: [expectation(for: NSPredicate(format: "selected == \(lit ? "NO" : "YES")"), evaluatedWith: keep)], timeout: 5)
-        keep.press(forDuration: 0.12)
+        // Lit = it stays, and only one is lit.
+        let shutter = app.buttons["Keep shutter"], aperture = app.buttons["Keep aperture"]
+        for (tapped, other) in [(shutter, aperture), (aperture, shutter)] {
+            tapped.press(forDuration: 0.12)
+            wait(for: [expectation(for: NSPredicate(format: "selected == YES"), evaluatedWith: tapped),
+                       expectation(for: NSPredicate(format: "selected == NO"), evaluatedWith: other)], timeout: 5)
+        }
     }
 
     /// Day to Milky Way turns Auto Ramp on by itself, pauses once it is dark, focuses and goes on.

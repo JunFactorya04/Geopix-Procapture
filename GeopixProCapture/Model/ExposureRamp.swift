@@ -24,19 +24,25 @@ struct ExposureRamp: Codable, Sendable {
         var exposure: Exposure?
         /// The same mean for every part of the frame, row by row.
         var zones: [Double]? = nil
+        /// The f-number written in the photo.
+        var aperture: Double? = nil
     }
 
     struct Exposure: Codable, Equatable, Sendable {
         var shutter: Double
         var iso: Double
-        /// Stops above 1 s at ISO 100.
-        var stops: Double { log2(shutter * iso / 100) }
+        /// How many stops the aperture is wider than the person's own; nil = it is not turned.
+        var opening: Double? = nil
+        /// Stops above 1 s at ISO 100 with the person's aperture.
+        var stops: Double { log2(shutter * iso / 100) + (opening ?? 0) }
     }
 
     /// What the camera offers, cut to what the timelapse allows; both lists ascending.
     struct Range: Equatable {
         var shutters: [Double]
         var isos: [Double]
+        /// Apertures the ramp may use, see `Exposure.opening`; empty = it stays.
+        var openings: [Double] = []
 
         init(shutters: [Double], isos: [Double], maxShutter: Double, maxISO: Double) {
             let times = Set(shutters).sorted()
@@ -225,8 +231,10 @@ struct ExposureRamp: Codable, Sendable {
         guard let reference, range.isUsable else { return .hold }
         // A new, shorter interval: the shutter has to give way at once, ISO makes up for it.
         if let longest = range.shutters.last, camera.shutter > longest * 1.05 {
-            let iso = Self.nearest(camera.shutter * camera.iso / longest, in: range.isos)
-            return changed(to: Exposure(shutter: longest, iso: iso))
+            var next = camera
+            next.iso = Self.nearest(camera.shutter * camera.iso / longest, in: range.isos)
+            next.shutter = longest
+            return changed(to: next)
         }
         // Taken before the last change, on a slow link even several photos ago: what it would look like now.
         count += 1
@@ -373,19 +381,28 @@ struct ExposureRamp: Codable, Sendable {
     }
 
     /// Darker scene: longer shutter first, ISO when that is used up. Brighter scene: the other way round.
+    /// The aperture moves last of all, and is the first to go back to the person's own.
     /// nil = already at the end.
     static func turn(_ now: Exposure, by stops: Double, in range: Range) -> Exposure? {
         let target = now.stops + stops
         var next = now
+        let wider = range.openings.sorted()
         while abs(target - next.stops) > 0.1 {
             let before = next.stops
+            let open = next.opening ?? 0
             if stops > 0 {
-                if let s = range.shutters.first(where: { $0 > next.shutter * 1.05 }) { next.shutter = s }
+                let up = wider.first { $0 > open + 0.05 }
+                if open < -0.05, let up { next.opening = up }
+                else if let s = range.shutters.first(where: { $0 > next.shutter * 1.05 }) { next.shutter = s }
                 else if let i = range.isos.first(where: { $0 > next.iso * 1.05 }) { next.iso = i }
+                else if let up { next.opening = up }
                 else { break }
             } else {
-                if let i = range.isos.last(where: { $0 < next.iso * 0.95 }) { next.iso = i }
+                let down = wider.last { $0 < open - 0.05 }
+                if open > 0.05, let down { next.opening = down }
+                else if let i = range.isos.last(where: { $0 < next.iso * 0.95 }) { next.iso = i }
                 else if let s = range.shutters.last(where: { $0 < next.shutter * 0.95 }) { next.shutter = s }
+                else if let down { next.opening = down }
                 else { break }
             }
             // The camera's steps are coarse: stop at the one that overshoots.

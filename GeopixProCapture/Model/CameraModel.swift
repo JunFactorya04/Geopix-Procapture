@@ -403,7 +403,7 @@ final class CameraModel {
     }
 
     var hasPendingExposureEdit: Bool {
-        pendingSend[.iso] != nil || pendingSend[.shutter] != nil || pendingSend[.mode] != nil
+        pendingSend[.iso] != nil || pendingSend[.shutter] != nil || pendingSend[.aperture] != nil || pendingSend[.mode] != nil
     }
 
     func set(_ s: Setting, index: Int) {

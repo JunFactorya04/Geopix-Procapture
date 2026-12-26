@@ -26,8 +26,10 @@ struct RampShoot: Codable, Identifiable, Sendable {
         var ev: Double
         /// The person kept the shutter time.
         var held: Bool? = nil
+        /// The aperture the ramp chose, see `ExposureRamp.Exposure.opening`.
+        var opening: Double? = nil
 
-        var stops: Double { log2(shutter * iso / 100) }
+        var stops: Double { log2(shutter * iso / 100) + (opening ?? 0) }
         /// The light itself, whatever the camera was set to.
         var scene: Double { level - stops }
     }
@@ -88,6 +90,8 @@ enum RampTuner {
             // In Trail and Multi Box the runner decided the time, now as then.
             if shoot.kind != .timelapse { camera.shutter = sample.shutter }
             var range = range
+            // The aperture as it was then: only shutter and ISO are tried anew.
+            camera.opening = sample.opening
             if sample.held == true {
                 camera.shutter = sample.shutter
                 range.hold(sample.shutter)

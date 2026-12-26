@@ -371,6 +371,60 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(range.shutters, [0.5])
     }
 
+    /// Where the ISO ends, the aperture goes on; back in the usual light it is the person's own again.
+    func testKeptShutterTurnsTheApertureLast() {
+        let isos = (0...12).map { 100 * pow(2, Double($0) / 3) }
+        let start = ExposureRamp.Exposure(shutter: 0.02, iso: isos[6], opening: 0)
+        var ramp = ExposureRamp(), camera = start, seen: [ExposureRamp.Exposure] = []
+        ramp.start(with: .init(level: -3, clipped: 0, exposure: camera), at: camera)
+        for photo in 1...600 {
+            var range = ExposureRamp.Range(shutters: [0.01, 0.02, 0.04], isos: isos, maxShutter: 3, maxISO: 1600)
+            range.hold(camera.shutter)
+            range.openings = (-6...4).map { Double($0) / 3 }
+            // Three stops darker, then three brighter than at first, then as at first.
+            let light = photo < 200 ? -Double(min(photo, 90)) / 30 : photo < 400 ? 3 : 0
+            let level = -3 + light + (camera.stops - start.stops) * 1.2
+            if case .change(let next) = ramp.add(.init(level: level, clipped: 0, exposure: camera), camera: camera,
+                                                 range: range, interval: 5) { camera = next }
+            XCTAssertEqual(camera.shutter, start.shutter)
+            let open = camera.opening ?? 0
+            if open > 0.05 { XCTAssertEqual(camera.iso, isos[12], accuracy: 0.1, "ISO first") }
+            if open < -0.05 { XCTAssertEqual(camera.iso, isos[0], accuracy: 0.1, "ISO first") }
+            if photo == 199 || photo == 399 { seen.append(camera) }
+        }
+        XCTAssertGreaterThan(seen[0].opening ?? 0, 0.2)
+        XCTAssertLessThan(seen[1].opening ?? 0, -0.2)
+        XCTAssertEqual(camera.opening ?? 0, 0, accuracy: 0.01)
+    }
+
+    /// With the aperture kept, a wide one from before stays too.
+    func testKeptApertureStays() {
+        let range = ExposureRamp.Range(shutters: [0.01, 0.02], isos: [100, 200], maxShutter: 1, maxISO: 200)
+        let now = ExposureRamp.Exposure(shutter: 0.02, iso: 200, opening: 1)
+        XCTAssertNil(ExposureRamp.turn(now, by: 1, in: range))
+        XCTAssertEqual(ExposureRamp.turn(now, by: -1, in: range)?.opening, 1)
+    }
+
+    /// Set by the ramp it goes back to the person's own; turned by hand it is the new own one.
+    @MainActor
+    func testApertureOfTheCamera() {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp(), usual = ramp.holdsShutter
+        defer { ramp.holdsShutter = usual }
+        model.applyRemote(.aperture, value: "f/4", ability: ["f/2.8", "f/4", "f/5.6"])
+        model.applyRemote(.iso, value: "160", ability: ["100", "125", "160"])
+        ramp.holdsShutter = true
+        ramp.start(model, interval: { 15 }, reconnect: {})
+        defer { ramp.stop() }
+        func photo(_ level: Double) { ramp.take(.init(level: level, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 160))) }
+        photo(-3)
+        for _ in 0..<4 where stub.sent.isEmpty { photo(-4.2) }
+        XCTAssertEqual(stub.sent, ["f/2.8"], "ISO is at its end")
+        XCTAssertEqual(ramp.exposure(of: model)?.opening ?? 0, 2 * log2(4 / 2.8), accuracy: 0.001)
+        model.applyRemote(.aperture, value: "f/5.6", ability: nil)
+        photo(-3)
+        XCTAssertEqual(ramp.exposure(of: model)?.opening ?? 1, 0, accuracy: 0.001)
+    }
+
     @MainActor
     func testKeptShutterSendsOnlyISO() {
         let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp(), usual = ramp.holdsShutter
