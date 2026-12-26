@@ -142,6 +142,11 @@ final class DemoUITests: XCTestCase {
         shot.name = "star-trail"
         shot.lifetime = .keepAlways
         add(shot)
+        // The demo's sky has no stars: the page says so.
+        choose(app.segmentedControls.buttons["Milky Way"])
+        XCTAssertTrue(app.staticTexts["Too few stars to line the photos up."].waitForExistence(timeout: 120))
+        XCTAssertTrue(app.buttons["Denoise 40"].isHittable, "on one screen")
+        XCTAssertFalse(app.buttons["Save photo"].isEnabled)
         choose(app.segmentedControls.buttons["Video"])
         XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
     }
@@ -157,7 +162,7 @@ final class DemoUITests: XCTestCase {
         let fill = app.buttons["Select all 4"]
         XCTAssertTrue(fill.waitForExistence(timeout: 5))
         fill.tap()
-        let make = app.buttons["Make video · 4"]
+        let make = app.buttons["Create · 4"]
         XCTAssertTrue(make.waitForExistence(timeout: 5))
         make.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 0.2 s video'")).firstMatch.waitForExistence(timeout: 30))

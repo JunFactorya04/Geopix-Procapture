@@ -112,7 +112,7 @@ struct MediaEditView: View {
                 Label("No clips to edit", systemImage: "film")
             } actions: {
                 Button("Import clips", action: importPhotos).buttonStyle(.borderedProminent)
-                Button("Timelapse from photos", action: makeVideo)
+                Button("Timelapse or stars from photos", action: makeVideo)
             }
         }
     }
@@ -143,7 +143,7 @@ struct MediaEditView: View {
             }
             if kind == .video {
                 Menu {
-                    Button("Timelapse from photos", systemImage: "film.stack", action: makeVideo)
+                    Button("Timelapse or stars from photos", systemImage: "film.stack", action: makeVideo)
                     Button("Import clips", systemImage: "square.and.arrow.down", action: importPhotos)
                 } label: {
                     Image(systemName: "plus")

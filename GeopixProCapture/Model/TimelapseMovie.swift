@@ -1,6 +1,5 @@
 import SwiftUI
 import ImageIO
-import os
 import AVFoundation
 import CoreImage
 
@@ -37,7 +36,7 @@ final class TimelapseMovie {
     enum Size: String, CaseIterable { case uhd = "4K", hd = "1080p" }
 
     /// What the photos are made into.
-    enum Result: String, CaseIterable { case video = "Video", starTrail = "Star Trail" }
+    enum Result: String, CaseIterable { case video = "Video", milkyWay = "Milky Way", starTrail = "Star Trail" }
 
     enum State: Equatable {
         case reading(Double)
@@ -68,6 +67,7 @@ final class TimelapseMovie {
     private(set) var useRaw = false
     var result = Result.video { didSet { if result != oldValue, state == .saved || isError { state = .ready } } }
     var trail = StarTrail.Style.line { didSet { if trail != oldValue, state == .saved || isError { state = .ready } } }
+    let milkyWay = MilkyWayMaker()
     private var camera: String {
         switch source {
         case .log(let session): return session.info.camera
@@ -278,14 +278,7 @@ final class TimelapseMovie {
                 let night = night(frames)
                 let files = night.map { (url: small ? $0.proxy : $0.url, raw: !small && $0.raw) }
                 guard let first = night.first else { throw StarTrail.Problem.tooFew }
-                var side = Double(pixels ?? (first.raw ? 6000 : 20000))
-                // About 32 bytes a pixel at the most, in half of what the iPhone still gives. The simulator says 0.
-                let room = Double(os_proc_available_memory()) / 2 / 32
-                if room > 0 {
-                    let long = max(first.facts.width, first.facts.height, 3), short = max(min(first.facts.width, first.facts.height), 2)
-                    side = min(side, (room * long / short).squareRoot())
-                }
-                let limit = Int(side)
+                let limit = min(pixels ?? .max, first.longest(bytesPerPixel: 32))
                 let made = try StarTrail.make(count: night.count, style: style, gap: gap(night), load: { i in
                     autoreleasepool { Bitmap.read(files[i].url, raw: files[i].raw, maxPixels: limit) }
                 }, cancelled: { stop.isOn }, progress: progress)
@@ -302,7 +295,7 @@ final class TimelapseMovie {
     }
 
     /// Writes the photo into iPhone Photos and into Media, where it can be edited.
-    func saveTrail(into library: MediaLibrary) {
+    func savePhoto(into library: MediaLibrary) {
         guard !isExporting, frames.count > 1 else { return }
         let needsOriginals: TimelapseSession? = if size == .uhd, case .log(let session) = source { session } else { nil }
         state = needsOriginals == nil ? .exporting(0) : .copying(0, 0)
@@ -315,11 +308,12 @@ final class TimelapseMovie {
                     frames = try await self.originals(of: needsOriginals)
                     self.state = .exporting(0)
                 }
-                let start = Date(), image = try await Self.starTrail(frames, style: self.trail, pixels: nil) { part in
-                    Task { @MainActor [weak self] in self?.report(part) }
-                }
-                CameraLog.add("Star Trail: \(Self.night(frames).count) photos, \(image.width) x \(image.height), \(Int(Date().timeIntervalSince(start))) s, \(Self.peakMemory()) MB at most")
-                let url = try MediaLibrary.exportFile(Self.fileName("STARTRAIL", "JPG")), facts = frames.last?.facts
+                let start = Date(), stars = self.result == .starTrail
+                let tell: @Sendable (Double) -> Void = { part in Task { @MainActor [weak self] in self?.report(part) } }
+                let image = stars ? try await Self.starTrail(frames, style: self.trail, pixels: nil, progress: tell)
+                    : try await MilkyWayMaker.make(frames, self.milkyWay.order, progress: tell)
+                CameraLog.add("\(self.result.rawValue): \(stars ? Self.night(frames).count : MilkyWayMaker.pick(frames, count: self.milkyWay.count).count) photos, \(image.width) x \(image.height), \(Int(Date().timeIntervalSince(start))) s, \(Self.peakMemory()) MB at most")
+                let url = try MediaLibrary.exportFile(Self.fileName(stars ? "STARTRAIL" : "MILKYWAY", "JPG")), facts = frames.last?.facts
                 try await Task.detached(priority: .userInitiated) { try Self.write(image, facts: facts, to: url) }.value
                 try Task.checkCancellation()
                 try await library.add(data: Data(contentsOf: url), name: url.lastPathComponent, camera: self.camera, source: .edited)

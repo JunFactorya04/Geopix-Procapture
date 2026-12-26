@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The picked photos as a timelapse video or a photo of star trails, on one screen: picture, brightness
+/// The picked photos as a timelapse video or a photo of the Milky Way or of star trails, on one screen: picture, brightness
 /// before and after, format, and Save.
 struct TimelapseMovieView: View {
     let source: TimelapseMovie.Source
@@ -13,6 +13,7 @@ struct TimelapseMovieView: View {
     @State private var coloring: Coloring?
     @State private var trails: [StarTrail.Style: CGImage] = [:]
     @State private var trailFailed = false
+    @State private var brush: MilkyWayBrush?
     private let library = MediaLibrary.shared
 
     private struct Coloring: Identifiable {
@@ -40,6 +41,8 @@ struct TimelapseMovieView: View {
                         scrubber
                         curve
                         options.disabled(movie.isExporting)
+                    } else if movie.result == .milkyWay {
+                        MilkyWayPanel(maker: movie.milkyWay, brush: $brush) { sizeChoices }.disabled(movie.isExporting)
                     } else {
                         trailOptions.disabled(movie.isExporting)
                     }
@@ -50,7 +53,7 @@ struct TimelapseMovieView: View {
             .padding(.horizontal)
             .padding(.bottom, 8)
             .background(Color.black)
-            .navigationTitle(movie.result == .video ? "Timelapse video" : "Star Trail")
+            .navigationTitle(movie.result == .video ? "Timelapse video" : movie.result.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(movie.isExporting) }
@@ -73,6 +76,11 @@ struct TimelapseMovieView: View {
             let style = movie.trail, new = await movie.trailPreview()
             guard !Task.isCancelled else { return }
             if let new { trails[style] = new } else { trailFailed = true }
+        }
+        .task(id: MilkyWayKey(movie)) {
+            guard movie.result == .milkyWay, !TrailKey(movie).reading, !movie.frames.isEmpty else { return }
+            stop()
+            await movie.milkyWay.prepare(movie.frames)
         }
         .onChange(of: movie.useRaw) { trails = [:] }
         .fullScreenCover(item: $coloring) { photo in
@@ -111,12 +119,21 @@ struct TimelapseMovieView: View {
         }
     }
 
+    private struct MilkyWayKey: Equatable {
+        let shown: Bool, count: Int, raw: Bool, reading: Bool
+        @MainActor init(_ movie: TimelapseMovie) {
+            (shown, count, raw, reading) = (movie.result == .milkyWay, movie.milkyWay.count, movie.useRaw, TrailKey(movie).reading)
+        }
+    }
+
     // MARK: Picture
 
     private var stage: some View {
         ZStack {
             Color(white: 0.08)
-            if movie.result == .starTrail, trailFailed {
+            if movie.result == .milkyWay {
+                MilkyWayStage(maker: movie.milkyWay, brush: brush)
+            } else if movie.result == .starTrail, trailFailed {
                 Text("Too few photos").foregroundStyle(.secondary)
             } else if let picture = movie.result == .video ? picture : trails[movie.trail] {
                 Image(decorative: picture, scale: 1).resizable().scaledToFit()
@@ -229,7 +246,7 @@ struct TimelapseMovieView: View {
                         if let (own, id) = await movie.photo(toColor: index, library: library) { coloring = Coloring(id: id, library: own) }
                     }
                 } label: {
-                    cell("Color", "camera.filters", movie.recipe == nil ? "Off" : LookStore.shared.name(of: movie.recipe?.look))
+                    MovieCell("Color", "camera.filters", movie.recipe == nil ? "Off" : LookStore.shared.name(of: movie.recipe?.look))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Color")
@@ -257,35 +274,24 @@ struct TimelapseMovieView: View {
             choice("Style", "sparkles", movie.trail.rawValue) {
                 Picker("Style", selection: $movie.trail) { ForEach(StarTrail.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             }
-            if movie.hasBoth { sourceChoice }
-            // Photos of the library are used as they are.
-            if case .log = source {
-                choice("Size", "arrow.up.left.and.arrow.down.right", movie.size.rawValue) {
-                    Picker("Size", selection: $movie.size) { ForEach(TimelapseMovie.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                }
+            sizeChoices
+            MovieCell("Photos", "photo.stack", "\(TimelapseMovie.night(movie.frames).count)")
+        }
+    }
+
+    @ViewBuilder private var sizeChoices: some View {
+        if movie.hasBoth { sourceChoice }
+        // Photos of the library are used as they are.
+        if case .log = source {
+            choice("Size", "arrow.up.left.and.arrow.down.right", movie.size.rawValue) {
+                Picker("Size", selection: $movie.size) { ForEach(TimelapseMovie.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             }
-            cell("Photos", "photo.stack", "\(TimelapseMovie.night(movie.frames).count)")
         }
     }
 
     private func choice(_ title: String, _ symbol: String, _ value: String, @ViewBuilder _ menu: () -> some View) -> some View {
-        Menu(content: menu) { cell(title, symbol, value) }
+        Menu(content: menu) { MovieCell(title, symbol, value) }
             .accessibilityLabel("\(title) \(value)")
-    }
-
-    private func cell(_ title: String, _ symbol: String, _ value: String) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol).font(.body).foregroundStyle(Color.accentColor).frame(height: 20)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-        }
-        .foregroundStyle(Color.primary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, minHeight: 62)
-        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
     }
 
     // MARK: Save
@@ -311,16 +317,42 @@ struct TimelapseMovieView: View {
                 if movie.state == .saved { Label("Saved to Photos", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.green) }
                 Button {
                     stop()
-                    if movie.result == .video { movie.save() } else { movie.saveTrail(into: library) }
+                    if movie.result == .video { movie.save() } else { movie.savePhoto(into: library) }
                 } label: {
                     Label(movie.result == .video ? "Save \(length) video" : "Save photo", systemImage: movie.result == .video ? "film.stack" : "photo")
                         .font(.headline.monospacedDigit()).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(movie.result == .starTrail && trails[movie.trail] == nil)
+                .disabled(movie.result == .starTrail && trails[movie.trail] == nil || movie.result == .milkyWay && movie.milkyWay.picture == nil)
             }
         }
     }
 
     private var length: String { movie.seconds < 60 ? String(format: "%.1f s", movie.seconds) : Fmt.duration(movie.seconds) }
+}
+
+/// A choice of the timelapse screens: symbol, value, name.
+struct MovieCell: View {
+    let title: String, symbol: String, value: String
+    var chosen = false
+
+    init(_ title: String, _ symbol: String, _ value: String, chosen: Bool = false) {
+        (self.title, self.symbol, self.value, self.chosen) = (title, symbol, value, chosen)
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.body).foregroundStyle(Color.accentColor).frame(height: 20)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(Color.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 62)
+        .background(Color(white: 0.13), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { if chosen { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 1.5) } }
+        .contentShape(Rectangle())
+    }
 }

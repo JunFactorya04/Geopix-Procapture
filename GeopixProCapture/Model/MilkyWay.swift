@@ -29,6 +29,19 @@ enum MilkyWay {
 
         deinit { data.deallocate() }
 
+        /// Lifted until six of ten pixels are below a middle grey.
+        func asByDay() -> Bitmap {
+            var some: [UInt16] = []
+            for i in stride(from: 1, to: width * height * 3, by: max(width * height / 20000, 1) * 3) { some.append(data[i]) }
+            some.sort()
+            let k = max(110 * 256 / Float(max(some[some.count * 6 / 10], 1)), 1), out = Bitmap(width: width, height: height)
+            for p in 0..<width * height {
+                for c in 0..<3 { out.data[p * 4 + c] = UInt8(min(Float(data[p * 3 + c]) * k / 256, 255)) }
+                out.data[p * 4 + 3] = 255
+            }
+            return out
+        }
+
         func bitmap() -> Bitmap {
             let out = Bitmap(width: width, height: height), w = width
             inBands(height) { rows in
