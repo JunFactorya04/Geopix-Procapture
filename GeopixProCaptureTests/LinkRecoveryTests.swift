@@ -5,7 +5,7 @@ import UIKit
 
 @MainActor
 final class LinkRecoveryTests: XCTestCase {
-    private final class StubTransport: CameraTransport {
+    final class StubTransport: CameraTransport {
         var stopped = false
         var fired = 0
         func start() {}
@@ -163,11 +163,11 @@ final class BLEPairingTests: XCTestCase {
     }
 
     /// Turning ISO on a camera that goes on reporting the old value for a moment.
-    func testTheRingIsNotPulledBackByAnOldReport() async throws {
+    @MainActor func testTheRingIsNotPulledBackByAnOldReport() async throws {
         let model = CameraModel()
         model.demoAllowed = false
         let list = ["100", "200", "400", "800"]
-        model.attachForTesting(StubTransport(), brand: .sony, host: "10.0.0.9")
+        model.attachForTesting(LinkRecoveryTests.StubTransport(), brand: .sony, host: "10.0.0.9")
         model.applyRemote(.iso, value: "100", ability: list)
         XCTAssertEqual(model.value(.iso), "100")
         model.setSoon(.iso, index: 2)
