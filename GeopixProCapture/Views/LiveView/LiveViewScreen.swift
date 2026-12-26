@@ -98,9 +98,12 @@ struct Viewfinder: View {
                         }
                 }
                 if camera.loupe && camera.magnification == 1 && !camera.isOffline {
-                    LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
+                    // On the live card never more than a good quarter of the picture's width.
+                    let side: CGFloat = clean ? min(112, size.width * 0.28) : 112
+                    let edge: CGFloat = side / 2 + (clean ? 8 : 14)
+                    LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus, side: side)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
-                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : (clean ? 66 : 92))
+                        .position(x: camera.focusPoint.x > 0.6 ? edge : size.width - edge, y: minimal ? size.height * 0.5 : (clean ? edge : 92))
                         .allowsHitTesting(false)
                 }
             }

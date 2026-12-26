@@ -149,6 +149,7 @@ struct LoupeView: View {
     let source: CGImage?
     let point: CGPoint
     let inFocus: Bool
+    var side: CGFloat = 112
     static let zoom: CGFloat = 4
 
     var body: some View {
@@ -158,7 +159,7 @@ struct LoupeView: View {
                 Image(decorative: crop, scale: 1).resizable().interpolation(.high).scaledToFill()
             }
         }
-        .frame(width: 112, height: 112)
+        .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(inFocus ? Color.green : Color.white, lineWidth: 2))
         .overlay(alignment: .bottomTrailing) {

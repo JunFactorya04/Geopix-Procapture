@@ -336,7 +336,7 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(stub.sent, ["M", "1/80"], "same target as before the drop, one step at a time")
     }
 
-    /// The a7 IV answered OK to a new ISO while it was busy, and kept the old one.
+    /// The a7 IV kept the old ISO twice while it was busy.
     @MainActor
     func testSendsAgainWhatTheCameraDidNotTake() async throws {
         let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp()

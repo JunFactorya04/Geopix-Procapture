@@ -308,8 +308,8 @@ final class SonyPTPTransport: CameraTransport {
                 try? await Task.sleep(for: .milliseconds(300))
             }
             let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp")
-            if setting == .iso || setting == .shutter, let r, !r.ok {
-                CameraLog.add("Sony \(setting.rawValue) \(value) refused (0x\(String(r.code, radix: 16)))")
+            if setting == .iso || setting == .shutter, r?.ok != true {
+                CameraLog.add("Sony \(setting.rawValue) \(value) \(r.map { "refused (0x" + String($0.code, radix: 16) + ")" } ?? "got no answer")")
             }
             if setting == .mode {
                 CameraLog.add("Sony mode \(value) (\(String(raw, radix: 16))): \(r?.ok == true ? "accepted" : "refused")")

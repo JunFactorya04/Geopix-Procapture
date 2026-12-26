@@ -504,9 +504,11 @@ final class AutoRamp {
         confirming?.cancel()
         guard !sent.isEmpty, !camera.isSimulated else { return }
         let token = generation, end = Date().addingTimeInterval(min(max(interval() * 2, 15), 90))
+        // Counted before the task runs: a turn of the ring right after this is the person's.
+        let before = camera.edits
         confirming = Task { [weak self, weak camera, confirmBeat] in
             var open = sent, tries = 0
-            var edits = camera?.edits ?? 0
+            var edits = before
             while !open.isEmpty, Date() < end {
                 try? await Task.sleep(for: confirmBeat)
                 // Something else was set meanwhile, by hand or by Star Focus: that counts.

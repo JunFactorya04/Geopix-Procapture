@@ -45,8 +45,8 @@ struct CameraConsole: View {
 
     /// Below this height (iPhone SE) the console scrolls instead of shrinking the picture further.
     static let minimumHeight: CGFloat = 600
-    /// Height of everything in Video but the live card and the ring.
-    static let videoRows: CGFloat = 336
+    /// Height of everything in Video but the live card and the ring, whatever the ring turns.
+    static func videoRows(small: Bool) -> CGFloat { small ? 354 : 374 }
 
     var body: some View {
         let camera = slot.model
@@ -54,11 +54,12 @@ struct CameraConsole: View {
         // short screen (iPhone SE) scrolls, with the picture at its smallest useful size.
         GeometryReader { geo in
             let height = max(geo.size.height, Self.minimumHeight)
-            let ring: CGFloat = height < 700 ? 60 : 74
+            let small = height < 700
+            let ring: CGFloat = small ? 60 : 74
             // The same card in Photo and Video: what Video, with one row more, has room for.
-            let card = min(LiveCard.fullHeight(width: geo.size.width - 32), height - Self.videoRows - ring)
+            let card = min(LiveCard.fullHeight(width: geo.size.width - 32), height - Self.videoRows(small: small) - ring)
             ScrollView {
-                VStack(spacing: 6) {
+                VStack(spacing: small ? 4 : 6) {
                     ConsoleStatusLine(slot: slot)
                     LiveCard(badge: camera.captureMode == .video ? nil : detectBadge(slot: slot, store: store),
                              onReconnect: slot.isOffline ? ({ rig.reconnect(slot) } as () -> Void) : nil)
