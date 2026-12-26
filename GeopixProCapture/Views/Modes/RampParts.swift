@@ -15,6 +15,7 @@ extension AutoRamp {
         case .needsManual: return (bulb == nil ? "Set the camera to M" : "Set the camera to Bulb", .orange)
         case .limit: return (ramp.error < 0 ? "At max ISO" : bulb == nil ? "At fastest shutter" : "At lowest ISO", .orange)
         case .focusing: return ("Timelapse paused", .orange)
+        case .running where warnsDark: return ("Dark start, raise EV", .orange)
         case .running: return ("\(photos) photos", .green)
         }
     }

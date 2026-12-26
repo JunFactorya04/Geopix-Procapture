@@ -153,6 +153,7 @@ final class AutoRamp {
         self.interval = interval
         ramp = ExposureRamp()
         photos = 0
+        startedDark = false
         shoot = nil
         lastLive = nil
         startISO = 0
@@ -278,6 +279,8 @@ final class AutoRamp {
             startISO = now.iso
             record(reading, at: now, live: nil, on: camera)
             CameraLog.add("Auto Ramp: first photo, level \(Self.text(reading.level))")
+            startedDark = Self.isDarkStart(reading, at: now)
+            if startedDark { CameraLog.add("Auto Ramp: the first photo is dark, all others will be as dark") }
             takeOver(at: now)
             return
         }
@@ -365,6 +368,14 @@ final class AutoRamp {
     /// The timelapse's own exposure at which Star Focus's test photos show stars on a dark sky and not on a
     /// blown-out one: 13 s at ISO 640 or more. A town's glow may never let it come to that.
     static let darkEnough = log2(80.0)
+    /// Far below a usual photo, though the camera still has light to give: more likely a mistake than night.
+    static func isDarkStart(_ reading: ExposureRamp.Reading, at exposure: ExposureRamp.Exposure) -> Bool {
+        reading.level < -5 && exposure.stops < darkEnough
+    }
+    /// The first photo sets the brightness of the whole shoot, and it is a dark one.
+    private(set) var startedDark = false
+    /// Said until the person chose another EV, or let it be.
+    var warnsDark: Bool { startedDark && ramp.offset <= 0 && photos <= 40 }
 
     private func takeStarBreak(at keep: ExposureRamp.Exposure) {
         guard let camera, let sequence, sequence.state() == .running, Date() >= nextBreak else { return }
@@ -581,6 +592,9 @@ final class AutoRamp {
 
 /// Brightness and exposure of a JPEG, read from a small copy.
 enum PhotoMeter {
+    /// Light of about 8 of 255: below it there is only noise.
+    static let darkest = 0.0005
+
     static func read(_ data: Data) -> ExposureRamp.Reading? {
         CGImageSourceCreateWithData(data as CFData, nil).flatMap { read($0) }
     }
@@ -603,7 +617,9 @@ enum PhotoMeter {
     }
 
     static func read(_ image: CGImage) -> ExposureRamp.Reading? {
-        let width = 128, height = 84
+        // 12 x 8 parts of 10 x 10 points.
+        let side = 10, across = 12, down = 8
+        let width = side * across, height = side * down
         var pixels = [UInt8](repeating: 0, count: width * height)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let space = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
@@ -615,13 +631,17 @@ enum PhotoMeter {
         }
         guard drawn else { return nil }
         // The log keeps the sun and street lamps from deciding for the whole frame.
-        let table = (0...255).map { log2(max(pow(Double($0) / 255, 2.2), 0.002)) }
-        var sum = 0.0, clipped = 0
-        for p in pixels {
-            sum += table[Int(p)]
-            if p >= 250 { clipped += 1 }
+        let table: [Double] = (0...255).map { log2(max(pow(Double($0) / 255, 2.2), darkest)) }
+        var zones = [Double](repeating: 0, count: across * down), clipped = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = Int(pixels[y * width + x])
+                zones[(y / side) * across + x / side] += table[p]
+                if p >= 250 { clipped += 1 }
+            }
         }
-        let count = Double(pixels.count)
-        return .init(level: sum / count, clipped: Double(clipped) / count, exposure: nil)
+        zones = zones.map { $0 / Double(side * side) }
+        let level: Double = zones.reduce(0, +) / Double(zones.count)
+        return .init(level: level, clipped: Double(clipped) / Double(pixels.count), exposure: nil, zones: zones)
     }
 }

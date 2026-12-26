@@ -139,7 +139,7 @@ final class AutoRampTests: XCTestCase {
     }
 
     func testBlackOrWhiteIsNoStart() {
-        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: log2(0.002), clipped: 0)))
+        XCTAssertFalse(ExposureRamp.canStart(with: .init(level: -10.9, clipped: 0)))
         XCTAssertFalse(ExposureRamp.canStart(with: .init(level: -0.2, clipped: 0.8)))
         XCTAssertTrue(ExposureRamp.canStart(with: .init(level: -6, clipped: 0.05)))
     }
@@ -216,6 +216,41 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual((1...4).map { ExposureRamp.bulbOpen(trail: false, state: $0) }, [false,false,true,false])
     }
 
+    /// A crowd in a quarter of the frame for three photos, while the light stays.
+    func testPeopleInOnePartOfTheFrameDoNotTurnIt() {
+        let camera = ExposureRamp.Exposure(shutter: 0.5, iso: 400)
+        let range = ExposureRamp.Range(shutters: [0.4, 0.5, 0.6], isos: [320, 400, 500], maxShutter: 1, maxISO: 3200)
+        func photo(_ part: Double) -> ExposureRamp.Reading {
+            let zones: [Double] = (0..<96).map { $0 < 24 ? part : -3 }
+            return .init(level: zones.reduce(0, +) / 96, clipped: 0, exposure: camera, zones: zones)
+        }
+        var ramp = ExposureRamp()
+        ramp.start(with: photo(-3), at: camera)
+        for n in 0..<30 {
+            let part: Double = (10..<13).contains(n) ? -8 : -3
+            XCTAssertEqual(ramp.add(photo(part), camera: camera, range: range, interval: 10), .hold, "photo \(n)")
+            XCTAssertEqual(ramp.lastOff, 0, accuracy: 0.01, "photo \(n)")
+        }
+        // They stay: now they belong to the picture.
+        for _ in 0..<10 { _ = ramp.add(photo(-8), camera: camera, range: range, interval: 10) }
+        XCTAssertLessThan(ramp.lastOff, -1)
+    }
+
+    /// The a7 IV's JPEG gets 1.5 stops brighter for one stop in the dark.
+    func testLearnsHowMuchAStopIsWorth() {
+        let shutters: [Double] = (-24...3).map { pow(2, Double($0) / 3) }, isos: [Double] = (0...15).map { 100 * pow(2, Double($0) / 3) }
+        let range = ExposureRamp.Range(shutters: shutters, isos: isos, maxShutter: 2, maxISO: 3200)
+        var camera = ExposureRamp.Exposure(shutter: 1.0 / 64, iso: 100), ramp = ExposureRamp()
+        let first = camera.stops
+        ramp.start(with: .init(level: -4, clipped: 0), at: camera)
+        for n in 0..<300 {
+            let seen: Double = -4 + 1.5 * (camera.stops - first - Double(n) / 40)
+            let photo = ExposureRamp.Reading(level: seen, clipped: 0, exposure: camera)
+            if case .change(let next) = ramp.add(photo, camera: camera, range: range, interval: 5) { camera = next }
+        }
+        XCTAssertEqual(ramp.response, 1.5, accuracy: 0.15)
+    }
+
     func testMeterReadsStopsFromAPhoto() throws {
         func photo(_ grey: CGFloat) throws -> Data {
             let format = UIGraphicsImageRendererFormat()
@@ -232,6 +267,18 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(bright.clipped, 0)
         XCTAssertEqual(try XCTUnwrap(PhotoMeter.read(photo(1))).clipped, 1)
         XCTAssertNil(PhotoMeter.read(Data([1, 2, 3])))
+        XCTAssertEqual(bright.zones?.count, 96)
+        // 20 and 30 of 255 are not the same black.
+        let night = try XCTUnwrap(PhotoMeter.read(photo(20.0 / 255))), dusk = try XCTUnwrap(PhotoMeter.read(photo(30.0 / 255)))
+        XCTAssertGreaterThan(dusk.level - night.level, 0.5)
+    }
+
+    @MainActor
+    func testSaysWhenTheFirstPhotoIsDark() {
+        let day = ExposureRamp.Exposure(shutter: 2, iso: 160), night = ExposureRamp.Exposure(shutter: 13, iso: 3200)
+        XCTAssertTrue(AutoRamp.isDarkStart(.init(level: -5.5, clipped: 0), at: day))
+        XCTAssertFalse(AutoRamp.isDarkStart(.init(level: -3, clipped: 0), at: day))
+        XCTAssertFalse(AutoRamp.isDarkStart(.init(level: -5.5, clipped: 0), at: night), "the night is dark")
     }
 
     // MARK: With a camera
