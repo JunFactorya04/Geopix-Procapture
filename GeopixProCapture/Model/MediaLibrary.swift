@@ -61,6 +61,8 @@ struct MediaShot: Codable, Hashable, Identifiable {
         }
     }
     /// The file to show: the JPEG when there is one (fast), else the RAW's embedded preview.
+    /// Changes when the picture to show does: another file, or another edit.
+    var look: String { "\(previewFile?.storedName ?? "") \(edit?.hashValue ?? 0)" }
     var previewFile: MediaFile? { files.first { !$0.isRaw } ?? files.first }
 }
 
@@ -149,6 +151,37 @@ final class MediaLibrary {
         if let image { thumbCache.setObject(image, forKey: key) }
         return image
     }
+
+    /// The photo as edited, for the Library. Videos and photos without an edit come as they are.
+    func edited(_ shot: MediaShot, maxPixels: Int) async -> UIImage? {
+        guard let edit = shot.edit, !shot.isVideo, let file = Self.edited(shot, edit) else { return await image(for: shot, maxPixels: maxPixels) }
+        let key = "\(file.storedName)#\(maxPixels)#\(edit.hashValue)" as NSString
+        if let hit = thumbCache.object(forKey: key) { return hit }
+        let url = url(of: file), raw = file.isRaw
+        let cube = await LookStore.shared.cube(for: edit.look)
+        guard !Task.isCancelled else { return nil }
+        let drawn = await Self.pen.draw(url, raw: raw, edit, cube, maxPixels)
+        if let drawn { thumbCache.setObject(drawn, forKey: key) }
+        if drawn == nil, !Task.isCancelled { return await image(for: shot, maxPixels: maxPixels) }
+        return drawn
+    }
+
+    private static func edited(_ shot: MediaShot, _ edit: PhotoRecipe) -> MediaFile? {
+        (edit.useRaw ? shot.files.first(where: \.isRaw) : nil) ?? shot.previewFile
+    }
+
+    /// One picture at a time, so that a page full of edited photos does not fill the memory.
+    private actor Pen {
+        func draw(_ url: URL, raw: Bool, _ edit: PhotoRecipe, _ cube: LUTCube?, _ maxPixels: Int) -> UIImage? {
+            guard !Task.isCancelled else { return nil }
+            return autoreleasepool {
+                guard let photo = PhotoRenderer.source(url, raw: raw, maxPixels: maxPixels, develop: edit.develop) else { return nil }
+                let shrink = PhotoRenderer.shrink(photo, of: url, raw: raw)
+                return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: photo, cube: cube, shrink: shrink)).map(UIImage.init(cgImage:))
+            }
+        }
+    }
+    private static let pen = Pen()
 
     nonisolated static func downsample(_ url: URL, maxPixels: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }

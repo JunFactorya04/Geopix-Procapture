@@ -30,6 +30,65 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertThrowsError(try LUTCube(text: "DOMAIN_MAX 2 2 2\n" + identity), "other domains are refused")
     }
 
+    /// Media and the full screen show what Export makes, also for a photo smaller than they ask for and
+    /// for every kind of PNG.
+    func testScreenShowsTheSameAsExportWithAnEffect() throws {
+        let w = 2000, h = 1333, rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let alphas: [(String, Int, CGImageAlphaInfo)] = [("8 bit", 8, .noneSkipLast), ("8 bit alpha", 8, .premultipliedLast),
+                                                         ("16 bit", 16, .noneSkipLast), ("16 bit alpha", 16, .premultipliedLast)]
+        for space in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            for (name, bits, alpha) in alphas {
+                let order: UInt32 = bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0
+                let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: bits, bytesPerRow: 0,
+                                                  space: try XCTUnwrap(CGColorSpace(name: space)), bitmapInfo: alpha.rawValue | order))
+                for i in 0..<20 {
+                    ctx.setFillColor(red: 0.2 + 0.03 * Double(i), green: 0.5, blue: 0.9 - 0.03 * Double(i), alpha: 1)
+                    ctx.fill(CGRect(x: i * 100, y: 0, width: 100, height: h))
+                }
+                let url = folder.appendingPathComponent("\(UUID().uuidString).png")
+                let out = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+                CGImageDestinationAddImage(out, try XCTUnwrap(ctx.makeImage()), nil)
+                XCTAssertTrue(CGImageDestinationFinalize(out))
+                var recipe = PhotoRecipe()
+                recipe.lights = [LightEffect(.rays)]
+                let export = PhotoRenderer.apply(recipe, to: try XCTUnwrap(PhotoRenderer.source(url, raw: false, maxPixels: nil)), cube: nil)
+                let wanted = PhotoRenderer.sample(export, limit: 40).3
+                for size in [360, 1600, 2400, 4096] {
+                    let photo = try XCTUnwrap(PhotoRenderer.source(url, raw: false, maxPixels: size))
+                    let shown = PhotoRenderer.sample(PhotoRenderer.apply(recipe, to: photo, cube: nil), limit: 40).3
+                    XCTAssertEqual(shown.count, wanted.count)
+                    let away = zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / max(1, wanted.count)
+                    XCTAssertLessThan(away, 6, "\(name), \(space), \(size) pixels")
+                }
+                XCTAssertEqual(PhotoRenderer.source(url, raw: false, maxPixels: 2400)?.extent, rect)
+            }
+        }
+    }
+
+    func testLibraryThumbnailFollowsTheEdit() async throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: PhotoRenderer.sRGB,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.setFillColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+        let data = try XCTUnwrap(UIImage(cgImage: try XCTUnwrap(ctx.makeImage())).pngData())
+        let library = MediaLibrary(folder: folder.appendingPathComponent("Library", isDirectory: true))
+        let added = try await library.add(data: data, name: "GREY.png", camera: "Test", source: .photos)
+        var shot = try XCTUnwrap(added)
+        func light(_ image: UIImage?) throws -> Int {
+            Int(PhotoRenderer.sample(CIImage(cgImage: try XCTUnwrap(image?.cgImage)), limit: 4).3[0])
+        }
+        let before = await library.edited(shot, maxPixels: 360)
+        let plain = try light(before)
+        var recipe = PhotoRecipe()
+        recipe.exposure = 1
+        shot.edit = recipe
+        let brighter = await library.edited(shot, maxPixels: 360)
+        XCTAssertGreaterThan(try light(brighter), plain + 25)
+        shot.edit = nil
+        let reverted = await library.edited(shot, maxPixels: 360)
+        XCTAssertEqual(try light(reverted), plain)
+    }
+
     func testNormalizedCubeAndSDRContract() throws {
         XCTAssertNoThrow(try LUTCube(text: "LUT_3D_INPUT_RANGE 0 1\n" + identity))
         XCTAssertThrowsError(try LUTCube(text: "LUT_3D_INPUT_RANGE -1 2\n" + identity))

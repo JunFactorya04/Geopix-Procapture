@@ -190,24 +190,10 @@ struct MediaDetailView: View {
             return
         }
         image = await library.image(for: shot, maxPixels: 2400)
-        if let edit = shot.edit { image = await Self.rendered(shot, edit) ?? image }
+        if shot.edit != nil { image = await library.edited(shot, maxPixels: 2400) ?? image }
         guard let file = shot.previewFile else { return }
         let url = library.url(of: file)
         info = await Task.detached(priority: .utility) { Self.exif(url) }.value
-    }
-
-    /// The shot with its edit applied (screen size), so the detail shows what Export would make.
-    private static func rendered(_ shot: MediaShot, _ edit: PhotoRecipe) async -> UIImage? {
-        let library = MediaLibrary.shared
-        let raw = edit.useRaw ? shot.files.first(where: \.isRaw) : nil
-        guard let file = raw ?? shot.previewFile else { return nil }
-        let url = library.url(of: file)
-        let cube = await LookStore.shared.cube(for: edit.look)
-        return await Task.detached(priority: .userInitiated) {
-            guard let src = PhotoRenderer.source(url, raw: raw != nil, maxPixels: 2400, develop: edit.develop) else { return nil }
-            let shrink = PhotoRenderer.shrink(src, of: url, raw: raw != nil)
-            return PhotoRenderer.cgImage(PhotoRenderer.apply(edit, to: src, cube: cube, shrink: shrink)).map(UIImage.init(cgImage:))
-        }.value
     }
 
     /// Camera, date, exposure and lens from the file's EXIF / TIFF tags (read only, never changed).

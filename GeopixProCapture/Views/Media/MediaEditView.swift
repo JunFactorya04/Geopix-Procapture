@@ -227,7 +227,10 @@ private struct StripTile: View {
                 if shot.isVideo { StripMark(text: length ?? "", symbol: "play.fill") }
             }
             .contentShape(Rectangle())
-            .task(id: shot.previewFile?.storedName) { image = await MediaLibrary.shared.image(for: shot, maxPixels: 360) }
+            .task(id: shot.look) {
+                if image == nil { image = await MediaLibrary.shared.image(for: shot, maxPixels: 360) }
+                image = await MediaLibrary.shared.edited(shot, maxPixels: 360) ?? image
+            }
             .task(id: shot.id) {
                 guard let file = shot.files.first(where: \.isVideo) else { return }
                 let asset = AVURLAsset(url: MediaLibrary.shared.url(of: file))

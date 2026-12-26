@@ -530,8 +530,11 @@ struct MediaTile: View {
                         .padding(.trailing, 28).padding(.bottom, 4)
                 }
             }
+            .task(id: shot.look) {
+                if image == nil { image = await MediaLibrary.shared.image(for: shot, maxPixels: 360) }
+                image = await MediaLibrary.shared.edited(shot, maxPixels: 360) ?? image
+            }
             .task(id: shot.previewFile?.storedName) {
-                image = await MediaLibrary.shared.image(for: shot, maxPixels: 360)
                 if let clip = shot.files.first(where: \.isVideo) {
                     let seconds = (try? await AVURLAsset(url: MediaLibrary.shared.url(of: clip)).load(.duration).seconds) ?? 0
                     let t = Int(seconds.rounded())
