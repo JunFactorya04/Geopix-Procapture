@@ -16,15 +16,26 @@ struct SLog3Look: Identifiable, Hashable, Sendable {
     var black = 0.0
 
     var id: String { "slog3:\(name)" }
+    /// As people read it.
+    var title: String { name.replacingOccurrences(of: "_", with: " ") }
     var fileName: String { "Geopix_Cine_Slog3_\(name)" }
 
-    static let all: [SLog3Look] = [
+    /// Five colours, each with the full curve and a soft one with open darks.
+    static let all: [SLog3Look] = colours + colours.map(\.soft)
+
+    private static let colours: [SLog3Look] = [
         SLog3Look(name: "Neutral"),
-        SLog3Look(name: "Warm", saturation: 1.05, light: SIMD3(1.09, 1, 0.86), darks: SIMD3(0.012, 0.004, -0.004)),
-        SLog3Look(name: "Teal", contrast: 1.32, saturation: 1.1, darks: SIMD3(-0.035, 0.012, 0.03), brights: SIMD3(0.03, 0.006, -0.035)),
-        SLog3Look(name: "Soft", contrast: 1.08, grey: 0.125, saturation: 0.88, darks: SIMD3(0.004, 0.004, 0.012), black: 0.03),
-        SLog3Look(name: "Night", contrast: 1.4, grey: 0.095, saturation: 0.95, light: SIMD3(0.84, 1, 1.22), darks: SIMD3(-0.012, 0, 0.018)),
+        // Under warm lamps: takes the orange out, keeps skin.
+        SLog3Look(name: "Tungsten", contrast: 1.3, light: SIMD3(0.86, 1, 1.22), darks: SIMD3(-0.008, 0, 0.01), brights: SIMD3(0.012, 0.004, -0.008)),
+        SLog3Look(name: "Ice", contrast: 1.34, saturation: 0.92, light: SIMD3(0.95, 1, 1.07), darks: SIMD3(-0.03, 0.004, 0.04), brights: SIMD3(-0.015, 0.006, 0.016)),
+        SLog3Look(name: "Tropic", saturation: 1.12, light: SIMD3(1.06, 1, 0.88), darks: SIMD3(-0.014, 0.022, -0.004), brights: SIMD3(0.024, 0.01, -0.03)),
+        SLog3Look(name: "Dream", contrast: 1.2, saturation: 1.02, darks: SIMD3(-0.025, 0.012, 0.03), brights: SIMD3(0.028, 0, -0.012), black: 0.015),
     ]
+
+    private var soft: SLog3Look {
+        SLog3Look(name: name + "_Soft", contrast: contrast * 0.86, grey: grey * 1.12, saturation: saturation * 0.92, light: light,
+                  darks: darks * 0.7, brights: brights * 0.7, black: black + 0.02)
+    }
 
     static func look(_ id: String?) -> SLog3Look? { all.first { $0.id == id } }
 

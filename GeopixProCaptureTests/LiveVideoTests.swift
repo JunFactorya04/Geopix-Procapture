@@ -75,7 +75,7 @@ final class LiveVideoTests: XCTestCase {
 
     func testCubeFileReadsBackTheSame() throws {
         let cube = LUTCube(size: 33, data: SLog3Look.all[2].cube().withUnsafeBufferPointer { Data(buffer: $0) })
-        let again = try LUTCube(text: cube.text(title: "Geopix_Cine_Slog3_Teal"))
+        let again = try LUTCube(text: cube.text(title: "Geopix_Cine_Slog3_Ice"))
         XCTAssertEqual(again.size, 33)
         let a: [Float] = cube.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         let b: [Float] = again.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }

@@ -45,7 +45,7 @@ final class LiveLUT {
     }
 
     static func shortName(_ look: String) -> String {
-        SLog3Look.look(look)?.name ?? LookStore.shared.name(of: look)
+        SLog3Look.look(look)?.title ?? LookStore.shared.name(of: look)
     }
 
     /// Choosing a look starts at its full strength.

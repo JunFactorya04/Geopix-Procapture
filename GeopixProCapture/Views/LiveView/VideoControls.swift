@@ -222,7 +222,7 @@ struct LUTMenu: View {
             Toggle("S-Log3 to Rec.709", isOn: Binding(get: { camera.lut.log }, set: { camera.lut.log = $0 }))
             Picker("LUT", selection: Binding(get: { camera.lut.look }, set: { camera.lut.choose($0) })) {
                 Text("None").tag(String?.none)
-                ForEach(SLog3Look.all) { Text($0.name).tag(String?.some($0.id)) }
+                ForEach(SLog3Look.all) { Text($0.title).tag(String?.some($0.id)) }
                 ForEach(store.user.filter { $0.cubeFile != nil }) { Text($0.name).tag(String?.some("user:\($0.id)")) }
             }
         }
