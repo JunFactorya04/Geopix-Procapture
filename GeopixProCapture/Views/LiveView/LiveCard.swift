@@ -9,7 +9,7 @@ struct LiveCard: View {
     var onReconnect: (() -> Void)? = nil
 
     private static let photoGlass: CGFloat = 44
-    private static let photoGlassMinimum: CGFloat = 38
+    private static let photoGlassMinimum: CGFloat = 32
     private static let videoGlassMinimum: CGFloat = 50
 
     /// A whole 3:2 picture as wide as the card, and its values.
