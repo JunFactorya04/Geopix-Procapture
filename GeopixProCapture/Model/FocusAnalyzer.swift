@@ -32,6 +32,16 @@ enum FocusAnalyzer {
         /// Tenengrad sharpness in the focus region. Only comparable within one scene.
         let score: Double
         let histogram: Histogram
+        let vector: Vectorscope
+    }
+
+    /// How often each colour appears: Cb to the right, Cr up, neutral in the middle.
+    struct Vectorscope: Equatable, Sendable {
+        static let side = 32
+        /// Magnifies the middle, where most scenes are.
+        static let gain: Float = 1.5
+        /// 0…1, row 0 at the top.
+        var cells = [Float](repeating: 0, count: side * side)
     }
 
     struct Histogram: Equatable, Sendable {
@@ -104,6 +114,8 @@ enum FocusAnalyzer {
         hist.shadowsClipped = Float(dark) * inv
         hist.highlightsClipped = Float(bright) * inv
 
+        let vector = vectorscope(rgba, width: w, height: h)
+
         // 3. Sobel gradients with vImage, magnitude with vDSP.
         var gx = [Float](repeating: 0, count: n)
         var gy = [Float](repeating: 0, count: n)
@@ -166,7 +178,38 @@ enum FocusAnalyzer {
         }
 
         return Result(width: w, height: h, overlay: overlay, peakingPixels: peakingPixels, zebraPixels: zebraPixels,
-                      score: score, histogram: hist)
+                      score: score, histogram: hist, vector: vector)
+    }
+
+    /// Every third pixel of every third row is plenty for a small scope.
+    private static func vectorscope(_ rgba: [UInt8], width w: Int, height h: Int) -> Vectorscope {
+        let side: Int = Vectorscope.side
+        let half: Float = Float(side) / 2
+        let scale: Float = Vectorscope.gain * Float(side) / 255
+        var counts = [Float](repeating: 0, count: side * side)
+        rgba.withUnsafeBufferPointer { (px: UnsafeBufferPointer<UInt8>) -> Void in
+            for yy in stride(from: 0, to: h, by: 3) {
+                for xx in stride(from: 0, to: w, by: 3) {
+                    let i: Int = (yy * w + xx) * 4
+                    let r: Float = Float(px[i])
+                    let g: Float = Float(px[i + 1])
+                    let b: Float = Float(px[i + 2])
+                    var cb: Float = -0.1146 * r
+                    cb -= 0.3854 * g
+                    cb += 0.5 * b
+                    var cr: Float = 0.5 * r
+                    cr -= 0.4542 * g
+                    cr -= 0.0458 * b
+                    let col: Int = min(side - 1, max(0, Int(half + cb * scale)))
+                    let row: Int = min(side - 1, max(0, Int(half - cr * scale)))
+                    counts[row * side + col] += 1
+                }
+            }
+        }
+        let top: Float = max(1, counts.max() ?? 1)
+        var scope = Vectorscope()
+        for i in counts.indices where counts[i] > 0 { scope.cells[i] = (counts[i] / top).squareRoot() }
+        return scope
     }
 
     /// Value above which the top `keepTop` fraction of magnitudes lie (512-bin histogram over 0…4).

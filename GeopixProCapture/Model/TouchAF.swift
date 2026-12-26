@@ -27,6 +27,15 @@ enum TouchAF {
         return CGPoint(x: clamp(x), y: clamp(y))
     }
 
+    /// The way back: where a point of the picture is in the view, as a unit point of the view.
+    static func viewPoint(image p: CGPoint, viewSize: CGSize, imageSize: CGSize, fill: Bool) -> CGPoint {
+        guard viewSize.width > 0, viewSize.height > 0, imageSize.width > 0, imageSize.height > 0 else { return p }
+        let (sx, sy) = (viewSize.width / imageSize.width, viewSize.height / imageSize.height)
+        let s: CGFloat = fill ? max(sx, sy) : min(sx, sy)
+        let across: CGFloat = imageSize.width * s / viewSize.width, down: CGFloat = imageSize.height * s / viewSize.height
+        return CGPoint(x: 0.5 + (p.x - 0.5) * across, y: 0.5 + (p.y - 0.5) * down)
+    }
+
     /// Sony AF Area Position value: x in the high 16 bits (0…639), y in the low 16 bits (0…479).
     static func sonyValue(_ p: CGPoint) -> UInt32 {
         let x = UInt32(min(639, max(0, (p.x * 640).rounded(.down))))

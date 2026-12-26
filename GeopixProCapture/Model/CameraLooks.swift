@@ -11,7 +11,7 @@ struct CameraLook: Codable, Identifiable, Hashable, Sendable {
     let name: String
     /// What the look is for: Portrait, Landscape, Street...
     let group: String
-    /// ΔE00 of the source file against the look it copies, as its author measured it (mean, 95th percentile).
+    /// R5 source simulation statistics. Not measured on the A7 IV or in GeoPix.
     let mean: Double
     let p95: Double
     let offset: Int
@@ -26,7 +26,9 @@ enum CameraLooks {
 
     static let all: [CameraLook] = {
         guard let url = file("CameraLooks", "json"), let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([CameraLook].self, from: data)) ?? []
+        guard let rows = try? JSONDecoder().decode([CameraLook].self, from: data),
+              Set(rows.map(\.id)).count == rows.count else { return [] }
+        return rows
     }()
     /// Group names in the order of the index.
     static let groups: [String] = all.reduce(into: []) { if $0.last != $1.group { $0.append($1.group) } }
@@ -39,8 +41,25 @@ enum CameraLooks {
     /// The look and its variants (Portra 400: B, NB, Linear...), in order.
     static func variants(_ look: CameraLook) -> [CameraLook] { families[look.family] ?? [look] }
 
+    static func matches(_ query: String) -> [CameraLook] {
+        let terms = tokens(query)
+        guard !terms.isEmpty else { return [] }
+        return all.filter { row in
+            let index = searchIndex[row.id] ?? ""
+            return terms.allSatisfy { index.contains($0) }
+        }
+    }
+
+    private static func tokens(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+    private static let searchIndex = Dictionary(uniqueKeysWithValues: all.map { row in
+        let words = tokens([row.name, row.title, row.variant, row.brand, row.group, row.id].joined(separator: " "))
+        return (row.id, words.joined(separator: " ") + " " + words.joined())
+    })
+
     static func cube(_ look: CameraLook) -> LUTCube? {
-        guard look.offset >= 0, look.length > 0, look.offset + look.length <= blob.count else { return nil }
+        guard look.offset >= 0, look.length > 0, look.offset <= blob.count, look.length <= blob.count - look.offset else { return nil }
         let start = blob.startIndex + look.offset
         return unpack(blob.subdata(in: start..<start + look.length))
     }

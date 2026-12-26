@@ -12,20 +12,29 @@ struct Viewfinder: View {
     var fill = false
     /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
     var minimal = false
-    /// Fill the whole screen: a 3:2 picture loses a strip at the top and bottom, but there are no bars.
+    /// Fill all the room: a 3:2 picture may lose a strip at the top and bottom, but there are no bars.
     var cover = false
+    /// Console: only the focus frame on the picture; LiveCard shows the values below it.
+    var clean = false
 
-    /// Width over height of the picture, so that all of it shows, as on the camera's screen. nil = all
-    /// the room (offline message).
-    private var shape: CGFloat? {
-        if camera.isOffline || cover { return nil }
+    /// Width over height of the picture, so that all of it shows, as on the camera's screen, 3:2 in Video too
+    /// when the camera sends that. nil = all the room (offline message).
+    static func shape(of camera: CameraModel) -> CGFloat? {
+        if camera.isOffline { return nil }
         if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
         return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
+    }
+
+    /// Where the focus point, a place on the picture, is in a view that may cut the picture or have bars.
+    private func focusPlace(in size: CGSize) -> CGPoint {
+        guard !camera.isDemo, let picture = camera.frame?.size else { return camera.focusPoint }
+        return TouchAF.viewPoint(image: camera.focusPoint, viewSize: size, imageSize: picture, fill: fill)
     }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
+            let place = focusPlace(in: size)
             ZStack {
                 Group {
                     if camera.isOffline {
@@ -62,7 +71,7 @@ struct Viewfinder: View {
                     .frame(width: size.width, height: size.height)
                     .background(Color.black)
                     .clipped()
-                    .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
+                    .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: place.x, y: place.y))
                     .animation(.smooth, value: camera.magnification)
                 // Offline there is only the message and its button: nothing is drawn over them.
                 if !camera.isOffline {
@@ -70,10 +79,10 @@ struct Viewfinder: View {
                     FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf,
                                sharp: camera.focusMode == .mf && camera.assist.inFocus)
                         .frame(width: 54, height: 54)
-                        .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
+                        .position(x: place.x * size.width, y: place.y * size.height)
                         .animation(.snappy, value: camera.focusPoint)
                         .allowsHitTesting(false)
-                    if minimal { minimalOverlays } else { overlays }
+                    if clean { movieSwitch } else if minimal { minimalOverlays } else { overlays }
                 }
                 LinkBanner()
                     .padding(.top, minimal ? 40 : 10)
@@ -88,7 +97,7 @@ struct Viewfinder: View {
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(.horizontal, 24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, minimal ? 70 : 44)
+                        .padding(.bottom, minimal ? 70 : (clean ? 10 : 44))
                         .allowsHitTesting(false)
                         .task(id: hint) {
                             try? await Task.sleep(for: .seconds(4))
@@ -96,9 +105,12 @@ struct Viewfinder: View {
                         }
                 }
                 if camera.loupe && camera.magnification == 1 && !camera.isOffline {
-                    LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus)
+                    // On the live card never more than a good quarter of the picture's width.
+                    let side: CGFloat = clean ? min(112, size.width * 0.28) : 112
+                    let edge: CGFloat = side / 2 + (clean ? 8 : 14)
+                    LoupeView(source: camera.captureMode == .video && camera.lut.isActive ? camera.frame?.cgImage : camera.assist.source, point: camera.focusPoint, inFocus: camera.assist.inFocus, side: side)
                         // Full screen: lower, clear of the AF / MAG keys and the top bar.
-                        .position(x: camera.focusPoint.x > 0.6 ? 70 : size.width - 70, y: minimal ? size.height * 0.5 : 92)
+                        .position(x: camera.focusPoint.x > 0.6 ? edge : size.width - edge, y: minimal ? size.height * 0.5 : (clean ? edge : 92))
                         .allowsHitTesting(false)
                 }
             }
@@ -112,19 +124,21 @@ struct Viewfinder: View {
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture().onEnded { value in
-                    camera.focusPoint = CGPoint(x: min(max(value.location.x / size.width, 0.05), 0.95),
-                                                y: min(max(value.location.y / size.height, 0.05), 0.95))
                     // The camera's AF frame follows, on the picture itself (a grid tile may show bars).
                     let imageSize = camera.isDemo ? CGSize(width: 3, height: 2) : (camera.frame?.size ?? CGSize(width: 3, height: 2))
-                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: fill, fit: !fill))
+                    let point = TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: fill, fit: !fill)
+                    // The simulated scene takes any shape.
+                    let shown = camera.isDemo ? CGPoint(x: value.location.x / size.width, y: value.location.y / size.height) : point
+                    camera.focusPoint = CGPoint(x: min(max(shown.x, 0.05), 0.95), y: min(max(shown.y, 0.05), 0.95))
+                    camera.touchFocus(at: point)
                 }
             )
         }
-        .modifier(FrameShape(ratio: fill ? shape : 3 / 2))
-        .clipShape(RoundedRectangle(cornerRadius: minimal ? 0 : 16, style: .continuous))
+        .modifier(FrameShape(ratio: fill ? (cover ? nil : Self.shape(of: camera)) : 3 / 2))
+        .clipShape(RoundedRectangle(cornerRadius: minimal || clean ? 0 : 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.orange, lineWidth: badge == nil ? 0 : 3)
+                .strokeBorder(Color.orange, lineWidth: badge == nil || clean ? 0 : 3)
                 .allowsHitTesting(false)
         }
         .animation(.snappy, value: badge)
@@ -133,6 +147,20 @@ struct Viewfinder: View {
         .accessibilityElement(children: camera.isOffline ? .contain : .ignore)
         .accessibilityLabel(camera.isOffline ? "Camera offline" : "Live view. Focus \(camera.focusDistanceText). Tap to move the focus point; with AF on, the camera focuses there.")
         .frame(maxWidth: fill ? .infinity : nil, maxHeight: fill ? .infinity : nil)
+    }
+
+    @ViewBuilder
+    private var movieSwitch: some View {
+        if camera.captureMode == .video, camera.cameraInMovieMode == false {
+            Label("Set the camera's Photo/Movie switch to Movie", systemImage: "video.slash")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(.black)
+                .background(Color.yellow, in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, 10)
+                .allowsHitTesting(false)
+        }
     }
 
     /// Histogram (top left, under the monitor's top bar) and the movie-dial warning only.

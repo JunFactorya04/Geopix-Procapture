@@ -13,6 +13,8 @@
             <array><string>geopix</string></array>
         </dict>
     </array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Geopix shows where you are and uses the local time zone to set your camera's clock.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save photos from your camera to your library.</string>
 	<key>NSLocalNetworkUsageDescription</key>

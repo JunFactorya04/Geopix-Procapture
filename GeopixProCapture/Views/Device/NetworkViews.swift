@@ -164,15 +164,15 @@ struct NetworkSheet: View {
         .onAppear {
             book.watch()
             if nav.teamLink != nil { team = true }
-            else if !team { scanner.scan() }
+            else if !team { scanner.scan(first: rig.recents.filter { !rig.isConnected($0) }) }
         }
         .onChange(of: nav.teamLink) { _, link in if link != nil { team = true } }
         .onChange(of: team) { _, active in
             if active { scanner.stop() }
-            else { book.refresh(); scanner.scan() }
+            else { book.refresh(); scanner.scan(first: rig.recents.filter { !rig.isConnected($0) }) }
         }
         .onDisappear { scanner.stop() }
-        .onChange(of: book.current?.address) { _, _ in if !team { scanner.scan() } }
+        .onChange(of: book.current?.address) { _, _ in if !team { scanner.scan(first: rig.recents.filter { !rig.isConnected($0) }) } }
         .onChange(of: scanner.found) { _, found in if !team { rig.autoConnect(found) } }
     }
 
@@ -246,7 +246,7 @@ struct NetworkSheet: View {
                 Text("Cameras")
                 Spacer()
                 Button {
-                    scanner.scan()
+                    scanner.scan(first: rig.recents.filter { !rig.isConnected($0) })
                 } label: {
                     // Both states keep the same width.
                     ZStack {

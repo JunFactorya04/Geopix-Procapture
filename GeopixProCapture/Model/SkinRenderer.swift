@@ -12,17 +12,19 @@ enum SkinRenderer {
         /// How much is skin, over `rect`.
         let skin: CIImage
     }
-    private final class Box { let faces: [Found]; init(_ f: [Found]) { faces = f } }
 
     /// The faces of the last photos: finding and measuring them takes far longer than drawing.
-    private static let known: NSCache<CIImage, Box> = {
-        let store = NSCache<CIImage, Box>()
-        store.countLimit = 2
-        return store
-    }()
+    private static let known = RecentPhotos<[Found]>()
     private static let measured: CGFloat = 260
 
     static func hasFace(_ photo: CIImage) -> Bool { !faces(in: photo).isEmpty }
+
+    /// The largest face with its forehead and neck, 0…1 of the photo from its top left.
+    static func mainFace(in photo: CIImage) -> CGRect? {
+        guard let r = faces(in: photo).first?.rect else { return nil }
+        let e = photo.extent
+        return CGRect(x: (r.minX - e.minX) / e.width, y: (e.maxY - r.maxY) / e.height, width: r.width / e.width, height: r.height / e.height)
+    }
 
     static func apply(_ skin: SkinEdit, to photo: CIImage) -> CIImage {
         guard !skin.isIdle, !photo.extent.isInfinite, !photo.extent.isEmpty else { return photo }
@@ -35,10 +37,10 @@ enum SkinRenderer {
                     "inputBVector": CIVector(x: 0, y: 0, z: 4, w: 0),
                 ]).cropped(to: face.rect).composited(over: image)
             }
-            let lost = min(1, max(0, skin.smooth / 100)) * (1 - min(1, max(0, skin.texture / 100))) * 0.8
+            let lost = min(1, max(0, skin.smooth / 100)) * (1 - min(1, max(0, skin.texture / 100)))
             if lost > 0.01 {
                 let part = image.cropped(to: face.rect)
-                let soft = part.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.6, face.width * 0.006)])
+                let soft = part.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.6, face.width * 0.008)])
                     .cropped(to: face.rect)
                 let less = part.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: soft, kCIInputTimeKey: lost])
                 image = less.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: part, kCIInputMaskImageKey: face.skin])
@@ -51,10 +53,7 @@ enum SkinRenderer {
     // MARK: Finding
 
     private static func faces(in photo: CIImage) -> [Found] {
-        if let hit = known.object(forKey: photo) { return hit.faces }
-        let found = detect(photo).compactMap { measure($0, in: photo) }
-        known.setObject(Box(found), forKey: photo)
-        return found
+        known.value(of: photo) { detect(photo).compactMap { measure($0, in: photo) } }
     }
 
     /// `part` of the photo at `scale`, as a picture that starts at zero.
@@ -127,6 +126,6 @@ enum SkinRenderer {
 
     /// For tests: the photo with a face whose outlines are given.
     static func remember(_ face: Outline, in photo: CIImage) {
-        known.setObject(Box([measure(face, in: photo)].compactMap { $0 }), forKey: photo)
+        known.keep([measure(face, in: photo)].compactMap { $0 }, of: photo)
     }
 }

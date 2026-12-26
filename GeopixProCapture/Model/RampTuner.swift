@@ -24,8 +24,12 @@ struct RampShoot: Codable, Identifiable, Sendable {
         var live: Double?
         /// The person's EV when it was taken.
         var ev: Double
+        /// The person kept the shutter time.
+        var held: Bool? = nil
+        /// The aperture the ramp chose, see `ExposureRamp.Exposure.opening`.
+        var opening: Double? = nil
 
-        var stops: Double { log2(shutter * iso / 100) }
+        var stops: Double { log2(shutter * iso / 100) + (opening ?? 0) }
         /// The light itself, whatever the camera was set to.
         var scene: Double { level - stops }
     }
@@ -85,6 +89,13 @@ enum RampTuner {
             if ramp.offset != sample.ev { ramp.offset = sample.ev }
             // In Trail and Multi Box the runner decided the time, now as then.
             if shoot.kind != .timelapse { camera.shutter = sample.shutter }
+            var range = range
+            // The aperture as it was then: only shutter and ISO are tried anew.
+            camera.opening = sample.opening
+            if sample.held == true {
+                camera.shutter = sample.shutter
+                range.hold(sample.shutter)
+            }
             let photo = ExposureRamp.Reading(level: sample.scene + camera.stops, clipped: sample.clipped, exposure: camera)
             let decision = shoot.kind == .timelapse
                 ? ramp.add(photo, camera: camera, range: range, interval: shoot.interval, live: sample.live)
@@ -130,7 +141,17 @@ enum RampTuner {
                 }
             }
         }
-        best.night = night(shoots, now: now.night)
+        var candidate = best
+        candidate.night = night(shoots, now: now.night)
+        if candidate != best {
+            let scores = shoots.map { replay($0, candidate) }
+            let sum = total(scores)
+            if sum.cost < before.cost * better,
+               zip(scores, own).allSatisfy({ $0.cost <= $1.cost * worse + 0.01 }) {
+                best = candidate
+                after = sum
+            }
+        }
         return best == now ? nil : Suggestion(tuning: best, before: before, after: after)
     }
 

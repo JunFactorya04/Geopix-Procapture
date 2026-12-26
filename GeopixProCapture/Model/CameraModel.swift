@@ -187,6 +187,13 @@ final class CameraModel {
     var cameraInMovieMode: Bool?
     /// Digital zoom steps of the live picture.
     static let zoomLevels: [Double] = [1, 2, 5, 10]
+    /// The camera's own clock against the real time (see CameraClock.swift).
+    var clock: CameraClock.State = .unknown
+    /// Compared on this link already.
+    @ObservationIgnored var clockChecked = false
+    /// A timelapse or another long shoot runs: its photos must not jump in time.
+    @ObservationIgnored var shootRuns: () -> Bool = { false }
+    func clockHeld() -> Bool { recording || transfers > 0 || shootRuns() }
     var shots = 0
     var flash = false
     /// Latest live-view frame from a real camera (nil in demo).
@@ -363,6 +370,7 @@ final class CameraModel {
         transport = t
         cameraName = name
         identified = true
+        clock = .right
         connection = .connected
         focusPosition = DemoScene.foreground.depth
         if name.contains("Sony") {
@@ -370,6 +378,10 @@ final class CameraModel {
                        options: [.file: ["XAVC HS 4K", "XAVC S 4K", "XAVC S HD", "XAVC S-I 4K", "XAVC S-I HD"],
                                  .rate: ["50p", "25p"], .quality: ["140M 4:2:2 10bit", "100M 4:2:0 8bit", "60M 4:2:0 8bit"],
                                  .profile: ["Off"] + (1...11).map { "PP\($0)" }])
+            if name.contains("FX30") {
+                let list = ["200", "250", "320", "400", "500", "640", "800", "1000", "1250", "1600", "2000", "2500", "3200"]
+                applyMovie(values: movieValues.merging([.ei: "800"]) { $1 }, options: movieOptions.merging([.ei: list]) { $1 })
+            }
         }
         t.start()
     }
@@ -390,10 +402,47 @@ final class CameraModel {
         return opts.indices.contains(i) ? opts[i] : "--"
     }
 
+    var hasPendingExposureEdit: Bool {
+        pendingSend[.iso] != nil || pendingSend[.shutter] != nil || pendingSend[.aperture] != nil || pendingSend[.mode] != nil
+    }
+
     func set(_ s: Setting, index: Int) {
         settings[s] = index
         let opts = options(s)
+        settling[s] = nil
+        reported[s] = nil
+        edits += 1
         if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
+    }
+
+    /// What the camera itself said since the last value was sent with `set`; nil = nothing yet.
+    @ObservationIgnored private(set) var reported: [Setting: String] = [:]
+    /// Grows with every value set, by the app or by hand.
+    @ObservationIgnored private(set) var edits = 0
+
+    /// What was sent and is not confirmed yet. A camera goes on reporting the old value for a moment.
+    @ObservationIgnored private var settling: [Setting: String] = [:]
+    /// What the camera said meanwhile.
+    @ObservationIgnored private var heard: [Setting: String] = [:]
+    @ObservationIgnored private var settleTasks: [Setting: Task<Void, Never>] = [:]
+    static let settleTime = 1.5
+
+    private func settle(_ s: Setting, on value: String) {
+        settling[s] = value
+        heard[s] = nil
+        settleTasks[s]?.cancel()
+        settleTasks[s] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.settleTime))
+            guard !Task.isCancelled, let self else { return }
+            // Not taken by the camera: its own value counts again.
+            self.settling[s] = nil
+            if let value = self.heard.removeValue(forKey: s), self.pendingSend[s] == nil { self.show(s, value) }
+        }
+    }
+
+    private func show(_ s: Setting, _ value: String) {
+        // Written only when it changes: every write draws all the cells and the ring again.
+        if let i = options(s).firstIndex(of: value), settings[s] != i { settings[s] = i }
     }
 
     /// Dial turns: show the new value at once, send it to the camera once the dial rests (300 ms).
@@ -401,20 +450,37 @@ final class CameraModel {
         let opts = options(s)
         guard opts.indices.contains(index) else { return }
         settings[s] = index
+        edits += 1
         pendingSend[s]?.cancel()
         pendingSend[s] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
             self.pendingSend[s] = nil
+            if self.transport != nil { self.settle(s, on: opts[index]) }
             self.transport?.set(s, value: opts[index])
         }
     }
 
     /// A transport reports a setting's current value and, optionally, what the camera accepts.
     func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
-        if let ability, !ability.isEmpty { remoteOptions[s] = ability }
+        if let ability, !ability.isEmpty, remoteOptions[s] != ability {
+            // Another list: the value on screen keeps its name, not its place.
+            let now = settings[s].flatMap { options(s).indices.contains($0) ? options(s)[$0] : nil }
+            remoteOptions[s] = ability
+            if let now { show(s, now) }
+        }
+        if let value { reported[s] = value }
         guard let value, pendingSend[s] == nil else { return } // the dial is being turned: the finger wins
-        if let i = options(s).firstIndex(of: value) { settings[s] = i }
+        if let sent = settling[s] {
+            guard value == sent else {
+                heard[s] = value
+                return
+            }
+            settling[s] = nil
+            heard[s] = nil
+            settleTasks[s]?.cancel()
+        }
+        show(s, value)
     }
 
     // MARK: Connection
@@ -562,6 +628,8 @@ final class CameraModel {
         }
         lastFrameAt = nil
         lastActivity = nil
+        clock = .unknown
+        clockChecked = false
         identified = false
         stranger = nil
         transport?.stop()

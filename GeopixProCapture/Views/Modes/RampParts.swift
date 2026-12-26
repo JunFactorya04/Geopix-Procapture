@@ -13,8 +13,9 @@ extension AutoRamp {
         case .waiting: return ("Waiting for a photo", .secondary)
         case .switching: return ("Setting mode M…", .secondary)
         case .needsManual: return (bulb == nil ? "Set the camera to M" : "Set the camera to Bulb", .orange)
-        case .limit: return (ramp.error < 0 ? "At max ISO" : bulb == nil ? "At fastest shutter" : "At lowest ISO", .orange)
+        case .limit: return (ramp.error < 0 ? "At max ISO" : bulb == nil && !holdsShutter ? "At fastest shutter" : "At lowest ISO", .orange)
         case .focusing: return ("Timelapse paused", .orange)
+        case .running where warnsDark: return ("Dark start, raise EV", .orange)
         case .running: return ("\(photos) photos", .green)
         }
     }
@@ -73,6 +74,51 @@ struct RampTile: View {
         .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) \(value)")
+    }
+}
+
+/// Shutter and aperture; the lit one stays as it is, and only one can be lit.
+struct RampPriorityTiles: View {
+    let ramp: AutoRamp
+    let camera: CameraModel
+
+    var body: some View {
+        let held = ramp.holdsShutter
+        Button { ramp.holdsShutter = true } label: { tile("Shutter", camera.value(.shutter), lit: held) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Keep shutter")
+            .accessibilityValue(camera.value(.shutter))
+            .accessibilityAddTraits(held ? .isSelected : [])
+        // Held down: all apertures of the lens.
+        Menu {
+            Picker("Aperture", selection: Binding(get: { camera.settings[.aperture] ?? 0 },
+                                                  set: { camera.set(.aperture, index: $0) })) {
+                ForEach(Array(camera.options(.aperture).enumerated()), id: \.offset) { Text($1).tag($0) }
+            }
+        } label: { tile("Aperture", camera.value(.aperture), lit: !held) } primaryAction: { ramp.holdsShutter = false }
+            .accessibilityLabel("Keep aperture")
+            .accessibilityValue(camera.value(.aperture))
+            .accessibilityAddTraits(held ? [] : .isSelected)
+    }
+
+    private func tile(_ title: String, _ value: String, lit: Bool) -> some View {
+        VStack(spacing: 1) {
+            Text(value).font(.headline).monospacedDigit().rollingNumber(value)
+            HStack(spacing: 3) {
+                Image(systemName: lit ? "lock.fill" : "lock.open")
+                Text(title)
+            }
+            .font(.caption2)
+            .foregroundStyle(lit ? Color.orange : Color.secondary)
+        }
+        .foregroundStyle(Color.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 42)
+        .background(lit ? Color.orange.opacity(0.18) : Color(.tertiarySystemFill),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .ignore)
     }
 }
 

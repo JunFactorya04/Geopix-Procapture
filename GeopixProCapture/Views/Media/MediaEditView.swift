@@ -112,7 +112,7 @@ struct MediaEditView: View {
                 Label("No clips to edit", systemImage: "film")
             } actions: {
                 Button("Import clips", action: importPhotos).buttonStyle(.borderedProminent)
-                Button("Timelapse from photos", action: makeVideo)
+                Button("Timelapse or stars from photos", action: makeVideo)
             }
         }
     }
@@ -143,7 +143,7 @@ struct MediaEditView: View {
             }
             if kind == .video {
                 Menu {
-                    Button("Timelapse from photos", systemImage: "film.stack", action: makeVideo)
+                    Button("Timelapse or stars from photos", systemImage: "film.stack", action: makeVideo)
                     Button("Import clips", systemImage: "square.and.arrow.down", action: importPhotos)
                 } label: {
                     Image(systemName: "plus")
@@ -212,7 +212,7 @@ private struct StripTile: View {
     var body: some View {
         Color(.tertiarySystemFill)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: shot.isVideo ? .fit : .fill) }
             }
             .frame(width: shot.isVideo ? 62 : 42, height: 42)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -227,7 +227,10 @@ private struct StripTile: View {
                 if shot.isVideo { StripMark(text: length ?? "", symbol: "play.fill") }
             }
             .contentShape(Rectangle())
-            .task(id: shot.previewFile?.storedName) { image = await MediaLibrary.shared.image(for: shot, maxPixels: 360) }
+            .task(id: shot.look) {
+                if image == nil { image = await MediaLibrary.shared.image(for: shot, maxPixels: 360) }
+                image = await MediaLibrary.shared.edited(shot, maxPixels: 360) ?? image
+            }
             .task(id: shot.id) {
                 guard let file = shot.files.first(where: \.isVideo) else { return }
                 let asset = AVURLAsset(url: MediaLibrary.shared.url(of: file))

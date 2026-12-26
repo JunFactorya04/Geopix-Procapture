@@ -42,4 +42,15 @@ final class TouchAFTests: XCTestCase {
         XCTAssertTrue(TouchAF.sonyFixedAreas.contains(0x0001)) // Wide
         XCTAssertFalse(TouchAF.sonyFixedAreas.contains(0x0102)) // Flexible Spot M
     }
+
+    /// Video cuts a 3:2 picture to 16:9: the frame stays where the finger was.
+    func testTheFocusFrameStaysUnderTheFingerOnACutPicture() {
+        let view = CGSize(width: 398, height: 224), picture = CGSize(width: 1024, height: 680)
+        for tap in [CGPoint(x: 40, y: 20), CGPoint(x: 199, y: 112), CGPoint(x: 350, y: 200)] {
+            let p = TouchAF.imagePoint(tap: tap, viewSize: view, imageSize: picture, fill: true)
+            let back = TouchAF.viewPoint(image: p, viewSize: view, imageSize: picture, fill: true)
+            XCTAssertEqual(back.x * view.width, tap.x, accuracy: 0.5)
+            XCTAssertEqual(back.y * view.height, tap.y, accuracy: 0.5)
+        }
+    }
 }

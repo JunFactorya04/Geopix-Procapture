@@ -29,6 +29,16 @@ struct CameraEntry: Codable, Hashable, Identifiable {
         let proto = cameraBrand == .sony ? "PTP-IP" : "CCAPI"
         return "\(brand) · \(proto) · \(needsSearch ? "finds the IP itself" : host)"
     }
+
+    /// "WiFi · 172.20.10.3"
+    var place: String { isUSB ? "USB-C cable" : (host.isEmpty ? "WiFi" : "WiFi · \(host)") }
+    var title: String { name.isEmpty ? "\(brand) camera" : CameraCatalog.friendlyName(name) }
+
+    /// The same body at a new address: the router gave it another one.
+    func hasMoved(from old: CameraEntry) -> Bool {
+        guard let identity, !identity.isEmpty, !isUSB, !old.isUSB, id != old.id else { return false }
+        return brand == old.brand && identity == old.identity && name == old.name
+    }
 }
 
 /// One connected (or demo) camera in the Live View tab, with its own live feed, controls and the
@@ -47,6 +57,10 @@ final class CameraSlot: Identifiable {
         self.entry = entry
         self.model = model
     }
+
+    /// It has shown pictures: when its link is lost and the camera answers again, it connects by itself.
+    @ObservationIgnored var wasLive = false
+    @ObservationIgnored var returns = 0
 
     /// Looking for a camera that was added without an IP.
     @ObservationIgnored var search: Task<Void, Never>?
@@ -79,6 +93,8 @@ final class CameraRig {
     /// the first one, Trail and Multi Box ramp every connected camera.
     let ramps = [AutoRamp(), AutoRamp()]
     var ramp: AutoRamp { ramps[0] }
+    /// A box is in the middle of a timelapse, trail or multi box shoot.
+    @ObservationIgnored var boxShoots: () -> Bool = { false }
     func stopRamps() { for ramp in ramps { ramp.stop() } }
     private(set) var recents: [CameraEntry] = []
     /// Cameras auto-connected once this session (so a manual disconnect is not undone by the scan).
@@ -99,6 +115,8 @@ final class CameraRig {
         switch UserDefaults.standard.string(forKey: "demoCamera") {
         case "sony":
             addSimulated(name: "Sony ILCE-7M4", loupe: true)
+        case "fx30":
+            addSimulated(name: "Sony ILME-FX30", loupe: true)
         case "two":
             addSimulated(name: "Canon EOS R6 Mark III", loupe: false)
             addSimulated(name: "Sony ILCE-7M4", loupe: false)
@@ -111,8 +129,8 @@ final class CameraRig {
         }
         // Screenshots of the camera list: a few bodies used before (memory only, never saved).
         if DemoMode.launched, recents.isEmpty {
-            recents = [CameraEntry(brand: "Sony", host: "192.168.122.1", name: "ILCE-7M4"),
-                       CameraEntry(brand: "Canon", host: "172.20.10.4", name: "Canon EOS R6 Mark III"),
+            recents = [CameraEntry(brand: "Sony", host: "192.168.122.1", name: "ILCE-6700"),
+                       CameraEntry(brand: "Canon", host: DemoMode.cameraHost(3), name: "Canon EOS R6 Mark III"),
                        CameraEntry(brand: "Sony", host: CameraEntry.usbHost, name: "Sony ZV-E1"),
                        CameraEntry(brand: "Canon", host: "172.20.10.6", name: "Canon EOS R5")]
         }
@@ -140,6 +158,11 @@ final class CameraRig {
             guard let self, let slot else { return true }
             return self.verify(slot, name: name, id: id)
         }
+        model.shootRuns = { [weak self, weak model] in
+            guard let self else { return false }
+            return self.boxShoots() || self.ramps.contains { $0.isOn && $0.camera === model }
+        }
+        WorldClock.shared.refresh()
         slot.boxes = assignments[slot.storageKey] ?? []
         slots.append(slot)
         selectedID = slot.id
@@ -230,18 +253,49 @@ final class CameraRig {
         }
         entry.network = CameraScanner.currentNetwork()?.subnet
         slot.entry = entry
+        if let old = recents.first(where: { entry.hasMoved(from: $0) }) {
+            if slot.boxes.isEmpty, let boxes = assignments[old.id] {
+                slot.boxes = boxes
+                assignments[slot.storageKey] = boxes
+            }
+            if let left = slots.first(where: { $0 !== slot && $0.isOffline && $0.entry?.id == old.id }) { remove(left) }
+        }
         remember(entry)
         return true
     }
 
     /// A camera found by the scan that was used before connects by itself, once per app session.
     func autoConnect(_ found: [CameraEntry]) {
+        // The demo's list shows a camera that is Online; there is nothing behind it to link to.
+        guard !DemoMode.launched else { return }
         NetworkBook.shared.refresh()
         guard NetworkBook.shared.autoConnect else { return }
         for entry in found where !isFull && !isConnected(entry) && !autoTried.contains(entry.id) {
             guard recents.contains(where: { $0.id == entry.id }) else { continue }
             autoTried.insert(entry.id)
             connect(entry)
+        }
+    }
+
+    /// Keeps the Online marks of cameras used before right while the app is open, whatever tab is on
+    /// screen, and takes back a camera that was switched off and on.
+    func watch(_ scanner: CameraScanner) async {
+        while !Task.isCancelled {
+            let busy = Set(slots.filter { !$0.isOffline }.compactMap { $0.entry?.id })
+            scanner.inUse(busy)
+            for slot in slots where slot.model.isLive {
+                slot.wasLive = true
+                slot.returns = 0
+            }
+            await scanner.check(recents.filter { !busy.contains($0.id) })
+            guard !Task.isCancelled else { return }
+            for slot in slots where slot.isOffline && slot.wasLive && slot.returns < 3 && slot.model.stranger == nil {
+                guard let entry = slot.entry, scanner.found.contains(where: { $0.id == entry.id }) else { continue }
+                slot.returns += 1
+                CameraLog.add("\(entry.detail) answers again, connecting")
+                reconnect(slot)
+            }
+            try? await Task.sleep(for: .seconds(8))
         }
     }
 
@@ -386,8 +440,8 @@ final class CameraRig {
         guard !entry.host.hasPrefix("demo-") else { return }
         var e = entry
         if let old = recents.first(where: { $0.id == entry.id }), e.name.isEmpty { e.name = old.name }
-        // One row per camera on the cable, whatever id iOS gave it last time.
-        recents.removeAll { $0.id == entry.id || Self.sameCable($0, entry) }
+        // One row per camera, whatever id iOS or address the router gave it last time.
+        recents.removeAll { $0.id == entry.id || Self.sameCable($0, entry) || e.hasMoved(from: $0) }
         recents.insert(e, at: 0)
         if recents.count > 6 { recents.removeLast(recents.count - 6) }
         saveRecents()
@@ -398,6 +452,13 @@ final class CameraRig {
         entry.name = slot.model.cameraName
         slot.entry = entry
         remember(entry)
+    }
+
+    /// Deleted from the list: the link ends too, and it does not come back by itself.
+    func delete(_ entry: CameraEntry) {
+        if let slot = slots.first(where: { $0.entry?.id == entry.id }) { remove(slot) }
+        autoTried.insert(entry.id)
+        forget(entry)
     }
 
     func forget(_ entry: CameraEntry) {

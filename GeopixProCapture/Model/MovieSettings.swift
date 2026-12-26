@@ -7,7 +7,7 @@ extension CameraTransport {
 extension CameraModel {
     /// What the camera writes to its card in Video (never the phone's preview).
     enum MovieSetting: String, CaseIterable, Identifiable {
-        case file = "File", rate = "Rate", quality = "Quality", profile = "Profile"
+        case file = "File", rate = "Rate", quality = "Quality", profile = "Profile", ei = "Cine EI"
         var id: String { rawValue }
     }
 
@@ -19,7 +19,7 @@ extension CameraModel {
         if movieOptions != options { movieOptions = options }
         if let profile = values[.profile] { lut.cameraProfile(profile) }
         let text = [movieValues[.file], movieValues[.rate]].compactMap { $0 }.joined(separator: " · ")
-        if !text.isEmpty { movieFormat = text }
+        if !text.isEmpty, movieFormat != text { movieFormat = text }
     }
 
     func canChange(_ s: MovieSetting) -> Bool { !recording && (movieOptions[s]?.count ?? 0) > 1 }
@@ -42,6 +42,10 @@ extension CameraModel {
     }
 
     func explainLocked(_ s: MovieSetting) {
+        if s == .ei, movieValues[.ei] == nil {
+            touchAFHint = "Cine EI needs a Cinema Line camera such as the FX30, set to Cine EI."
+            return
+        }
         touchAFHint = recording ? "Stop recording to change \(s.rawValue)."
             : "The camera does not offer \(s.rawValue) right now. Try its Movie position, or set it on the camera."
     }
@@ -70,6 +74,8 @@ extension SonyPropCode {
     static let movieFile: UInt16 = 0xD241
     static let movieQuality: UInt16 = 0xD242
     static let movieRate: UInt16 = 0xD286
+    /// Listed by name only; its values are read as plain EI numbers. Not seen on a real FX30 yet.
+    static let exposureIndex: UInt16 = 0xD022
 }
 
 enum SonyMovie {
@@ -81,6 +87,7 @@ enum SonyMovie {
         case .rate: return SonyPropCode.movieRate
         case .quality: return SonyPropCode.movieQuality
         case .profile: return SonyPropCode.pictureProfile
+        case .ei: return SonyPropCode.exposureIndex
         }
     }
 
@@ -113,6 +120,8 @@ enum SonyMovie {
             if v == 0 { return "Off" }
             if (1...11).contains(v) { return "PP\(v)" }
             return (0x41...0x44).contains(v) ? "PPLUT\(v - 0x40)" : nil
+        case .ei:
+            return (50...409_600).contains(v) ? "\(v)" : nil
         }
     }
 

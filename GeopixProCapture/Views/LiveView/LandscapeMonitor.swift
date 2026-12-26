@@ -286,7 +286,7 @@ private struct MonitorBottomBar: View {
                 Menu { LUTMenu() } label: { cell("LUT", camera.lut.label ?? "Off") }
                     .accessibilityLabel("LUT \(camera.lut.label ?? "off")")
                 Menu {
-                    ForEach([CameraModel.MovieSetting.file, .rate, .quality]) { s in Menu(s.rawValue) { MovieOptions(setting: s) } }
+                    ForEach([CameraModel.MovieSetting.file, .rate, .quality, .ei]) { s in Menu(s.rawValue) { MovieOptions(setting: s) } }
                 } label: { cell("FORMAT", camera.movieFormat ?? "--") }
                 Menu { MovieOptions(setting: .profile) } label: { cell("PROFILE", camera.movieValues[.profile] ?? "--") }
             } else {

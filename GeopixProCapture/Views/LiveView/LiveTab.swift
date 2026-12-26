@@ -28,7 +28,15 @@ struct LiveTabRoot: View {
                     rig.connect(entry)
                 }
             }
+            // Already known to be online when the tab opens: no waiting for a search.
+            .onChange(of: CameraScanner.shared.found, initial: true) { _, found in connectKnown(found) }
+            .onChange(of: nav.tab) { _, _ in connectKnown(CameraScanner.shared.found) }
             .onChange(of: store.hub.members.count) { _, _ in store.watch(labels: rig.assignedBoxLabels) }
+    }
+
+    private func connectKnown(_ found: [CameraEntry]) {
+        guard nav.tab == .live, rig.slots.isEmpty else { return }
+        rig.autoConnect(found)
     }
 
     @ViewBuilder
@@ -46,140 +54,144 @@ struct LiveTabRoot: View {
 
 // MARK: - Discovery
 
-/// Finds Canon (CCAPI) and Sony (PTP-IP) cameras on the phone's network, lists recently used ones,
-/// and offers adding by IP or the demo camera.
+/// The cameras used before with their state (Connected, Online, Offline), and new ones answering on the phone's
+/// network. The list keeps itself up to date.
 struct CameraDiscoveryView: View {
     @Environment(CameraRig.self) private var rig
     @Environment(\.dismiss) private var dismiss
     let inSheet: Bool
-    @State private var scanner = CameraScanner()
+    private let scanner = CameraScanner.shared
     @State private var showManual = false
 
-    private var available: [CameraEntry] {
-        (USBCameraBrowser.shared.found.compactMap(\.entry) + scanner.found).filter { !rig.isConnected($0) }
+    /// One row of My cameras: a linked camera, or one used before.
+    private struct Known: Identifiable {
+        let id: String
+        let slot: CameraSlot?
+        let entry: CameraEntry?
+    }
+
+    private var online: [CameraEntry] { USBCameraBrowser.shared.found.compactMap(\.entry) + scanner.found }
+
+    private var mine: [Known] {
+        let linked = rig.slots.map { Known(id: $0.entry?.id ?? "demo", slot: $0, entry: $0.entry) }
+        let before = rig.recents.filter { r in
+            !rig.slots.contains { $0.entry?.id == r.id || CameraRig.sameCable($0.entry, r) }
+        }
+        return linked + before.map { Known(id: $0.id, slot: nil, entry: $0) }
+    }
+
+    private var new: [CameraEntry] {
+        let known = rig.recents + rig.slots.compactMap(\.entry)
+        return online.filter { e in !known.contains { $0.id == e.id || CameraRig.sameCable($0, e) } }
+    }
+
+    /// The camera as it answers now (a cable gives it another id each time).
+    private func answering(_ entry: CameraEntry) -> CameraEntry? {
+        online.first { $0.id == entry.id || CameraRig.sameCable(entry, $0) }
     }
 
     var body: some View {
         List {
-            Section { DiscoveryHeader(scanner: scanner) }
+            Section { SearchHeader(scanner: scanner, search: search) }
 
-            if inSheet && !rig.slots.isEmpty {
-                Section("Connected") {
-                    ForEach(rig.slots) { slot in
-                        HStack(spacing: 12) {
-                            CameraIcon(name: slot.reportedName, brand: slot.entry?.brand, online: !slot.isOffline)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(slot.title).font(.body.weight(.semibold))
-                                Text(slot.entry?.detail ?? "Built-in demo lens").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Disconnect", role: .destructive) { rig.remove(slot) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+            if !mine.isEmpty {
+                Section {
+                    ForEach(mine) { row($0) }
+                        .onDelete { places in
+                            let rows = mine
+                            for i in places where rows.indices.contains(i) { delete(rows[i]) }
                         }
-                    }
+                } header: {
+                    Text("My cameras").textCase(nil)
                 }
             }
 
             Section {
-                if available.isEmpty {
+                if new.isEmpty {
                     HStack(spacing: 12) {
-                        if scanner.scanning { ProgressView() } else { Image(systemName: "camera.badge.ellipsis").foregroundStyle(.secondary) }
-                        Text(scanner.scanning ? "Looking for cameras…" : "No camera found yet. Turn on the camera's remote function and join this network.")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                        if scanner.scanning { ProgressView() }
+                        Text(scanner.scanning ? "Searching…" : "No new camera").foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 4)
+                    .font(.subheadline)
                 }
-                ForEach(available) { entry in
-                    CameraRow(entry: entry, status: "Ready to connect", online: true, connectDisabled: rig.isFull) {
-                        connect(entry)
-                    }
+                ForEach(new) { entry in
+                    CameraRow(name: entry.name, brand: entry.brand, title: entry.title, place: entry.place, state: .online,
+                              action: "Connect", disabled: rig.isFull) { connect(entry) }
                 }
             } header: {
-                HStack {
-                    Text("Available")
-                    Spacer()
-                    Text("\(available.count) found · up to \(CameraRig.maxCameras) at once").textCase(nil)
-                }
+                Text("New on this network").textCase(nil)
             }
 
             Section {
-                Button {
-                    showManual = true
-                } label: {
-                    Label("Add camera by IP", systemImage: "plus.circle")
-                }
-                .disabled(rig.isFull)
+                Button("Add camera by IP", systemImage: "plus") { showManual = true }
+                    .disabled(rig.isFull)
                 if DemoMode.launched {
-                    Button {
+                    Button("Try the demo camera", systemImage: "play.circle") {
                         rig.addDemo()
                         if inSheet { dismiss() }
-                    } label: {
-                        Label("Try the demo camera", systemImage: "play.circle")
                     }
                     .disabled(rig.isFull || rig.slots.contains { $0.isDemo })
                 }
             }
-
-            if !rig.recents.isEmpty {
-                Section("Recently used") {
-                    ForEach(rig.recents) { entry in
-                        let online = scanner.found.contains { $0.id == entry.id }
-                        CameraRow(entry: entry, status: rig.isConnected(entry) ? "Connected" : (online ? "Online" : "Offline"),
-                                  online: online, connectDisabled: rig.isFull || rig.isConnected(entry)) {
-                            connect(entry)
-                        }
-                        .swipeActions {
-                            Button("Forget", role: .destructive) { rig.forget(entry) }
-                        }
-                    }
-                }
-            }
-
-            if scanner.network?.isBoxWiFi == true {
-                Section {
-                    Label("This phone is on the box's GEOPIX WiFi. Live view will be slow there: use the iPhone hotspot or a router for the cameras. The box stays linked over Bluetooth.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
-            }
-
-            Section {
-                CopyLogButton()
-            } footer: {
-                Text("Canon: activate CCAPI once, then Network › Connect to the same WiFi as this phone. Sony: Network › Remote Shoot Function › Remote Shooting On, Access Authen. off, and join the same WiFi. The first time on a router, open Pairing in that menu, tap Connect here and choose OK on the camera. By cable (USB-C, or Lightning with Apple's USB 3 Camera Adapter): Sony needs USB Connection Mode › Remote Shooting; Canon just needs a data cable with the camera's Wi-Fi off. Both connect by themselves. Cameras used before reconnect by themselves. If the picture keeps dropping on the camera's WiFi: iPhone Settings › Cellular › Wi-Fi Assist off, and turn Auto-Join off for other WiFi networks nearby.")
-            }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
         .navigationTitle(inSheet ? "Cameras" : "Live View")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    scanner.scan()
-                } label: {
-                    Label("Search again", systemImage: "arrow.clockwise")
-                }
-                .disabled(scanner.scanning)
-            }
+            if !mine.isEmpty { ToolbarItem(placement: .topBarLeading) { EditButton() } }
             if inSheet {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .refreshable { scanner.scan() }
+        .refreshable { search() }
         .task {
             while !Task.isCancelled {
-                scanner.scan()
+                search()
                 try? await Task.sleep(for: .seconds(15))
             }
         }
         .onDisappear { scanner.stop() }
-        .onChange(of: scanner.found) { _, found in
-            if !inSheet { rig.autoConnect(found) }
-        }
         .sheet(isPresented: $showManual) {
             ManualCameraSheet { entry in connect(entry) }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ known: Known) -> some View {
+        if let slot = known.slot {
+            let back = slot.isOffline && (slot.entry.flatMap { answering($0) } != nil)
+            CameraRow(name: slot.reportedName, brand: slot.entry?.brand, title: slot.title, place: slot.entry?.place ?? "Demo",
+                      state: slot.isOffline ? (back ? .online : .offline) : (slot.model.connection == .connecting ? .connecting : .connected),
+                      action: back ? "Connect" : (slot.isOffline ? "Delete" : "Disconnect"), disabled: false) {
+                if back {
+                    rig.reconnect(slot)
+                    if inSheet { dismiss() }
+                } else if slot.isOffline {
+                    delete(known)
+                } else {
+                    rig.remove(slot)
+                }
+            }
+        } else if let entry = known.entry {
+            let now = answering(entry)
+            CameraRow(name: entry.name, brand: entry.brand, title: entry.title, place: entry.place, state: now == nil ? .offline : .online,
+                      action: now == nil ? "Delete" : "Connect", disabled: now != nil && rig.isFull) {
+                if let now { connect(now) } else { delete(known) }
+            }
+            // A camera that answers only when it is called (asleep, another subnet).
+            .contextMenu {
+                Button("Connect", systemImage: "link") { connect(entry) }.disabled(rig.isFull)
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(known) }
+            }
+        }
+    }
+
+    private func search() { scanner.scan(first: rig.recents.filter { !rig.isConnected($0) }) }
+
+    private func delete(_ known: Known) {
+        withAnimation {
+            if let entry = known.entry { rig.delete(entry) } else if let slot = known.slot { rig.remove(slot) }
         }
     }
 
@@ -189,83 +201,114 @@ struct CameraDiscoveryView: View {
     }
 }
 
-private struct DiscoveryHeader: View {
+private struct SearchHeader: View {
     let scanner: CameraScanner
+    let search: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                Circle().fill(Color.accentColor.opacity(0.15))
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.title3)
-                    .foregroundStyle(Color.accentColor)
-                    .symbolEffect(.variableColor.iterative, isActive: scanner.scanning)
-            }
-            .frame(width: 48, height: 48)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Camera discovery").font(.headline)
+        HStack(spacing: 14) {
+            Radar(active: scanner.scanning)
+            VStack(alignment: .leading, spacing: 2) {
                 if let net = scanner.network {
-                    Label(net.title, systemImage: net.isHotspot ? "personalhotspot" : "wifi")
-                        .font(.subheadline)
+                    Text(net.isHotspot ? "Personal Hotspot" : (net.isBoxWiFi ? "Box WiFi" : "WiFi")).font(.headline)
+                    Text(net.isBoxWiFi ? "Slow for live view" : net.address)
+                        .font(.footnote).monospacedDigit()
+                        .foregroundStyle(net.isBoxWiFi ? Color.orange : Color.secondary)
                 } else {
-                    Label("Not on WiFi. Turn on Personal Hotspot or join the cameras' router.", systemImage: "wifi.slash")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text("No WiFi").font(.headline)
+                    Text("Join a WiFi or turn on Hotspot").font(.footnote).foregroundStyle(.secondary)
                 }
-                Text(scanner.scanning ? "Searching for Canon CCAPI and Sony PTP-IP…" : "Searches every 15 s. Pull down to search now.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Button(action: search) { Label("Search", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold)) }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(.primary)
+                .disabled(scanner.scanning)
         }
         .padding(.vertical, 4)
     }
 }
 
-/// The camera's own body (from its reported name), flat with no tile behind it, dimmed when offline.
-private struct CameraIcon: View {
+/// Rings running outwards while the network is searched.
+private struct Radar: View {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !active || reduceMotion)) { context in
+            let moving = active && !reduceMotion
+            let time = moving ? context.date.timeIntervalSinceReferenceDate / 1.8 : 0
+            ZStack {
+                ForEach(0..<2, id: \.self) { i in
+                    let part: Double = moving ? (time + Double(i) / 2).truncatingRemainder(dividingBy: 1) : (i == 0 ? 0.42 : 0.9)
+                    Circle().stroke(Color.accentColor.opacity(moving ? 1 - part : 0.6 - 0.4 * part), lineWidth: 2)
+                        .frame(width: 12 + 38 * part, height: 12 + 38 * part)
+                }
+                Circle().fill(Color.accentColor).frame(width: 12, height: 12)
+            }
+            .frame(width: 52, height: 52)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Picture, name, where it is, its state and one button.
+private struct CameraRow: View {
+    enum State: String {
+        case connected = "Connected", connecting = "Connecting", online = "Online", offline = "Offline"
+
+        var color: Color {
+            switch self {
+            case .connected, .connecting: return .accentColor
+            case .online: return .green
+            case .offline: return .secondary
+            }
+        }
+    }
+
     let name: String
     let brand: String?
-    let online: Bool
+    let title: String
+    let place: String
+    let state: State
+    let action: String
+    let disabled: Bool
+    let onAction: () -> Void
 
     var body: some View {
-        CameraPicture(name: name, brand: brand, height: 30, dimmed: !online)
-            .frame(width: 44, height: 30)
-            .accessibilityHidden(true)
-    }
-}
-
-private struct CameraRow: View {
-    let entry: CameraEntry
-    let status: String
-    let online: Bool
-    let connectDisabled: Bool
-    let onConnect: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            CameraIcon(name: entry.name, brand: entry.brand, online: online)
+        HStack(spacing: 10) {
+            CameraPicture(name: name, brand: brand, height: 32, dimmed: state == .offline)
+                .frame(width: 46, height: 34)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name.isEmpty ? "\(entry.brand) camera" : CameraCatalog.friendlyName(entry.name))
-                    .font(.body.weight(.semibold)).lineLimit(1)
-                Text(entry.detail).font(.caption).foregroundStyle(.secondary)
-                Label(status, systemImage: "circle.fill")
-                    .labelStyle(StatusLabelStyle(color: online ? .green : .secondary))
-                    .font(.caption)
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(place).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            Spacer(minLength: 8)
-            Button("Connect", action: onConnect)
-                .buttonStyle(.bordered)
-                .tint(.accentColor)
-                .disabled(connectDisabled)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                Circle().fill(state.color).frame(width: 7, height: 7)
+                Text(state.rawValue)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(state.color)
+            .fixedSize()
+            button.font(.footnote.weight(.semibold)).buttonBorderShape(.capsule).disabled(disabled).fixedSize()
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
+        .animation(.snappy, value: state)
     }
-}
 
-private struct StatusLabelStyle: LabelStyle {
-    let color: Color
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon.font(.system(size: 6)).foregroundStyle(color)
-            configuration.title.foregroundStyle(color == .green ? Color.green : Color.secondary)
+    @ViewBuilder
+    private var button: some View {
+        switch action {
+        case "Connect": Button(action, action: onAction).buttonStyle(.borderedProminent)
+        case "Delete": Button(action, action: onAction).buttonStyle(.bordered).tint(.red)
+        default: Button(action, action: onAction).buttonStyle(.bordered).tint(.primary)
         }
     }
 }

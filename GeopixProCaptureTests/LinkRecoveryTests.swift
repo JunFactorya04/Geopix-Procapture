@@ -5,7 +5,7 @@ import UIKit
 
 @MainActor
 final class LinkRecoveryTests: XCTestCase {
-    private final class StubTransport: CameraTransport {
+    final class StubTransport: CameraTransport {
         var stopped = false
         var fired = 0
         func start() {}
@@ -160,5 +160,52 @@ final class BLEPairingTests: XCTestCase {
     func testCodeWindowOutlastsBoxCode() {
         XCTAssertGreaterThanOrEqual(BLELink.codeTimeout, 30)
         XCTAssertEqual(BLELink.pairingRetries, 30)
+    }
+
+    /// Turning ISO on a camera that goes on reporting the old value for a moment.
+    @MainActor func testTheRingIsNotPulledBackByAnOldReport() async throws {
+        let model = CameraModel()
+        model.demoAllowed = false
+        let list = ["100", "200", "400", "800"]
+        model.attachForTesting(LinkRecoveryTests.StubTransport(), brand: .sony, host: "10.0.0.9")
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "100")
+        model.setSoon(.iso, index: 2)
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "400", "the finger wins while it turns")
+        try await Task.sleep(for: .milliseconds(450))
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "400", "sent, not taken over yet")
+        model.applyRemote(.iso, value: "400", ability: list)
+        model.applyRemote(.iso, value: "800", ability: list)
+        XCTAssertEqual(model.value(.iso), "800", "confirmed: from here on the camera counts")
+        // Refused: the camera's own value comes back by itself.
+        model.setSoon(.iso, index: 0)
+        try await Task.sleep(for: .milliseconds(450))
+        model.applyRemote(.iso, value: "800", ability: list)
+        XCTAssertEqual(model.value(.iso), "100")
+        try await Task.sleep(for: .seconds(CameraModel.settleTime + 0.3))
+        XCTAssertEqual(model.value(.iso), "800")
+        // A new list keeps the value, not its place.
+        model.applyRemote(.iso, value: nil, ability: ["Auto"] + list)
+        XCTAssertEqual(model.value(.iso), "800")
+    }
+
+    func testACameraWithANewAddressIsTheSameCamera() {
+        let old = CameraEntry(brand: "Sony", host: "192.168.31.250", name: "Sony ILCE-7M4", identity: "abc")
+        var now = old
+        now.host = "192.168.31.77"
+        XCTAssertTrue(now.hasMoved(from: old))
+        XCTAssertFalse(old.hasMoved(from: old), "the same row")
+        now.identity = "xyz"
+        XCTAssertFalse(now.hasMoved(from: old), "a second body of the same model")
+        now.identity = nil
+        XCTAssertFalse(now.hasMoved(from: old))
+    }
+
+    func testOnlyCamerasWithAnAddressAreAsked() {
+        let list = [CameraEntry(brand: "Sony", host: "192.168.31.250", name: "ILCE-7M4"), CameraEntry(brand: "Sony", host: "", name: ""),
+                    CameraEntry(brand: "Canon", host: CameraEntry.usbHost, name: "Canon EOS R5")]
+        XCTAssertEqual(CameraScanner.askable(list).map(\.host), ["192.168.31.250"])
     }
 }

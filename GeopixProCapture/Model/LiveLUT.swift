@@ -2,8 +2,8 @@ import CoreImage
 import Observation
 import UIKit
 
-/// The look on the live picture in Video mode: S-Log3 → Rec.709 first (when the camera records log),
-/// then one of the Media looks or an imported .cube at a chosen level. Preview on the phone only:
+/// The look on the live picture in Video mode: S-Log3 → Rec.709 (when the camera records log), or a look
+/// made for S-Log3 in its place, or an imported .cube on top, at a chosen level. Preview on the phone only:
 /// nothing here reaches the camera or its recording.
 @MainActor
 @Observable
@@ -26,33 +26,32 @@ final class LiveLUT {
     private static let lookKey = "live.lut.look", levelKey = "live.lut.level"
 
     init() {
-        look = UserDefaults.standard.string(forKey: Self.lookKey)
+        let saved = UserDefaults.standard.string(forKey: Self.lookKey)
+        // The photo looks were offered here before.
+        look = saved.flatMap { SLog3Look.look($0) != nil || $0.hasPrefix("user:") ? $0 : nil }
         level = UserDefaults.standard.object(forKey: Self.levelKey) == nil ? 70 : UserDefaults.standard.integer(forKey: Self.levelKey)
         if look != nil { rebuild() }
     }
 
     var isActive: Bool { log || look != nil }
 
+    /// The look turns S-Log3 into a finished picture by itself.
+    private(set) var lookTakesLog = false
+
     /// "709 + Euro", for the badge on the picture; nil when the picture is untouched.
     var label: String? {
-        let parts = [log ? "709" : nil, look.map(Self.shortName)].compactMap { $0 }
+        let parts = [log && !lookTakesLog ? "709" : nil, look.map(Self.shortName)].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " + ")
     }
 
     static func shortName(_ look: String) -> String {
-        switch look {
-        case "Japan_Daylight": return "Japan"
-        case "HongKong_Neon": return "Neon"
-        case "Euro_Film": return "Euro"
-        case "Korea_Soft": return "Korea"
-        default: return LookStore.shared.name(of: look)
-        }
+        SLog3Look.look(look)?.title ?? LookStore.shared.name(of: look)
     }
 
-    /// Choosing a look starts at its own strength (an imported LUT at 100 %).
+    /// Choosing a look starts at its full strength.
     func choose(_ id: String?) {
         look = id
-        if let id { level = LookStore.builtIns.first { $0.id == id }.map { Int(($0.strength * 100).rounded()) } ?? 100 }
+        if id != nil { level = 100 }
         save()
         rebuild()
     }
@@ -80,16 +79,35 @@ final class LiveLUT {
         job?.cancel()
         thumbCubes = [:]
         let (isLog, id, amount) = (log, look, Double(level) / 100)
+        lookTakesLog = SLog3Look.look(look) != nil
         job = Task { [weak self] in
             let made = await Self.make(log: isLog, look: id, amount: amount)
             guard !Task.isCancelled else { return }
-            self?.cube = made
+            self?.cube = made.cube
+            self?.lookTakesLog = made.takesLog
         }
     }
 
-    private static func make(log: Bool, look: String?, amount: Double) async -> LUTCube? {
-        let source = await LookStore.shared.cube(for: look)
-        return await Task.detached(priority: .userInitiated) { LiveLUTMath.bake(log: log, look: source, amount: amount) }.value
+    private static func make(log: Bool, look: String?, amount: Double) async -> (cube: LUTCube?, takesLog: Bool) {
+        let own = SLog3Look.look(look)
+        let stored = own == nil ? await LookStore.shared.cube(for: look) : nil
+        return await Task.detached(priority: .userInitiated) {
+            let source: LUTCube? = own.map { LUTCube(size: 33, data: $0.cube().withUnsafeBufferPointer { Data(buffer: $0) }) } ?? stored
+            let takesLog: Bool = own != nil || stored.map { LiveLUTMath.takesLog($0) } == true
+            return (LiveLUTMath.bake(log: log, look: source, amount: amount, takesLog: takesLog), takesLog)
+        }.value
+    }
+
+    /// The look as it is shown now, level included, as a .cube file for an editing program; nil = nothing is on.
+    func file() async -> (name: String, text: String)? {
+        guard isActive else { return nil }
+        let own = SLog3Look.look(look)
+        var name: String = own?.fileName ?? look.map { LookStore.shared.name(of: $0) } ?? "Geopix_Slog3_Rec709"
+        if look != nil, level < 100 { name += "_\(level)" }
+        let made = await Self.make(log: log, look: look, amount: Double(level) / 100)
+        guard let cube = made.cube else { return nil }
+        let title = name
+        return (name, await Task.detached(priority: .userInitiated) { cube.text(title: title) }.value)
     }
 
     /// Redraws the strip's small pictures from the newest live frame.
@@ -98,10 +116,9 @@ final class LiveLUT {
         for id in [""] + looks {
             let isLog = log
             if thumbCubes[id] == nil, isLog || !id.isEmpty {
-                let amount = LookStore.builtIns.first { $0.id == id }?.strength ?? 1
-                let made = await Self.make(log: isLog, look: id.isEmpty ? nil : id, amount: amount)
+                let made = await Self.make(log: isLog, look: id.isEmpty ? nil : id, amount: 1)
                 guard !Task.isCancelled, isLog == log else { return }
-                thumbCubes[id] = made
+                thumbCubes[id] = made.cube
             }
             let cube = thumbCubes[id]
             let image = await Task.detached(priority: .utility) { cube.map { LiveLUTMath.apply($0, to: small) } ?? small }.value
@@ -139,8 +156,18 @@ enum LiveLUTMath {
         return out
     }
 
+    /// Made for S-Log3 pictures: it pulls the flat greys of log far apart (black 95, white 598 of 1023). A look
+    /// for finished pictures leaves them about as far as they are, 0.49.
+    static func takesLog(_ look: LUTCube) -> Bool {
+        let table: [Float] = look.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let black = sample(table, size: look.size, SIMD3(repeating: 95.0 / 1023))
+        let white = sample(table, size: look.size, SIMD3(repeating: 598.0 / 1023))
+        return (white - black).sum() / 3 > 0.59
+    }
+
     /// One 33-point cube: log conversion, then `amount` of the look. nil when there is nothing to do.
-    static func bake(log: Bool, look: LUTCube?, amount: Double) -> LUTCube? {
+    /// A look that takes log gets the camera's picture itself; less than 100 % mixes it with the plain conversion.
+    static func bake(log: Bool, look: LUTCube?, amount: Double, takesLog: Bool = false) -> LUTCube? {
         guard log || (look != nil && amount > 0) else { return nil }
         let n = 33
         var out: [Float] = []
@@ -152,9 +179,10 @@ enum LiveLUTMath {
             for g in 0..<n {
                 for r in 0..<n {
                     var c = SIMD3(Double(r) * step, Double(g) * step, Double(b) * step)
-                    if log { c = rec709(sLog3: c) }
+                    let camera = c
+                    if log || (takesLog && size > 0) { c = rec709(sLog3: c) }
                     if size > 0, amount > 0 {
-                        let l = sample(table, size: size, c)
+                        let l = sample(table, size: size, takesLog ? camera : c)
                         c += (l - c) * amount
                     }
                     out.append(Float(min(max(c.x, 0), 1)))

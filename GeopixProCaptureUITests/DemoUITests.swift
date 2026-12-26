@@ -20,10 +20,12 @@ final class DemoUITests: XCTestCase {
         let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%' OR label BEGINSWITH 'Originals '")).firstMatch
         let last = Date().addingTimeInterval(most ?? seconds)
         var end = Date().addingTimeInterval(seconds), shown = ""
+        // The message goes after 2.5 s. Where the finished file can be shared, that button stays.
+        let share = app.buttons["Share the export"], had = share.exists
         while Date() < min(end, last) {
-            if saved.waitForExistence(timeout: 1) { return }
+            if saved.waitForExistence(timeout: 1) || !had && share.exists { return }
             // A snapshot: the text may be gone by the time it is read.
-            if most != nil, let now = try? progress.snapshot().label, now != shown {
+            if most != nil, progress.exists, let now = try? progress.snapshot().label, now != shown {
                 (shown, end) = (now, Date().addingTimeInterval(seconds))
             }
             guard alert.exists else { continue }
@@ -99,15 +101,23 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(importButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
     }
 
-    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
-    func testTimelapseVideoFromTheLog() {
+    /// Media with a followed timelapse of 48 photos, which is made at the start, and opens it.
+    private func openDemoTimelapse(line: UInt = #line) {
         app.terminate()
         app.launchArguments += ["-demoTimelapse", "YES"]
         app.launch()
-        app.tabBars.buttons["Media"].tap()
+        let media = app.tabBars.buttons["Media"]
+        XCTAssertTrue(media.waitForExistence(timeout: 20), line: line)
+        choose(media, line: line)
         let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timelapse, 48 photos'")).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 60))
-        tile.tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 60), "no timelapse in Media", line: line)
+        tile.press(forDuration: 0.12)
+        XCTAssertTrue(app.segmentedControls.buttons["Star Trail"].waitForExistence(timeout: 20), "the timelapse did not open", line: line)
+    }
+
+    /// A followed timelapse: one tap opens it, the colours open the editor, Save makes the video.
+    func testTimelapseVideoFromTheLog() {
+        openDemoTimelapse()
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 1.9 s video'")).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 20), "48 photos at 25 a second")
         XCTAssertTrue(save.isHittable, "on one screen")
@@ -121,6 +131,49 @@ final class DemoUITests: XCTestCase {
         expectSavedToPhotos(within: 60, most: 300)
     }
 
+    /// The same photos as one picture of star trails.
+    func testStarTrailFromTheLog() {
+        openDemoTimelapse()
+        choose(app.segmentedControls.buttons["Star Trail"])
+        XCTAssertTrue(app.navigationBars["Star Trail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Style Line"].exists)
+        let save = app.buttons["Save photo"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 180), "the preview is drawn")
+        XCTAssertTrue(save.isHittable, "on one screen")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "star-trail"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // The demo's sky has no stars: the page says so.
+        choose(app.segmentedControls.buttons["Milky Way"])
+        XCTAssertTrue(app.staticTexts["Too few stars to line the photos up."].waitForExistence(timeout: 120))
+        XCTAssertTrue(app.buttons["Denoise 40"].isHittable, "on one screen")
+        XCTAssertFalse(app.buttons["Save photo"].isEnabled)
+        // The Media page behind has a "Video" of its own.
+        choose(app.segmentedControls.containing(.button, identifier: "Star Trail").buttons["Video"].firstMatch)
+        XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
+    }
+
+    /// Media › Create: the Milky Way and the star trails open on the page of the timelapse, not on a second one.
+    func testCreateOpensTheMilkyWayPage() {
+        app.tabBars.buttons["Media"].tap()
+        let page = app.segmentedControls.buttons["Create"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Create page")
+        choose(page)
+        let stack = app.buttons["Milky Way Stack"]
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        stack.tap()
+        let all = app.buttons["Select all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Next ('")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Milky Way"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Save as JPEG"].waitForExistence(timeout: 30))
+        choose(app.segmentedControls.buttons["Star Trail"])
+        XCTAssertTrue(app.buttons["Style Line"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Save photo"].isHittable, "on one screen")
+    }
+
     /// Two picked photos: everything between them can be added, and the run becomes a video.
     func testPickARunForAVideo() {
         app.tabBars.buttons["Media"].tap()
@@ -132,7 +185,7 @@ final class DemoUITests: XCTestCase {
         let fill = app.buttons["Select all 4"]
         XCTAssertTrue(fill.waitForExistence(timeout: 5))
         fill.tap()
-        let make = app.buttons["Make video · 4"]
+        let make = app.buttons["Create · 4"]
         XCTAssertTrue(make.waitForExistence(timeout: 5))
         make.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save 0.2 s video'")).firstMatch.waitForExistence(timeout: 30))
@@ -170,7 +223,7 @@ final class DemoUITests: XCTestCase {
     /// Media › Photo opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
     func testMediaEditPageKeepsEdits() {
         app.tabBars.buttons["Media"].tap()
-        let edit = app.navigationBars.buttons["Photo"]
+        let edit = app.segmentedControls.buttons["Photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has a Photo page")
         choose(edit)
         let group = app.buttons["Street looks"]
@@ -214,6 +267,10 @@ final class DemoUITests: XCTestCase {
         app.buttons["Particles"].tap()
         XCTAssertTrue(app.buttons["Snow"].waitForExistence(timeout: 5))
         app.buttons["Skin"].tap()
+        XCTAssertTrue(app.buttons["Strong"].waitForExistence(timeout: 5))
+        for preset in ["Light", "Natural", "Strong"] { XCTAssertTrue(app.buttons[preset].isHittable, preset) }
+        // Tapped again it takes everything off: an earlier run may have left it on.
+        if !app.buttons["Strong"].isSelected { choose(app.buttons["Strong"]) }
         app.buttons["Teeth"].tap()
         XCTAssertTrue(app.buttons["Teeth"].isSelected)
         XCTAssertTrue(app.buttons["All faces"].isHittable && app.buttons["Reset"].isHittable, "all on one screen")
@@ -221,7 +278,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
-        XCTAssertTrue(app.switches["Show mask"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Overlay"].waitForExistence(timeout: 5))
         app.buttons["Adjust"].tap()
         XCTAssertTrue(app.buttons["Sharpen"].waitForExistence(timeout: 5))
         app.buttons["Sharpen"].firstMatch.tap()
@@ -242,7 +299,7 @@ final class DemoUITests: XCTestCase {
         kept.tap()
         XCTAssertTrue(look.waitForExistence(timeout: 10), "and opens on that look again")
         XCTAssertTrue(look.isSelected)
-        app.navigationBars.buttons["Library"].tap()
+        app.segmentedControls.buttons["Library"].tap()
         XCTAssertTrue(app.buttons["Import photos"].waitForExistence(timeout: 5))
     }
 
@@ -297,7 +354,7 @@ final class DemoUITests: XCTestCase {
     /// Media › Video: faster, upright and faded, then exported; the edit stays on the clip.
     func testVideoPageSpeedCropSound() {
         app.tabBars.buttons["Media"].tap()
-        let page = app.navigationBars.buttons["Video"]
+        let page = app.segmentedControls.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Video page")
         choose(page)
         let speed = app.buttons["Speed"]
@@ -349,7 +406,7 @@ final class DemoUITests: XCTestCase {
         app.launchArguments += ["-demoTimelineEdit", "Timeline"]
         app.launch()
         app.tabBars.buttons["Media"].tap()
-        let page = app.navigationBars.buttons["Video"]
+        let page = app.segmentedControls.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         choose(page)
         let cut = app.buttons["Transition 1, Dissolve"]
@@ -365,9 +422,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Template"].tap()
         let night = app.buttons["Template Night Drive"]
         XCTAssertTrue(night.waitForExistence(timeout: 5))
-        night.tap()
-        let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: night)
-        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "the template is on")
+        // The small pictures of the templates are being drawn: a short tap gets lost.
+        choose(night)
         app.buttons["Sound"].tap()
         app.buttons["Riser"].tap()
         app.buttons["Riser 2"].tap()
@@ -420,7 +476,9 @@ final class DemoUITests: XCTestCase {
         app.tabBars.buttons["Live View"].tap()
         let demo = app.buttons["Try the demo camera"]
         XCTAssertTrue(demo.waitForExistence(timeout: 10), "discovery screen offers the demo camera")
-        XCTAssertTrue(app.staticTexts["Camera discovery"].exists)
+        XCTAssertTrue(app.staticTexts["My cameras"].exists)
+        XCTAssertTrue(app.staticTexts["New on this network"].exists)
+        XCTAssertTrue(app.staticTexts["Online"].firstMatch.waitForExistence(timeout: 5), "a camera that answers shows it before it is connected")
         demo.tap()
         XCTAssertTrue(app.buttons["Take a photo"].waitForExistence(timeout: 10), "console shows the shutter")
         XCTAssertTrue(app.descendants(matching: .any)["Focus ring"].exists, "focus ring is the default dial")

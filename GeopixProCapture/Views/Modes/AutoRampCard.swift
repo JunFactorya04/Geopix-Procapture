@@ -22,9 +22,7 @@ struct AutoRampCard: View {
             }
             if isOn, let camera = ramp.camera {
                 HStack(spacing: 8) {
-                    RampTile(title: "Shutter", value: camera.value(.shutter),
-                             limit: "max \(Self.time(ExposureRamp.maxShutter(interval: ramp.currentInterval)))")
-                    RampApertureTile(camera: camera)
+                    RampPriorityTiles(ramp: ramp, camera: camera)
                     RampISOTile(ramp: ramp, camera: camera)
                 }
                 HStack(spacing: 12) {
@@ -90,9 +88,5 @@ struct AutoRampCard: View {
 
     private var status: (String, Color) {
         isOn ? rig.ramp.status : (camera == nil ? "No camera" : "Off", .secondary)
-    }
-
-    private static func time(_ seconds: Double) -> String {
-        seconds < 1 ? String(format: "%.1f s", seconds) : "\(Int(seconds)) s"
     }
 }

@@ -38,6 +38,7 @@ final class SonyPTPTransport: CameraTransport {
         client = .usb(usbDevice)
     }
 
+    private lazy var clockPort = SonyClock.port(client)
     private var pace = LiveViewPace()
     /// Read the settings again at this time (a new file format brings its own list of qualities).
     private var propsDue: Date?
@@ -102,6 +103,10 @@ final class SonyPTPTransport: CameraTransport {
                     pause = LiveViewPace.pause(reply: Date().timeIntervalSince(asked), fresh: fresh)
                 }
                 await syncProps()
+                // Only once pictures come: a camera that breaks the link over its clock is then linked again.
+                if model?.isLive == true, (props[SonyPropCode.objectInMemory]?.current ?? 0) <= 0x8000 {
+                    await CameraClock.tick(model, key: "sony \(model?.cameraName ?? "") \(host)", port: clockPort)
+                }
                 if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
             }
         } catch {
@@ -216,6 +221,8 @@ final class SonyPTPTransport: CameraTransport {
         return await read.value
     }
 
+    private var cinemaListed = false
+
     private func readPropsNow(full: Bool) async -> Bool {
         var usesDeltas = false
         if case .ip = client { usesDeltas = !full && deltas != false }
@@ -247,8 +254,22 @@ final class SonyPTPTransport: CameraTransport {
         let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
         CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
                        + known.map(\.rawValue).joined(separator: " "))
+        listCinemaProps()
         applyProps(Set(all.keys))
         return true
+    }
+
+    /// Once for a Cinema Line body (FX30): what it reports, to find how it switches Cine EI and Log Shooting.
+    private func listCinemaProps() {
+        guard !cinemaListed, model?.cameraName.uppercased().contains("ILME") == true else { return }
+        cinemaListed = true
+        let lines = props.values.filter { $0.code >= 0xD000 }.sorted { $0.code < $1.code }.map { p -> String in
+            let list = p.enumeration.prefix(8).map { String($0, radix: 16) }.joined(separator: " ")
+            return String(p.code, radix: 16) + "=" + String(p.current, radix: 16) + (list.isEmpty ? "" : "[\(list)]") + (p.writable ? "w" : "")
+        }
+        for start in stride(from: 0, to: lines.count, by: 20) {
+            CameraLog.add("Cinema props " + lines[start..<min(start + 20, lines.count)].joined(separator: " "))
+        }
     }
 
     /// Shows what changed; the rest is left alone, so the screen is not redrawn for nothing.
@@ -273,6 +294,9 @@ final class SonyPTPTransport: CameraTransport {
         }
         if CameraModel.MovieSetting.allCases.contains(where: { news.contains(SonyMovie.code($0)) }) {
             let movie = SonyMovie.read(props)
+            if news.contains(SonyPropCode.exposureIndex), let p = props[SonyPropCode.exposureIndex] {
+                CameraLog.add("Sony Cine EI: \(p.current) of \(p.enumeration), \(p.writable ? "can" : "can't") be set")
+            }
             model.applyMovie(values: movie.values, options: movie.options)
         }
         if let state = props[SonyPropCode.movieRecState]?.current {
@@ -303,6 +327,9 @@ final class SonyPTPTransport: CameraTransport {
                 try? await Task.sleep(for: .milliseconds(300))
             }
             let r = try? await client.transaction(SonyOp.setExtDevicePropValue, params: [UInt32(code)], dataOut: payload, name: "SetProp")
+            if setting == .iso || setting == .shutter, r?.ok != true {
+                CameraLog.add("Sony \(setting.rawValue) \(value) \(r.map { "refused (0x" + String($0.code, radix: 16) + ")" } ?? "got no answer")")
+            }
             if setting == .mode {
                 CameraLog.add("Sony mode \(value) (\(String(raw, radix: 16))): \(r?.ok == true ? "accepted" : "refused")")
                 self?.propsDue = Date().addingTimeInterval(0.6)

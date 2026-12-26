@@ -68,19 +68,27 @@ struct DepthMap: Sendable {
 /// everything is measured again at the next touch of a slider.
 final class RecentPhotos<Value>: @unchecked Sendable {
     private let lock = NSLock()
+    /// Held while measuring: who asks for the same photo meanwhile waits for it instead of measuring too.
+    private let measuring = NSLock()
     private let limit: Int
     private var kept: [(photo: CIImage, value: Value)] = []
 
     init(limit: Int = 2) { self.limit = limit }
 
     func value(of photo: CIImage, measure: () -> Value) -> Value {
-        lock.lock()
-        let hit = kept.first { $0.photo === photo }
-        lock.unlock()
-        if let hit { return hit.value }
+        if let hit = hit(photo) { return hit.value }
+        measuring.lock()
+        defer { measuring.unlock() }
+        if let hit = hit(photo) { return hit.value }
         let new = measure()
         keep(new, of: photo)
         return new
+    }
+
+    private func hit(_ photo: CIImage) -> (photo: CIImage, value: Value)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return kept.first { $0.photo === photo }
     }
 
     func keep(_ value: Value, of photo: CIImage) {

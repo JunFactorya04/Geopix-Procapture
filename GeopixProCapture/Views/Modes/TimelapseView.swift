@@ -192,6 +192,7 @@ struct SequenceCard: View {
             HStack(alignment: .top) {
                 Text(phase.title).font(.subheadline.weight(.bold)).foregroundStyle(phase.color)
                 Spacer()
+                RunSourceButton()
                 if paused {
                     Chip(text: "Paused", tone: .orange)
                 } else if running {
@@ -228,11 +229,11 @@ struct SequenceCard: View {
                     StartButton(title: finished ? "Start again" : "Start", disabled: !store.isLive) { store.act("start") }
                     if let last = TimelapseLog.shared.last {
                         Button { movie = .init(source: .log(last)) } label: {
-                            Label("Video", systemImage: "film.stack").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                            Label("Results", systemImage: "film.stack").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                         }
                         .primaryActionStyle()
                         .tint(.indigo)
-                        .accessibilityLabel("Video of the last timelapse")
+                        .accessibilityLabel("Results of the last timelapse")
                     }
                 }
             }

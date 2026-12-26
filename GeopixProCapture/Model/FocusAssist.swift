@@ -22,6 +22,7 @@ final class FocusAssist {
 
     private(set) var overlay: CGImage?
     private(set) var histogram = FocusAnalyzer.Histogram()
+    private(set) var vector = FocusAnalyzer.Vectorscope()
     private(set) var hasPicture = false
     /// Smoothed sharpness in the focus frame, and the best value seen since the last reset.
     private(set) var score: Double = 0
@@ -82,6 +83,7 @@ final class FocusAssist {
         trend = 0
         history.removeAll()
         histogram = FocusAnalyzer.Histogram()
+        vector = FocusAnalyzer.Vectorscope()
     }
 
     private func finish(_ result: FocusAnalyzer.Result?, image: CGImage) {
@@ -91,6 +93,7 @@ final class FocusAssist {
             hasPicture = true
             overlay = result.overlay
             histogram = result.histogram
+            vector = result.vector
             analysisSize = CGSize(width: result.width, height: result.height)
             let previous = score
             score = previous == 0 ? result.score : previous * 0.4 + result.score * 0.6

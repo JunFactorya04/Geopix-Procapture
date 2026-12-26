@@ -30,6 +30,94 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertThrowsError(try LUTCube(text: "DOMAIN_MAX 2 2 2\n" + identity), "other domains are refused")
     }
 
+    /// Media and the full screen show what Export makes, also for a photo smaller than they ask for and
+    /// for every kind of PNG.
+    func testScreenShowsTheSameAsExportWithAnEffect() throws {
+        let w = 2000, h = 1333, rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let alphas: [(String, Int, CGImageAlphaInfo)] = [("8 bit", 8, .noneSkipLast), ("8 bit alpha", 8, .premultipliedLast),
+                                                         ("16 bit", 16, .noneSkipLast), ("16 bit alpha", 16, .premultipliedLast)]
+        for space in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            for (name, bits, alpha) in alphas {
+                let order: UInt32 = bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0
+                let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: bits, bytesPerRow: 0,
+                                                  space: try XCTUnwrap(CGColorSpace(name: space)), bitmapInfo: alpha.rawValue | order))
+                for i in 0..<20 {
+                    ctx.setFillColor(red: 0.2 + 0.03 * Double(i), green: 0.5, blue: 0.9 - 0.03 * Double(i), alpha: 1)
+                    ctx.fill(CGRect(x: i * 100, y: 0, width: 100, height: h))
+                }
+                let url = folder.appendingPathComponent("\(UUID().uuidString).png")
+                let out = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+                CGImageDestinationAddImage(out, try XCTUnwrap(ctx.makeImage()), nil)
+                XCTAssertTrue(CGImageDestinationFinalize(out))
+                var recipe = PhotoRecipe()
+                recipe.lights = [LightEffect(.rays)]
+                let export = PhotoRenderer.apply(recipe, to: try XCTUnwrap(PhotoRenderer.source(url, raw: false, maxPixels: nil)), cube: nil)
+                let wanted = PhotoRenderer.sample(export, limit: 40).3
+                for size in [360, 1600, 2400, 4096] {
+                    let photo = try XCTUnwrap(PhotoRenderer.source(url, raw: false, maxPixels: size))
+                    let shown = PhotoRenderer.sample(PhotoRenderer.apply(recipe, to: photo, cube: nil), limit: 40).3
+                    XCTAssertEqual(shown.count, wanted.count)
+                    let away = zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / max(1, wanted.count)
+                    XCTAssertLessThan(away, 6, "\(name), \(space), \(size) pixels")
+                }
+                XCTAssertEqual(PhotoRenderer.source(url, raw: false, maxPixels: 2400)?.extent, rect)
+            }
+        }
+    }
+
+    func testLibraryThumbnailFollowsTheEdit() async throws {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 600, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: PhotoRenderer.sRGB,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        ctx.setFillColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
+        let data = try XCTUnwrap(UIImage(cgImage: try XCTUnwrap(ctx.makeImage())).pngData())
+        let library = MediaLibrary(folder: folder.appendingPathComponent("Library", isDirectory: true))
+        let added = try await library.add(data: data, name: "GREY.png", camera: "Test", source: .photos)
+        var shot = try XCTUnwrap(added)
+        func light(_ image: UIImage?) throws -> Int {
+            Int(PhotoRenderer.sample(CIImage(cgImage: try XCTUnwrap(image?.cgImage)), limit: 4).3[0])
+        }
+        let before = await library.edited(shot, maxPixels: 360)
+        let plain = try light(before)
+        var recipe = PhotoRecipe()
+        recipe.exposure = 1
+        shot.edit = recipe
+        let brighter = await library.edited(shot, maxPixels: 360)
+        XCTAssertGreaterThan(try light(brighter), plain + 25)
+        shot.edit = nil
+        let reverted = await library.edited(shot, maxPixels: 360)
+        XCTAssertEqual(try light(reverted), plain)
+    }
+
+    func testNormalizedCubeAndSDRContract() throws {
+        XCTAssertNoThrow(try LUTCube(text: "LUT_3D_INPUT_RANGE 0 1\n" + identity))
+        XCTAssertThrowsError(try LUTCube(text: "LUT_3D_INPUT_RANGE -1 2\n" + identity))
+        XCTAssertThrowsError(try LUTCube(text: "LUT_1D_INPUT_RANGE 0 1\n" + identity))
+        let comp = AVMutableVideoComposition()
+        VideoTools.configureSDR(comp)
+        XCTAssertEqual(comp.colorPrimaries, AVVideoColorPrimaries_ITU_R_709_2)
+        XCTAssertEqual(comp.colorTransferFunction, AVVideoTransferFunction_ITU_R_709_2)
+        XCTAssertEqual(comp.colorYCbCrMatrix, AVVideoYCbCrMatrix_ITU_R_709_2)
+    }
+
+    func testIdentityCubePreservesSDRChannels() throws {
+        let cube = try LUTCube(text: identity)
+        var recipe = PhotoRecipe()
+        recipe.strength = 1
+        let bytes: [UInt8] = [16,16,16,255, 128,128,128,255, 235,235,235,255, 213,124,72,255]
+        let source = CIImage(bitmapData: Data(bytes), bytesPerRow: 16, size: CGSize(width: 4, height: 1),
+                             format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+        for photo in [true, false] {
+            let image = PhotoRenderer.apply(recipe, to: source, cube: cube, photo: photo)
+            var result = [UInt8](repeating: 0, count: bytes.count)
+            result.withUnsafeMutableBytes { data in
+                PhotoRenderer.context.render(image, toBitmap: data.baseAddress!, rowBytes: 16, bounds: source.extent,
+                                             format: .RGBA8, colorSpace: PhotoRenderer.sRGB)
+            }
+            for (a,b) in zip(result, bytes) { XCTAssertLessThanOrEqual(abs(Int(a)-Int(b)), 2) }
+        }
+    }
+
     func testBuiltInLooksAreBundled() async {
         for look in LookStore.builtIns {
             let cube = await LookStore.shared.cube(for: look.id)
@@ -79,6 +167,95 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(LookStore(folder: folder, defaults: defaults).favorites, ["cam:NC-XE5"])
         store.toggleFavorite("cam:NC-XE5")
         XCTAssertTrue(store.favorites.isEmpty)
+    }
+
+    func testFindCameraVariantsAndPreserveAliases() throws {
+        XCTAssertEqual(Set(CameraLooks.matches("classic chrome").map(\.id)), ["cam:CC", "cam:CC-XE5"])
+        XCTAssertEqual(CameraLooks.matches("chrome xe5").map(\.id), ["cam:CC-XE5"])
+        XCTAssertTrue(CameraLooks.matches("  ").isEmpty)
+        let neg = try XCTUnwrap(CameraLooks.look("cam:GR3X_NEG"))
+        let pos = try XCTUnwrap(CameraLooks.look("cam:GR3X_POSI"))
+        XCTAssertNotEqual(neg.id, pos.id)
+        XCTAssertEqual(CameraLooks.cube(neg), CameraLooks.cube(pos))
+    }
+
+    func testExportRequiresActiveCameraLook() async throws {
+        let store = LookStore(folder: folder)
+        var r = PhotoRecipe()
+        r.look = "cam:unknown"
+        do {
+            _ = try await store.exportCube(r)
+            XCTFail("Missing camera look was ignored")
+        } catch EditError.missingCameraLook {}
+        r.strength = 0
+        let skipped = try await store.exportCube(r)
+        XCTAssertNil(skipped)
+        r.look = "cam:CC"
+        r.strength = 0.75
+        let saved = try JSONDecoder().decode(PhotoRecipe.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(saved.look, r.look)
+        XCTAssertEqual(saved.strength, r.strength)
+        let resolved = try await store.exportCube(saved)
+        XCTAssertEqual(resolved?.size, 25)
+    }
+
+    func testGradientLocalColorAndPersistence() throws {
+        var g = GPGradient(shape:.linear)
+        g.angle = 0
+        var r = PhotoRecipe()
+        r.gradients = [g,GPGradient(shape:.radial)]
+        r.changeTarget(g.id) { a in
+            var mix = ColorMix()
+            mix.gray = Array(repeating:0,count:8)
+            a.mix = mix
+            a.highlights = -12
+            a.updateColor { $0.curves["ToneCurvePV2012"] = [.init(x:0,y:5),.init(x:255,y:250)] }
+        }
+        let restored = try JSONDecoder().decode(PhotoRecipe.self,from:JSONEncoder().encode(r))
+        XCTAssertEqual(r,restored)
+        XCTAssertNil(restored.mix)
+        XCTAssertTrue(restored.gradients[1].settings.isNeutral)
+        XCTAssertEqual(restored.gradients[0].settings.highlights,-12)
+        let base = CIImage(color: CIColor(red:0.85,green:0.15,blue:0.12))
+            .cropped(to:CGRect(x:0,y:0,width:100,height:100))
+        let out = PhotoRenderer.apply(restored,to:base,cube:nil)
+        let bytes = PhotoRenderer.sample(out,limit:100).3
+        func spread(_ x:Int) -> Int {
+            let i = (50*100+x)*4
+            return abs(Int(bytes[i])-Int(bytes[i+1]))
+        }
+        XCTAssertLessThan(spread(4),5)
+        XCTAssertGreaterThan(spread(96),100)
+        r.changeTarget(g.id) { $0 = PhotoRecipe() }
+        XCTAssertEqual(r.gradients.first,g)
+    }
+
+    func testGradientDirectionAndOverlaySeparation() throws {
+        let rect = CGRect(x:0,y:0,width:100,height:100)
+        let base = CIImage(color:CIColor(red:0.4,green:0.4,blue:0.4)).cropped(to:rect)
+        func value(_ image: CIImage,_ x:Int,_ y:Int) -> Int {
+            Int(PhotoRenderer.sample(image,limit:100).3[(100*y+x)*4])
+        }
+        var g = GPGradient(shape:.linear)
+        g.angle = 0
+        g.ev = 1
+        var r = PhotoRecipe()
+        r.gradients = [g]
+        let saved = try JSONDecoder().decode(PhotoRecipe.self,from:JSONEncoder().encode(r))
+        XCTAssertEqual(saved.gradients,[g])
+        XCTAssertTrue(saved.forPaste(raw:false).gradients.isEmpty)
+        let normal = PhotoRenderer.apply(r,to:base,cube:nil)
+        let red = PhotoRenderer.apply(r,to:base,cube:nil,gradientOverlay:g.id)
+        XCTAssertGreaterThan(value(normal,5,50),value(normal,95,50))
+        XCTAssertGreaterThan(value(red,5,50),value(normal,5,50))
+        g.inverted = true
+        XCTAssertGreaterThan(value(g.apply(base),95,50),value(g.apply(base),5,50))
+        g.opacity = 0
+        XCTAssertEqual(value(g.apply(base),95,50),value(base,95,50))
+        var radial = GPGradient(shape:.radial)
+        radial.ev = -1
+        XCTAssertLessThan(value(radial.apply(base),50,50),value(base,50,50))
+        XCTAssertEqual(value(radial.apply(base),0,0),value(base,0,0))
     }
 
     func testProRegionsAndStats() throws {
@@ -182,6 +359,16 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertNil(reopened.shots.first?.edit)
     }
 
+    func testExportPathsKeepPendingSaveAlive() throws {
+        let first = try MediaLibrary.exportFile("same.JPG")
+        defer { try? FileManager.default.removeItem(at: first.deletingLastPathComponent()) }
+        try Data([42]).write(to: first)
+        let second = try MediaLibrary.exportFile("same.JPG")
+        defer { try? FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(try Data(contentsOf: first), Data([42]))
+    }
+
     func testExportWritesOneFileResizedWithoutLocation() async throws {
         let lib = MediaLibrary(folder: folder)
         let added = try await lib.add(data: try jpeg(gps: true), name: "DSC00002.JPG", camera: "ILCE-7M4", source: .card)
@@ -193,6 +380,8 @@ final class PhotoEditTests: XCTestCase {
         XCTAssertEqual(lib.shots.count, 1, "no second photo in Media")
         let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        let exif = try XCTUnwrap(props[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        XCTAssertEqual(exif[kCGImagePropertyExifColorSpace] as? Int, 1)
         XCTAssertNil(props[kCGImagePropertyGPSDictionary], "location removed by default")
         XCTAssertEqual(props[kCGImagePropertyPixelWidth] as? Int, 1080)
         XCTAssertEqual(props[kCGImagePropertyPixelHeight] as? Int, 1080)
@@ -236,6 +425,41 @@ final class PhotoEditTests: XCTestCase {
         let info = await VideoTools.info(AVURLAsset(url: out))
         XCTAssertEqual(info.duration, 1.5, accuracy: 0.2, "only the kept part")
         XCTAssertEqual(info.size, CGSize(width: 960, height: 540))
+    }
+
+    func testSettingDialOneRibOneClick() {
+        var dial = SettingDetents()
+        XCTAssertEqual([0.0, 13, 16, 17, 27, 54, 27, 0, -27].map { dial.move(points: $0) },
+                       [0, 0, 0, 1, 0, 1, -1, -1, -1])
+        // A finger that trembles or rolls off between two teeth changes nothing.
+        dial = SettingDetents()
+        XCTAssertEqual([17.0, 12, 16, 11, 18, 13].map { dial.move(points: $0) }, [1, 0, 0, 0, 0, 0])
+        XCTAssertEqual(dial.move(points: 10), -1)
+        // The last value is the end, and turning back counts from there at once.
+        dial = SettingDetents(room: -1...2)
+        XCTAssertEqual([200.0, 500, 480, 450].map { dial.move(points: $0) }, [2, 0, 0, -1])
+        XCTAssertEqual(SettingDetents.room(98, step: 1, range: -100...100), -198...2)
+        XCTAssertEqual(SettingDetents.room(0.3, step: 0.1, range: 0.3...3), 0...27)
+        // The drawn ring never turns back while the finger goes on.
+        dial = SettingDetents()
+        var last = -1.0
+        for x in 0...300 {
+            _ = dial.move(points: Double(x))
+            XCTAssertGreaterThan(dial.shown, last)
+            last = dial.shown
+        }
+        // Live settings stand further apart: one value for every 44 points.
+        dial = SettingDetents(travel: 44)
+        XCTAssertEqual([26.0, 28, 70, 72, 44, 0].map { dial.move(points: $0) }, [0, 1, 0, 1, -1, -1])
+        // Engraved: the current value, every second one beside it, none past the end.
+        XCTAssertEqual((-2...2).map { SettingDetents.mark(7, $0, step: 1, range: -100...100) }, [nil, 6, 7, 8, nil])
+        XCTAssertNil(SettingDetents.mark(100, 2, step: 1, range: -100...100))
+        for c in EditControl.allCases {
+            let expected = c == .exposure || c == .radius ? 0.1 : c == .strength ? 0.01 : 1
+            XCTAssertEqual(c.step, expected)
+            let low = c.range.lowerBound
+            XCTAssertEqual(SettingDetents.value(low, clicks: 1, step: c.step, range: c.range), low + expected, accuracy: 1e-8)
+        }
     }
 
     func testEverySettingAndToolHasItsSymbol() {

@@ -88,11 +88,72 @@ final class SkinTests: XCTestCase {
             s.texture = 0
             XCTAssertLessThan(spread(SkinRenderer.apply(s, to: photo)), spread(photo) * 0.6, "and go when asked to")
 
+            s = SkinEdit(); s.smooth = 100
+            XCTAssertLessThan(spread(SkinRenderer.apply(s, to: photo)), spread(photo) * 0.7, "Smooth alone is enough to see it")
+
             for image in [spots, eyes, teeth, smooth] {
                 XCTAssertEqual(image.extent, photo.extent)
                 for c in 0..<3 { XCTAssertEqual(colour(image, 10, 100)[c], colour(photo, 10, 100)[c], accuracy: 1, "the background stays") }
             }
         }
+    }
+
+    func testEachPresetIsStrongerThanTheOneBefore() {
+        let photo = photo()
+        SkinRenderer.remember(outline, in: photo)
+        let clear = colour(photo, 212, 208)[1]
+        var pores = spread(photo), spot = abs(colour(photo, 199, 209)[1] - clear)
+        for preset in SkinEdit.Preset.allCases {
+            var s = SkinEdit()
+            s.allFaces = false
+            s.set(preset)
+            XCTAssertEqual(s.preset, preset)
+            XCTAssertFalse(s.allFaces, "a preset leaves the choice of faces")
+            let out = SkinRenderer.apply(s, to: photo)
+            let newPores = spread(out), newSpot = abs(colour(out, 199, 209)[1] - colour(out, 212, 208)[1])
+            XCTAssertLessThan(newPores, pores, preset.rawValue)
+            XCTAssertLessThan(newSpot, spot, preset.rawValue)
+            pores = newPores; spot = newSpot
+            s.smooth -= 1
+            XCTAssertNil(s.preset)
+            s.set(nil)
+            XCTAssertTrue(s.isIdle)
+        }
+    }
+
+    func testTheFaceFillsTheStage() throws {
+        let photo = photo()
+        SkinRenderer.remember(outline, in: photo)
+        let face = try XCTUnwrap(SkinRenderer.mainFace(in: photo))
+        XCTAssertTrue(CGRect(x: 0, y: 0, width: 1, height: 1).insetBy(dx: -0.001, dy: -0.001).contains(face))
+        XCTAssertEqual(face.midX, 0.5, accuracy: 0.02)
+
+        // A small face right of the middle of a wide photo on an upright stage.
+        let small = CGRect(x: 0.6, y: 0.3, width: 0.1, height: 0.2), stage = CGSize(width: 400, height: 500)
+        let fit = FaceZoom(face: small, photo: CGSize(width: 1500, height: 1000), stage: stage)
+        XCTAssertEqual(fit.zoom, 4)
+        let x = small.midX * 400, middle = fit.anchor.x * 400 + (x - fit.anchor.x * 400) * fit.zoom
+        XCTAssertEqual(middle, 200, accuracy: 0.5)
+        // At the edge the picture still covers the stage.
+        let edge = FaceZoom(face: CGRect(x: 0, y: 0, width: 0.2, height: 0.3), photo: CGSize(width: 400, height: 500), stage: stage)
+        XCTAssertEqual(edge.anchor, .topLeading)
+        XCTAssertEqual(FaceZoom(face: CGRect(x: 0, y: 0, width: 1, height: 1), photo: CGSize(width: 400, height: 500), stage: stage).zoom, 1)
+    }
+
+    /// Opening Skin and touching a preset ask for the same faces at the same time.
+    func testAPhotoIsMeasuredOnceForAllWhoAsk() {
+        let store = RecentPhotos<Int>(), photo = CIImage(color: .red)
+        let lock = NSLock()
+        nonisolated(unsafe) var runs = 0
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in
+            let value = store.value(of: photo) {
+                lock.lock(); runs += 1; lock.unlock()
+                Thread.sleep(forTimeInterval: 0.1)
+                return 7
+            }
+            XCTAssertEqual(value, 7)
+        }
+        XCTAssertEqual(runs, 1)
     }
 
     func testRecipeKeepsSkinAndAPhotoWithoutFaceStays() throws {

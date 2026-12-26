@@ -48,6 +48,64 @@ final class TimelapseMovieTests: XCTestCase {
 
     // END OF PURE TESTS
 
+    // MARK: Star Trail
+
+    private func frame(_ shutter: Double?, _ second: Int, iso: Double = 1600) -> TimelapseMovie.Frame {
+        let none = URL(fileURLWithPath: "/dev/null")
+        return .init(proxy: none, url: none, name: "\(second)", facts: PhotoFacts(
+            shutter: shutter, iso: shutter == nil ? nil : iso,
+            taken: String(format: "2026:12:25 18:%02d:%02d", second / 60, second % 60), zone: "+08:00", width: 600, height: 400))
+    }
+
+    func testStarTrailTakesTheNightOnly() {
+        // The evening: two stops darker settings and more, then the night, then dawn.
+        let shutters = [0.5, 1, 2, 3.2, 13, 13, 13, 10, 13, 13, 3.2, 1]
+        let all = shutters.enumerated().map { frame($1, $0 * 16) }
+        XCTAssertEqual(TimelapseMovie.night(all).map(\.name), all[4...9].map(\.name))
+        XCTAssertEqual(TimelapseMovie.night([frame(nil, 0), frame(nil, 16)]).count, 2, "nothing known: all photos")
+    }
+
+    func testTheGapLeavesOutPauses() {
+        var seconds = (0..<20).map { $0 * 16 }
+        XCTAssertEqual(TimelapseMovie.gap(seconds.map { frame(13, $0) }), 3.0 / 16, accuracy: 0.01)
+        seconds = seconds.enumerated().map { $0 < 10 ? $1 : $1 + 300 }
+        XCTAssertEqual(TimelapseMovie.gap(seconds.map { frame(13, $0) }), 3.0 / 16, accuracy: 0.01)
+        XCTAssertEqual(TimelapseMovie.gap(seconds.map { frame(20, $0) }), 0, "the clock says less than the shutter")
+    }
+
+    @MainActor func testStarTrailFromFiles() async throws {
+        let frames = try (0..<6).map { (i: Int) -> TimelapseMovie.Frame in
+            let url = folder.appendingPathComponent("\(i).jpg")
+            try photo(0.2, second: i).write(to: url)
+            return .init(proxy: url, url: url, name: "\(i)", facts: PhotoFacts(taken: "\(i)", width: 600, height: 400))
+        }
+        let image = try await TimelapseMovie.starTrail(frames, style: .line, pixels: 300)
+        XCTAssertEqual([image.width, image.height], [300, 200])
+        let read = try XCTUnwrap(Bitmap(image))
+        XCTAssertEqual(Double(read.data[(100 * 300 + 150) * 4]), 51, accuracy: 3)
+        do {
+            _ = try await TimelapseMovie.starTrail(Array(frames.prefix(3)), style: .line, pixels: 300)
+            XCTFail("three photos are too few")
+        } catch { XCTAssertTrue(error is StarTrail.Problem) }
+        let url = folder.appendingPathComponent("trail.mov")
+        let size = try await TimelapseMovie.trailVideo(frames, style: .comet, pixels: 301, fps: 6, to: url)
+        XCTAssertEqual(size, CGSize(width: 300, height: 200))
+        let asset = AVURLAsset(url: url), seconds = try await asset.load(.duration).seconds
+        XCTAssertEqual(seconds, 1, accuracy: 0.05, "one picture a photo")
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(tracks.count, 1)
+    }
+
+    func testSixteenBitsForATIFF() throws {
+        let picture = MilkyWay.Picture(width: 2, height: 1)
+        for (i, value) in [0, 256, 65280, 300, 32768, 1].enumerated() { picture.data[i] = UInt16(value) }
+        let image = try XCTUnwrap(picture.deep())
+        XCTAssertEqual(image.bitsPerComponent, 16)
+        let bytes = try XCTUnwrap(image.dataProvider?.data as Data?)
+        let values = bytes.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+        XCTAssertEqual(values, [0, 257, 65535, 301, 32896, 1])
+    }
+
     // MARK: Files
 
     private var folder: URL!
@@ -157,6 +215,12 @@ final class TimelapseMovieTests: XCTestCase {
                                 original: { _ in throw URLError(.unknown) })
         let (_, found) = try await TimelapseOriginals.find(photos, in: [source])
         XCTAssertEqual(found.map(\.name), ["DSC2.JPG", "DSC3.ARW", "DSC4.JPG"])
+        let raw = try await TimelapseOriginals.find(photos,in:[source],format:"RAW").1
+        XCTAssertEqual(raw.map(\.name), ["DSC3.ARW","DSC4.ARW"])
+        let jpeg = try await TimelapseOriginals.find(photos,in:[source],format:"JPEG").1
+        XCTAssertEqual(jpeg.map(\.name), ["DSC2.JPG","DSC4.JPG"])
+        let skip = try await TimelapseOriginals.find(photos,in:[source],format:"RAW",focusTimes:[Date(timeIntervalSince1970:Double(start)/1000+10)]).1
+        XCTAssertEqual(skip.map(\.name), ["DSC4.ARW"])
         do {
             _ = try await TimelapseOriginals.find(photos, in: [])
             XCTFail("no camera")

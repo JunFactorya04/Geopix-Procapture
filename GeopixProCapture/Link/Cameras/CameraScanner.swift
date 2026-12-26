@@ -30,13 +30,18 @@ final class CameraScanner {
         var subnet: String { address.split(separator: ".").prefix(3).joined(separator: ".") }
     }
 
+    /// The one of the Live tab. It also watches for cameras used before while other tabs are open.
+    static let shared = CameraScanner()
+
     private(set) var found: [CameraEntry] = []
     private(set) var scanning = false
     private(set) var network: NetInfo?
     private(set) var lastScan: Date?
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    func scan() {
+    /// Asks the cameras in `first` before the rest of the network. Every camera shows as soon as it answers;
+    /// what no longer answers goes at the end.
+    func scan(first: [CameraEntry] = []) {
         task?.cancel()
         // Demo box (screenshots, App Review): two pretend cameras on a pretend hotspot.
         if ProcessInfo.processInfo.arguments.contains("-demo") {
@@ -57,10 +62,17 @@ final class CameraScanner {
         scanning = true
         let hosts = Self.hosts(addr: pick.addr, mask: pick.mask)
         CameraLog.add("Scan \(hosts.count) addresses on \(pick.name) \(Self.text(pick.addr))")
+        let known = Self.askable(first)
         task = Task { [weak self] in
-            let results = await Self.probe(hosts)
+            let quick = await Self.answering(known)
+            guard !Task.isCancelled else { return }
+            for entry in quick { self?.add(entry) }
+            let asked = Set(quick.map(\.host))
+            let results = quick + (await Self.probe(hosts.filter { !asked.contains($0) }) { self?.add($0) })
             guard !Task.isCancelled, let self else { return }
-            self.found = results.sorted { $0.host.compare($1.host, options: .numeric) == .orderedAscending }
+            let ids = Set(results.map(\.id))
+            if self.found.contains(where: { !ids.contains($0.id) }) { self.found.removeAll { !ids.contains($0.id) } }
+            self.missed = [:]
             self.scanning = false
             self.lastScan = Date()
             CameraLog.add("Scan found \(results.count): \(results.map(\.detail).joined(separator: ", "))")
@@ -87,30 +99,90 @@ final class CameraScanner {
         scanning = false
     }
 
+    private func add(_ entry: CameraEntry) {
+        guard !found.contains(where: { $0.id == entry.id }) else { return }
+        found = (found + [entry]).sorted { $0.host.compare($1.host, options: .numeric) == .orderedAscending }
+    }
+
+    /// Cameras with an address of their own, not those on the cable.
+    nonisolated static func askable(_ list: [CameraEntry]) -> [CameraEntry] { list.filter { !$0.isUSB && !$0.host.isEmpty } }
+
+    /// How often in a row a camera did not answer: one lost answer does not make it Offline.
+    @ObservationIgnored private var missed: [String: Int] = [:]
+
+    /// A small check of cameras used before, instead of the whole network.
+    func check(_ known: [CameraEntry]) async {
+        guard !DemoMode.launched, !scanning, Self.pick(Self.interfaces()) != nil else { return }
+        let list = Self.askable(known)
+        guard !list.isEmpty else { return }
+        let answers = await Self.answering(list)
+        guard !Task.isCancelled, !scanning else { return }
+        for entry in list {
+            if answers.contains(where: { $0.id == entry.id }) {
+                missed[entry.id] = nil
+                add(entry)
+            } else if found.contains(where: { $0.id == entry.id }) {
+                let times = (missed[entry.id] ?? 0) + 1
+                missed[entry.id] = times
+                if times > 1 { found.removeAll { $0.id == entry.id } }
+            }
+        }
+    }
+
+    /// The camera is in use now: it is not asked any more, and counts as new when its link is lost.
+    func inUse(_ ids: Set<String>) {
+        if found.contains(where: { ids.contains($0.id) }) { found.removeAll { ids.contains($0.id) } }
+    }
+
     // MARK: Probing
 
-    private nonisolated static func probe(_ hosts: [String]) async -> [CameraEntry] {
+    /// Asks `hosts` at most 64 at a time and reports every camera as soon as it answers.
+    private nonisolated static func probe(_ hosts: [String], found: @escaping @MainActor @Sendable (CameraEntry) -> Void) async -> [CameraEntry] {
+        let session = Self.session()
+        let all = await withTaskGroup(of: CameraEntry?.self) { group in
+            var list: [CameraEntry] = []
+            var rest = hosts.makeIterator()
+            func next() {
+                guard !Task.isCancelled, let host = rest.next() else { return }
+                group.addTask { await probe(host, session: session) }
+            }
+            for _ in 0..<64 { next() }
+            for await entry in group {
+                if let entry, !Task.isCancelled {
+                    list.append(entry)
+                    await found(entry)
+                }
+                next()
+            }
+            return list
+        }
+        session.invalidateAndCancel()
+        return all
+    }
+
+    /// Cameras used before, each asked only for what it is: about a second for all of them.
+    private nonisolated static func answering(_ known: [CameraEntry]) async -> [CameraEntry] {
+        guard !known.isEmpty else { return [] }
+        let session = Self.session()
+        defer { session.invalidateAndCancel() }
+        return await withTaskGroup(of: CameraEntry?.self) { group in
+            for entry in known {
+                group.addTask {
+                    if entry.cameraBrand == .sony { return await tcpOpen(entry.host, port: 15740, timeout: 1.5) ? entry : nil }
+                    return await canonName(entry.host, session: session) != nil ? entry : nil
+                }
+            }
+            var list: [CameraEntry] = []
+            for await entry in group { if let entry { list.append(entry) } }
+            return list
+        }
+    }
+
+    private nonisolated static func session() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 1.2
         config.allowsCellularAccess = false
-        let session = URLSession(configuration: config)
-        var results: [CameraEntry] = []
-        var index = 0
-        let batch = 48
-        while index < hosts.count, !Task.isCancelled {
-            let slice = hosts[index..<min(index + batch, hosts.count)]
-            index += batch
-            await withTaskGroup(of: CameraEntry?.self) { group in
-                for host in slice {
-                    group.addTask { await probe(host, session: session) }
-                }
-                for await entry in group {
-                    if let entry { results.append(entry) }
-                }
-            }
-        }
-        session.invalidateAndCancel()
-        return results
+        return URLSession(configuration: config)
     }
 
     private nonisolated static func probe(_ host: String, session: URLSession) async -> CameraEntry? {

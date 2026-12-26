@@ -82,6 +82,13 @@ final class OneScreenUITests: XCTestCase {
         let counted = expectation(for: NSPredicate(format: "value CONTAINS 'photos'"), evaluatedWith: toggle)
         wait(for: [counted], timeout: 20)
         XCTAssertFalse(app.buttons["Star Focus"].isEnabled, "no test photos while the light is followed")
+        // Lit = it stays, and only one is lit.
+        let shutter = app.buttons["Keep shutter"], aperture = app.buttons["Keep aperture"]
+        for (tapped, other) in [(shutter, aperture), (aperture, shutter)] {
+            tapped.press(forDuration: 0.12)
+            wait(for: [expectation(for: NSPredicate(format: "selected == YES"), evaluatedWith: tapped),
+                       expectation(for: NSPredicate(format: "selected == NO"), evaluatedWith: other)], timeout: 5)
+        }
     }
 
     /// Day to Milky Way turns Auto Ramp on by itself, pauses once it is dark, focuses and goes on.
@@ -129,7 +136,18 @@ final class OneScreenUITests: XCTestCase {
         let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony")
         let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live view. Focus'")).firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 15))
-        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: 0.05)
+        // The whole 3:2 picture on a large iPhone; a small one may cut a tenth, never leave borders.
+        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: app.frame.width >= 420 ? 0.05 : 0.17)
+        XCTAssertEqual(picture.frame.width, app.frame.width - 32, accuracy: 1)
+        // Video keeps the picture where it was.
+        let place = picture.frame
+        let video = app.buttons["Video"]
+        settle(video)
+        video.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
+        XCTAssertEqual(picture.frame.minY, place.minY, accuracy: 1)
+        XCTAssertEqual(picture.frame.width, place.width, accuracy: 1)
+        XCTAssertEqual(picture.frame.height, place.height, accuracy: 2)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
@@ -137,7 +155,11 @@ final class OneScreenUITests: XCTestCase {
     func testLiveVideoFits() {
         let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoVideo", "STBY")
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["LUT Euro"].exists)
+        XCTAssertTrue(app.buttons["LUT Neutral"].exists)
+        // Another test may have left one on.
+        app.buttons["LUT None"].tap()
+        XCTAssertFalse(app.buttons["Save the LUT in use"].isEnabled, "no LUT is on")
+        assertAboveTabBar(app.buttons["Cine EI --"], in: app, "Cine EI")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
         let quality = app.buttons["Quality 140M 4:2:2 10bit"]
         assertAboveTabBar(quality, in: app, "Quality")
@@ -147,6 +169,23 @@ final class OneScreenUITests: XCTestCase {
         settle(higher)
         higher.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor
+    func testLiveVideoCineEI() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "fx30", "-demoVideo", "STBY")
+        let ei = app.buttons["Cine EI 800"]
+        XCTAssertTrue(ei.waitForExistence(timeout: 15))
+        assertAboveTabBar(ei, in: app, "Cine EI")
+        ei.tap()
+        let higher = app.buttons["Higher by 1"]
+        XCTAssertTrue(higher.waitForExistence(timeout: 15), "the ring turns Cine EI")
+        settle(higher)
+        higher.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["Cine EI 1000"].waitForExistence(timeout: 15))
+        app.buttons["LUT Neutral"].tap()
+        let save = app.buttons["Save the LUT in use"]
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)], timeout: 10)
     }
 
     @MainActor

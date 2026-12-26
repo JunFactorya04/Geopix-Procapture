@@ -8,9 +8,11 @@ import UniformTypeIdentifiers
 // the camera's file is never written. A new file is made only on Export, as a separate shot.
 
 enum EditError: LocalizedError {
-    case badLook, unreadable, export, badMusic
+    case badLook, unreadable, export, badMusic, missingCameraLook, missingSubject
     var errorDescription: String? {
         switch self {
+        case .missingSubject: return "No foreground detected. Reset Subject and Background or use a gradient."
+        case .missingCameraLook: return "Camera look unavailable. Restore the look pack or choose Original before exporting."
         case .badLook: return "This file is not a 3D LUT (.cube, 2…65 points, values 0…1) or a Lightroom preset (.xmp)."
         case .badMusic: return "Geopix can't read this song. Pick an audio file without copy protection."
         case .unreadable: return "Geopix can't read this photo."
@@ -36,8 +38,12 @@ struct LUTCube: Equatable, @unchecked Sendable {
             let parts = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
             guard let key = parts.first else { continue }
             switch key {
-            case "TITLE", "LUT_1D_INPUT_RANGE", "LUT_3D_INPUT_RANGE":
+            case "TITLE":
                 continue
+            case "LUT_3D_INPUT_RANGE":
+                guard parts.count == 3, Float(parts[1]) == 0, Float(parts[2]) == 1 else { throw EditError.badLook }
+            case "LUT_1D_INPUT_RANGE":
+                throw EditError.badLook
             case "LUT_3D_SIZE":
                 guard n == 0, parts.count == 2, let k = Int(parts[1]), (2...65).contains(k) else { throw EditError.badLook }
                 n = k
@@ -60,6 +66,23 @@ struct LUTCube: Equatable, @unchecked Sendable {
         size = n
         data = values.withUnsafeBufferPointer { Data(buffer: $0) }
     }
+
+    /// As a .cube file.
+    func text(title: String) -> String {
+        var lines = ["TITLE \"\(title)\"", "LUT_3D_SIZE \(size)", ""]
+        lines.reserveCapacity(size * size * size + 3)
+        data.withUnsafeBytes { raw in
+            let v = raw.bindMemory(to: Float.self)
+            for i in stride(from: 0, to: v.count, by: 4) { lines.append("\(Self.short(v[i])) \(Self.short(v[i + 1])) \(Self.short(v[i + 2]))") }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Five decimals, never "1e-05".
+    private static func short(_ value: Float) -> String {
+        let n = Int((min(max(value, 0), 1) * 100_000).rounded()), digits = String(n % 100_000)
+        return "\(n / 100_000)." + String(repeating: "0", count: 5 - digits.count) + digits
+    }
 }
 
 /// What the person did to one photo. Neutral values = no change.
@@ -71,11 +94,11 @@ struct RawDevelopment: Codable, Hashable, Sendable {
 }
 
 enum PhotoRegion: String, Codable, CaseIterable, Sendable {
-    case subject = "Subject", sky = "Blue sky", skin = "Skin tones"
+    case subject = "Subject", background = "Background", sky = "Blue sky", skin = "Skin tones"
     func weight(_ red: Double, _ green: Double, _ blue: Double, height: Double) -> Double {
         func ramp(_ x: Double) -> Double { min(1,max(0,x)) }
         switch self {
-        case .subject: return 0
+        case .subject, .background: return 0
         case .sky:
             return ramp((blue-red-0.025)*6) * ramp((blue-green+0.015)*12)
                 * ramp((blue-0.24)*4) * ramp((height-0.2)*3)
@@ -110,7 +133,7 @@ extension PhotoRecipe {
     mutating func updateColor(_ edit: (inout ImportedColor) -> Void) {
         var c = imported ?? ImportedColor()
         edit(&c)
-        imported = c.active || c.values.keys.contains(where: { $0.hasSuffix("Hue") }) ? c : nil
+        imported = c.active || c.values["SplitToningBalance"] != nil || c.values["ColorGradeBlending"] != nil || c.values.keys.contains(where: { $0.hasSuffix("Hue") }) ? c : nil
     }
     func forPaste(raw: Bool) -> Self {
         var r = self
@@ -121,6 +144,7 @@ extension PhotoRecipe {
         r.clip = nil
         r.dropTracks()
         r.regions = [:]
+        r.gradients = []
         return r
     }
 }
@@ -146,6 +170,7 @@ struct PhotoRecipe: Codable, Hashable {
     /// Develop from the RAW file instead of the camera JPEG.
     var develop = RawDevelopment()
     var regions: [String:LocalEdit] = [:]
+    var gradients: [GPGradient] = []
     var useRaw = false
     var whites = 0.0
     var blacks = 0.0
@@ -193,7 +218,7 @@ struct PhotoRecipe: Codable, Hashable {
     var clip: ClipEdit?
 
     var isNeutral: Bool {
-        regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && blur == nil && depth == nil && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
+        gradients.isEmpty && regions.isEmpty && (!useRaw || develop == RawDevelopment()) && !hasDetail && imported == nil && look == nil && trimStart == nil && trimEnd == nil && clip == nil && lights.isEmpty && blur == nil && depth == nil && skin == nil && exposure == 0 && contrast == 0 && highlights == 0 && shadows == 0
             && saturation == 0 && vibrance == 0 && temperature == 0 && tint == 0 && (mix?.isNeutral ?? true)
     }
 
@@ -201,7 +226,7 @@ struct PhotoRecipe: Codable, Hashable {
 
     // Every key is optional when reading, so recipes saved by older versions still open.
     enum CodingKeys: String, CodingKey {
-        case develop, regions
+        case develop, regions, gradients
         case whites, blacks, clarity, texture, sharpen, noise, vignette, fade, dehaze, sharpenRadius, sharpenMasking
         case look, strength, exposure, contrast, highlights, shadows, saturation, vibrance, temperature, tint, mix, imported, useRaw, trimStart, trimEnd, clip, lights, blur, depth, lookDepth, skin
     }
@@ -209,6 +234,7 @@ struct PhotoRecipe: Codable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         develop = try c.decodeIfPresent(RawDevelopment.self, forKey: .develop) ?? RawDevelopment()
+        gradients = try c.decodeIfPresent([GPGradient].self, forKey: .gradients) ?? []
         regions = try c.decodeIfPresent([String:LocalEdit].self, forKey: .regions) ?? [:]
         whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
@@ -335,9 +361,9 @@ enum EditControl: String, CaseIterable, Identifiable {
     /// One tooth of the ring.
     var step: Double {
         switch self {
-        case .strength: return 0.05
+        case .strength: return 0.01
         case .exposure, .radius: return 0.1
-        default: return 2
+        default: return 1
         }
     }
 
@@ -549,6 +575,7 @@ final class LookStore {
     private(set) var user: [UserLook] = []
     let folder: URL
     @ObservationIgnored private var cubes: [String: LUTCube] = [:]
+    @ObservationIgnored private var decoding: [String: Task<LUTCube?, Never>] = [:]
     /// Camera looks opened last, newest at the end (166 decoded at once would be 40 MB).
     @ObservationIgnored private var recent: [(id: String, cube: LUTCube)] = []
     /// Camera looks the person marked, in the order they were marked.
@@ -600,10 +627,22 @@ final class LookStore {
             recent.append(hit)
             return hit.cube
         }
-        guard let cube = await Task.detached(priority: .userInitiated, operation: { CameraLooks.cube(look) }).value else { return nil }
+        // Thumbnails and the full preview can request the same block concurrently.
+        if let task = decoding[look.id] { return await task.value }
+        let task = Task.detached(priority: .userInitiated) { CameraLooks.cube(look) }
+        decoding[look.id] = task
+        defer { decoding[look.id] = nil }
+        guard let cube = await task.value else { return nil }
         recent.removeAll { $0.id == look.id }
         recent.append((look.id, cube))
         if recent.count > 30 { recent.removeFirst() }
+        return cube
+    }
+
+    func exportCube(_ recipe: PhotoRecipe?) async throws -> LUTCube? {
+        guard let r = recipe, r.strength > 0 else { return nil }
+        let cube = await cube(for: r.look)
+        if r.look?.hasPrefix("cam:") == true && cube == nil { throw EditError.missingCameraLook }
         return cube
     }
 
@@ -658,6 +697,7 @@ final class LookStore {
         var r = recipe
         r.useRaw = false
         r.regions = [:]
+        r.gradients = []
         r.trimStart = nil
         r.trimEnd = nil
         r.clip = nil
@@ -962,6 +1002,18 @@ enum PhotoRenderer {
             return nil
         }
         if let maxPixels {
+            // A photo that is not made smaller is read exactly like in Export: on the owner's iPhone a 2000 pixel
+            // PNG came out black with an effect through the thumbnail, and right through Export.
+            let long = longSide(url, raw: false)
+            if long > 0, long <= CGFloat(maxPixels),
+               let whole = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) {
+                // The editor draws the same photo again and again: decode it only once there.
+                if maxPixels > 1600 { return whole }
+                let space = whole.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? sRGB
+                if let pixels = context.createCGImage(whole, from: whole.extent, format: .RGBA8, colorSpace: space) {
+                    return CIImage(cgImage: pixels)
+                }
+            }
             return MediaLibrary.downsample(url, maxPixels: maxPixels)?.cgImage.map { CIImage(cgImage: $0) }
         }
         return CIImage(contentsOf: url, options: [.applyOrientationProperty: true])
@@ -1054,7 +1106,7 @@ enum PhotoRenderer {
     }
 
     /// `shrink`: size of `input` against the full-size photo, so that a preview sharpens like the export.
-    static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?, photo: Bool = true, overlay: PhotoRegion? = nil,
+    static func apply(_ r: PhotoRecipe, to input: CIImage, cube: LUTCube?, photo: Bool = true, overlay: PhotoRegion? = nil, gradientOverlay: UUID? = nil,
                       shrink: CGFloat = 1, moment: LightMoment = LightMoment()) -> CIImage {
         var image = input
         // On the untouched picture, so the faces are measured once and every other setting stays quick.
@@ -1134,8 +1186,9 @@ enum PhotoRenderer {
                 "inputCubeDimension": 2, "inputCubeData": values.withUnsafeBufferPointer { Data(buffer: $0) }, "inputColorSpace": sRGB,
             ])
         }
-        if photo && (!r.regions.isEmpty || overlay != nil) {
-            image = localized(r, source: input, image: image, overlay: overlay)
+        if photo {
+            if !r.regions.isEmpty { image = localized(r, source: input, image: image) }
+            for layer in r.gradients { image = layer.apply(image.cropped(to:input.extent),shrink:shrink) }
         }
         if photo && r.vignette != 0 {
             let rect = input.extent
@@ -1168,6 +1221,16 @@ enum PhotoRenderer {
                     "inputBiasVector": CIVector(x: 0.5-weight/2, y: 0.5-weight/2, z: 0.5-weight/2, w: 1)
                 ])
             image = grain.applyingFilter("CIOverlayBlendMode", parameters: [kCIInputBackgroundImageKey: image])
+        }
+        if photo, overlay != nil || gradientOverlay != nil {
+            let previewMask = overlay.flatMap { regionMask($0,in:input) } ??
+                r.gradients.first { $0.id == gradientOverlay && $0.enabled }?.mask(input.extent)
+            if let previewMask {
+                let red = CIImage(color:CIColor(red:1,green:0,blue:0,alpha:0.48))
+                    .cropped(to:input.extent).composited(over:image)
+                image = red.applyingFilter("CIBlendWithMask",parameters:[
+                    kCIInputBackgroundImageKey:image,"inputMaskImage":previewMask])
+            }
         }
         return image.cropped(to: input.extent)
     }
@@ -1215,6 +1278,9 @@ extension PhotoRenderer {
     static func regionMask(_ region: PhotoRegion, in input: CIImage) -> CIImage? {
         let rect = input.extent
         let mask: CIImage
+        if region == .background {
+            return regionMask(.subject,in:input)?.applyingFilter("CIColorInvert").cropped(to:rect)
+        }
         if region == .subject {
             if let hit = masks.object(forKey: input) { return hit }
             let (small,w,h,_) = sample(input,limit: 1024)
@@ -1246,7 +1312,7 @@ extension PhotoRenderer {
         return fitted
     }
 
-    static func localized(_ recipe: PhotoRecipe, source: CIImage, image: CIImage, overlay: PhotoRegion?) -> CIImage {
+    static func localized(_ recipe: PhotoRecipe, source: CIImage, image: CIImage) -> CIImage {
         var output = image
         for region in PhotoRegion.allCases {
             guard let adjustment = recipe.regions[region.rawValue],
@@ -1254,12 +1320,6 @@ extension PhotoRenderer {
             let adjusted = output.applyingFilter("CIExposureAdjust",parameters: [kCIInputEVKey: adjustment.ev])
                 .applyingFilter("CIColorControls",parameters: [kCIInputSaturationKey: 1+adjustment.saturation/100])
             output = adjusted.applyingFilter("CIBlendWithMask",parameters: [
-                kCIInputBackgroundImageKey: output, "inputMaskImage": mask])
-        }
-        if let overlay, let mask = regionMask(overlay,in: source) {
-            let red = CIImage(color: CIColor(red: 1,green: 0,blue: 0,alpha: 0.48))
-                .cropped(to: source.extent).composited(over: output)
-            output = red.applyingFilter("CIBlendWithMask",parameters: [
                 kCIInputBackgroundImageKey: output, "inputMaskImage": mask])
         }
         return output
@@ -1348,8 +1408,8 @@ enum PhotoExporter {
     static func write(source: URL, raw: Bool, metadataFrom: URL, recipe: PhotoRecipe, cube: LUTCube?,
                                   options: ExportOptions, to dest: URL) throws {
         guard let input = PhotoRenderer.source(source, raw: raw, maxPixels: nil, develop: recipe.develop) else { throw EditError.unreadable }
-        if recipe.regions[PhotoRegion.subject.rawValue] != nil,
-           PhotoRenderer.regionMask(.subject, in: input) == nil { throw EditError.unreadable }
+        if recipe.regions[PhotoRegion.subject.rawValue] != nil || recipe.regions[PhotoRegion.background.rawValue] != nil,
+           PhotoRenderer.regionMask(.subject, in: input) == nil { throw EditError.missingSubject }
         // With a frame the photo is only fitted (the frame gives the shape), then the framed
         // picture is fitted to the chosen size.
         var photoOptions = options
@@ -1373,6 +1433,11 @@ enum PhotoExporter {
                 }
             }
         }
+        // UIKit frame composition may choose a different output profile.
+        if options.frame.isActive, !(cg.colorSpace.map { CFEqual($0, PhotoRenderer.sRGB) } ?? false) {
+            guard let converted = PhotoRenderer.cgImage(CIImage(cgImage: cg)) else { throw EditError.export }
+            cg = converted
+        }
         let type = options.format == .heif ? UTType.heic : UTType.jpeg
         guard let out = CGImageDestinationCreateWithURL(dest as CFURL, type.identifier as CFString, 1, nil) else { throw EditError.export }
         var props: [CFString: Any] = [:]
@@ -1389,7 +1454,9 @@ enum PhotoExporter {
             tiff[kCGImagePropertyTIFFSoftware] = "Geopix"
             props[kCGImagePropertyTIFFDictionary] = tiff
         }
-        if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+        do {
+            var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+            exif[kCGImagePropertyExifColorSpace] = 1 // sRGB, independent of the camera's original EXIF
             exif[kCGImagePropertyExifPixelXDimension] = cg.width
             exif[kCGImagePropertyExifPixelYDimension] = cg.height
             props[kCGImagePropertyExifDictionary] = exif
@@ -1415,20 +1482,27 @@ extension MediaLibrary {
         guard let file = raw ?? shot.previewFile else { throw EditError.unreadable }
         let source = url(of: file)
         let metadata = url(of: shot.files.first { !$0.isRaw } ?? file)
-        let cube = await LookStore.shared.cube(for: recipe.look)
+        let cube = try await LookStore.shared.exportCube(recipe)
         let ext = options.format == .heif ? "HEIC" : "JPG"
         let out = try Self.exportFile("\(shot.title)_GPX.\(ext)")
         try await Task.detached(priority: .userInitiated) {
-            try PhotoExporter.write(source: source, raw: raw != nil, metadataFrom: metadata, recipe: recipe, cube: cube,
-                                    options: options, to: out)
+            try autoreleasepool {
+                try PhotoExporter.write(source: source, raw: raw != nil, metadataFrom: metadata, recipe: recipe, cube: cube,
+                                        options: options, to: out)
+            }
         }.value
         return out
     }
 
-    /// Where an export is written before it goes to Photos; the one before it is removed.
+    /// Give each job its own temporary directory so a new export cannot unlink a pending save.
     nonisolated static func exportFile(_ name: String) throws -> URL {
-        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
-        try? FileManager.default.removeItem(at: exports)
+        let all = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
+        // Films are large: what was made hours ago is saved or given up.
+        for old in (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            let made = (try? old.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            if let made, made < Date(timeIntervalSinceNow: -6 * 3600) { try? FileManager.default.removeItem(at: old) }
+        }
+        let exports = all.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
         return exports.appendingPathComponent(name)
     }

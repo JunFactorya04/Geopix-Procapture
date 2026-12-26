@@ -3,6 +3,17 @@ import Foundation
 /// Decides the exposure of a timelapse that runs through sunset or sunrise. Pure arithmetic: photo
 /// brightness in, shutter and ISO out. `AutoRamp` connects it to a camera.
 struct ExposureRamp: Codable, Sendable {
+    enum ISOAction { case discard, wait, send }
+    static func isoAction(active: Bool, open: Bool) -> ISOAction {
+        guard active else { return .discard }
+        return open ? .wait : .send
+    }
+
+    static func bulbOpen(trail: Bool, state: Int?) -> Bool? {
+        guard let state, (trail ? 0...2 : 1...4).contains(state) else { return nil }
+        return state == (trail ? 1 : 3)
+    }
+
     /// What one photo looks like.
     struct Reading: Codable, Equatable, Sendable {
         /// Mean of log2(linear luminance): one unit is about one stop.
@@ -11,19 +22,27 @@ struct ExposureRamp: Codable, Sendable {
         var clipped: Double
         /// The exposure written in the photo itself, when it has one.
         var exposure: Exposure?
+        /// The same mean for every part of the frame, row by row.
+        var zones: [Double]? = nil
+        /// The f-number written in the photo.
+        var aperture: Double? = nil
     }
 
     struct Exposure: Codable, Equatable, Sendable {
         var shutter: Double
         var iso: Double
-        /// Stops above 1 s at ISO 100.
-        var stops: Double { log2(shutter * iso / 100) }
+        /// How many stops the aperture is wider than the person's own; nil = it is not turned.
+        var opening: Double? = nil
+        /// Stops above 1 s at ISO 100 with the person's aperture.
+        var stops: Double { log2(shutter * iso / 100) + (opening ?? 0) }
     }
 
     /// What the camera offers, cut to what the timelapse allows; both lists ascending.
     struct Range: Equatable {
         var shutters: [Double]
         var isos: [Double]
+        /// Apertures the ramp may use, see `Exposure.opening`; empty = it stays.
+        var openings: [Double] = []
 
         init(shutters: [Double], isos: [Double], maxShutter: Double, maxISO: Double) {
             let times = Set(shutters).sorted()
@@ -33,6 +52,12 @@ struct ExposureRamp: Codable, Sendable {
             let real = Set(isos).filter { $0 >= 100 }.sorted()
             let quiet = real.filter { $0 <= maxISO }
             self.isos = quiet.isEmpty ? Array(real.prefix(1)) : quiet
+        }
+
+        /// Only this shutter time, unless the interval is too short for it.
+        mutating func hold(_ shutter: Double) {
+            guard let longest = shutters.last, shutter <= longest * 1.05 else { return }
+            shutters = [shutter]
         }
 
         var isUsable: Bool { !shutters.isEmpty && !isos.isEmpty }
@@ -80,6 +105,15 @@ struct ExposureRamp: Codable, Sendable {
     /// then the camera did not take the change.
     static let maxLate = 12
 
+    static let usualResponse = 1.2
+    /// A part of the frame that moves this much more than the rest is someone passing, for at most this long.
+    static let strangeZone = 0.6
+    static func passing(interval: Double) -> Int { min(max(Int((30 / max(interval, 0.5)).rounded()), 3), 12) }
+    /// Photos to see after a change before the next one.
+    static let settle = 3
+    /// The light's own speed is worth at most this much, in stops.
+    static let furthestLead = 0.3
+
     /// Bulb times to take the usual one from.
     static let keptTimes = 5
     /// The usual bulb time moves only for more than this, in stops: a faster group of runners is not dusk.
@@ -100,7 +134,29 @@ struct ExposureRamp: Codable, Sendable {
     /// Stops the target is lowered now to save the highlights.
     private(set) var guarded = 0.0
     private var blown = 0
+    /// Distance to the target of the last photos, oldest first, all as if taken with the settings of now.
     private var recent: [Double] = []
+    /// Photos since the last change.
+    private var fresh = 0
+    /// The light in every part of the frame without what only passes by, and for how many photos a part
+    /// has not followed the rest.
+    private var calm: [Double] = []
+    private var strange: [Int] = []
+    /// How much brighter a photo gets for one stop more: the camera's JPEG curve makes it more than one in a
+    /// dark picture. Learned from the ramp's own changes.
+    private(set) var response = Self.usualResponse
+    private var learned = Learned()
+    private var before: Before?
+    /// Levels of the photos taken with the same settings, the last few.
+    private var same: [Double] = []
+    private var sameStops: Double?
+    /// The last changes: when (in photos) and how many stops.
+    private var moves: [Move] = []
+    private var count = 0
+
+    private struct Learned: Codable, Sendable { var up = 0.0, down = 0.0 }
+    private struct Before: Codable, Sendable { var level: Double, stops: Double, photo: Double }
+    private struct Move: Codable, Sendable { var photo: Int, stops: Double }
     private var late = 0
     private var justChanged = false
     /// Direction of the last change: +1 = more exposure, −1 = less, 0 = none yet.
@@ -112,14 +168,16 @@ struct ExposureRamp: Codable, Sendable {
     private var usualTime = 0.0
 
     /// A black or white first photo (lens cap, a test) is no brightness to keep.
-    static func canStart(with reading: Reading) -> Bool { reading.level > -8.8 && reading.clipped < 0.5 }
+    static func canStart(with reading: Reading) -> Bool { reading.level > -10 && reading.clipped < 0.5 }
 
     mutating func start(with reading: Reading, at exposure: Exposure) {
         let tuning = tuning
         self = ExposureRamp()
         self.tuning = tuning
         reference = reading
+        reference?.zones = nil
         referenceStops = exposure.stops
+        _ = steady(reading, stops: exposure.stops)
         usualTime = exposure.shutter
         times = [exposure.shutter]
     }
@@ -140,14 +198,16 @@ struct ExposureRamp: Codable, Sendable {
         let middle = times.sorted()[times.count / 2]
         let usual = times.count == Self.keptTimes && abs(log2(middle / usualTime)) > Self.otherTime ? middle : usualTime
         // The same photos, seen from another usual time.
-        let shift = log2(usual / usualTime)
+        let shift = response * log2(usual / usualTime)
         recent = recent.map { $0 + shift }
         odd = odd.map { $0 + shift }
         error += shift
         usualTime = usual
 
         var even = reading
-        even.level -= log2(time / usual)
+        let held = response * log2(time / usual)
+        even.level -= held
+        even.zones = reading.zones.map { $0.map { $0 - held } }
         even.exposure = reading.exposure.map { Exposure(shutter: usual, iso: $0.iso) }
         var range = range
         range.shutters = [usual]
@@ -171,20 +231,26 @@ struct ExposureRamp: Codable, Sendable {
         guard let reference, range.isUsable else { return .hold }
         // A new, shorter interval: the shutter has to give way at once, ISO makes up for it.
         if let longest = range.shutters.last, camera.shutter > longest * 1.05 {
-            let iso = Self.nearest(camera.shutter * camera.iso / longest, in: range.isos)
-            return changed(to: Exposure(shutter: longest, iso: iso))
+            var next = camera
+            next.iso = Self.nearest(camera.shutter * camera.iso / longest, in: range.isos)
+            next.shutter = longest
+            return changed(to: next)
         }
         // Taken before the last change, on a slow link even several photos ago: what it would look like now.
-        var level = reading.level
+        count += 1
+        var level = steady(reading, stops: (reading.exposure ?? camera).stops, passing: Self.passing(interval: interval))
         if let taken = reading.exposure {
+            learn(level, stops: taken.stops)
             let since = camera.stops - taken.stops
             late = abs(since) > 0.2 ? late + 1 : 0
-            if late <= Self.maxLate { level += since }
+            if late <= Self.maxLate { level += response * since }
         } else if justChanged {
             justChanged = false
+            recent = []
             return .skipped
         }
         justChanged = false
+        fresh += 1
 
         protectHighlights(reading.clipped, usual: reference.clipped)
         let drop = min(max(camera.stops - referenceStops, -Self.nightStops), Self.nightStops) * tuning.night
@@ -201,19 +267,83 @@ struct ExposureRamp: Codable, Sendable {
         recent.append(off)
         let wanted = Self.window(interval: interval, seconds: tuning.seconds)
         if recent.count > wanted { recent.removeFirst(recent.count - wanted) }
-        error = recent.reduce(0, +) / Double(recent.count)
+        error = recent.reduce(0, +) / Double(recent.count) - lead()
         let brighter = error < 0
         let limit = asked ? Self.toleranceAsked : trend == 0 || brighter == (trend > 0) ? tuning.tolerance : tuning.tolerance * Self.turnBack
-        guard recent.count == wanted, abs(error) > limit else { return .hold }
+        guard recent.count == wanted, fresh >= min(Self.settle, wanted), abs(error) > limit else { return .hold }
 
         if brighter, reading.clipped > reference.clipped + Self.clipRoom, offset <= 0 { return .hold }
-        let move = min(max(abs(error) * 0.8, Self.step), max(tuning.maxStep, Self.step))
+        let move = min(max(abs(error) * 0.8 / response, Self.step), max(tuning.maxStep, Self.step))
         guard let next = Self.turn(camera, by: brighter ? move : -move, in: range) else { return .limit }
         // A camera set to 1/2 or whole stops: wait until the step helps more than it overshoots.
-        guard abs(next.stops - camera.stops) < abs(error) * 1.8 else { return .hold }
+        guard abs(next.stops - camera.stops) * response < abs(error) * 1.8 else { return .hold }
         trend = brighter ? 1 : -1
         asked = false
-        return changed(to: next)
+        return changed(to: next, from: camera)
+    }
+
+    /// The light without a runner, a car or a lamp switched on in one part of the frame: a part that moves far
+    /// more than most others keeps its place among them for a few photos, and only then counts as it is.
+    private mutating func steady(_ reading: Reading, stops: Double, passing: Int = 0) -> Double {
+        guard let zones = reading.zones, zones.count > 8 else { return reading.level }
+        guard calm.count == zones.count else {
+            calm = zones.map { $0 - response * stops }
+            strange = zones.map { _ in 0 }
+            return reading.level
+        }
+        var changes: [Double] = []
+        for i in zones.indices { changes.append(zones[i] - response * stops - calm[i]) }
+        // Even when half the frame is covered: the light itself seldom jumps, so a third that stayed is believed.
+        let still = changes.filter { abs($0) <= Self.strangeZone }
+        let voters: [Double] = still.count * 3 >= changes.count ? still : changes
+        let usual: Double = voters.sorted()[voters.count / 2]
+        var sum: Double = 0
+        for i in zones.indices {
+            if abs(changes[i] - usual) > Self.strangeZone, strange[i] < passing {
+                strange[i] += 1
+                calm[i] += usual
+            } else {
+                strange[i] = 0
+                calm[i] += changes[i]
+            }
+            sum += calm[i]
+        }
+        return sum / Double(zones.count) + response * stops
+    }
+
+    /// Stops a photo the light loses now, from the last changes; 0 while it is not clear.
+    private var speed: Double {
+        guard moves.count >= 3, let first = moves.first, moves.allSatisfy({ $0.stops * first.stops > 0 }) else { return 0 }
+        let sum: Double = moves.dropFirst().reduce(0) { $0 + $1.stops }
+        return sum / Double(max(count - first.photo, 1))
+    }
+
+    /// How much brighter the average of the last photos is than the next photo will be.
+    private func lead() -> Double {
+        let ahead = Double(recent.count - 1) / 2 + 1
+        return min(max(speed * response * ahead, -Self.furthestLead), Self.furthestLead)
+    }
+
+    /// Compares the photos before and after a change with what was turned; the light went on meanwhile.
+    private mutating func learn(_ level: Double, stops: Double) {
+        if let now = sameStops, abs(now - stops) < 0.05 {
+            same.append(level)
+            if same.count > 3 { same.removeFirst() }
+        } else {
+            before = sameStops.map { .init(level: same.reduce(0, +) / Double(max(same.count, 1)), stops: $0,
+                                           photo: Double(count) - 1 - Double(same.count - 1) / 2) }
+            same = [level]
+            sameStops = stops
+        }
+        guard same.count == 2, let old = before else { return }
+        before = nil
+        let turned: Double = stops - old.stops - speed * (Double(count) - 0.5 - old.photo)
+        guard abs(turned) > 0.2, abs(turned) < 1.5 else { return }
+        let seen: Double = (same[0] + same[1]) / 2 - old.level
+        learned.up = learned.up * 0.95 + seen * turned
+        learned.down = learned.down * 0.95 + turned * turned
+        let known: Double = 0.5
+        response = min(max((Self.usualResponse * known + learned.up) / (known + learned.down), 0.8), 1.8)
     }
 
     /// Lowers the target step by step while too much is blown out. Not against the person's own EV.
@@ -235,26 +365,44 @@ struct ExposureRamp: Codable, Sendable {
         }
     }
 
-    private mutating func changed(to exposure: Exposure) -> Decision {
-        recent = []
+    private mutating func changed(to exposure: Exposure, from camera: Exposure? = nil) -> Decision {
+        // What was measured stays true: only the settings are others now.
+        if let camera {
+            let turned = exposure.stops - camera.stops
+            recent = recent.map { $0 + turned * (response + tuning.night) }
+            moves.append(.init(photo: count, stops: turned))
+            if moves.count > 5 { moves.removeFirst() }
+        } else {
+            recent = []
+        }
+        fresh = 0
         justChanged = true
         return .change(exposure)
     }
 
     /// Darker scene: longer shutter first, ISO when that is used up. Brighter scene: the other way round.
+    /// The aperture moves last of all, and is the first to go back to the person's own.
     /// nil = already at the end.
     static func turn(_ now: Exposure, by stops: Double, in range: Range) -> Exposure? {
         let target = now.stops + stops
         var next = now
+        let wider = range.openings.sorted()
         while abs(target - next.stops) > 0.1 {
             let before = next.stops
+            let open = next.opening ?? 0
             if stops > 0 {
-                if let s = range.shutters.first(where: { $0 > next.shutter * 1.05 }) { next.shutter = s }
+                let up = wider.first { $0 > open + 0.05 }
+                if open < -0.05, let up { next.opening = up }
+                else if let s = range.shutters.first(where: { $0 > next.shutter * 1.05 }) { next.shutter = s }
                 else if let i = range.isos.first(where: { $0 > next.iso * 1.05 }) { next.iso = i }
+                else if let up { next.opening = up }
                 else { break }
             } else {
-                if let i = range.isos.last(where: { $0 < next.iso * 0.95 }) { next.iso = i }
+                let down = wider.last { $0 < open - 0.05 }
+                if open > 0.05, let down { next.opening = down }
+                else if let i = range.isos.last(where: { $0 < next.iso * 0.95 }) { next.iso = i }
                 else if let s = range.shutters.last(where: { $0 < next.shutter * 0.95 }) { next.shutter = s }
+                else if let down { next.opening = down }
                 else { break }
             }
             // The camera's steps are coarse: stop at the one that overshoots.
