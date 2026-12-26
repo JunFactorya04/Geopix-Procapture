@@ -65,6 +65,7 @@ struct PlayerSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
+        view.clipsToBounds = true
         if let layer = view.layer as? AVPlayerLayer {
             layer.player = player
             layer.videoGravity = .resizeAspect
@@ -72,7 +73,14 @@ struct PlayerSurface: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: Surface, context: Context) {}
+    func updateUIView(_ view: Surface, context: Context) {
+        if let layer = view.layer as? AVPlayerLayer, layer.player !== player { layer.player = player }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Surface, context: Context) -> CGSize? {
+        guard let w = proposal.width, let h = proposal.height, w.isFinite, h.isFinite else { return nil }
+        return CGSize(width: w, height: h)
+    }
 }
 
 /// Play, the film to drag along, and the time.

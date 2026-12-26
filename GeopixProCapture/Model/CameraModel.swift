@@ -390,6 +390,10 @@ final class CameraModel {
         return opts.indices.contains(i) ? opts[i] : "--"
     }
 
+    var hasPendingExposureEdit: Bool {
+        pendingSend[.iso] != nil || pendingSend[.shutter] != nil || pendingSend[.mode] != nil
+    }
+
     func set(_ s: Setting, index: Int) {
         settings[s] = index
         let opts = options(s)

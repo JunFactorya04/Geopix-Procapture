@@ -59,6 +59,10 @@ struct TimelapseSections: View {
 
         if box.mode == "TIMELAPSE" {
             Section { SequenceCard(plan: plan).plainListRow() }
+            Section {
+                RunSourceControls(session: TimelapseLog.shared.running ? TimelapseLog.shared.currentSession : TimelapseLog.shared.last)
+                    .padding(12).card().plainListRow()
+            }
         } else {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }

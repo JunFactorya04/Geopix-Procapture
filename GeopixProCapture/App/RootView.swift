@@ -86,7 +86,11 @@ struct RootView: View {
         .onAppear(perform: restorePlace)
         .onChange(of: rig.resumeKey(store), initial: true) { rig.resumeRamps(store) }
         // Any box, not only the one on screen. A lost link leaves its last state: the box shoots on.
-        .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
+        .onChange(of: timelapse, initial: true) { _, now in TimelapseLog.shared.liveRig = rig; TimelapseLog.shared.boxRuns(now.runs, shots: now.shots) }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await RunOriginals.shared.watch(rig)
+        }
         .onOpenURL { url in
             guard url.absoluteString.hasPrefix(TeamInvite.prefix) || url.absoluteString.hasPrefix(TeamInvite.web) else { return }
             nav.teamLink = url.absoluteString

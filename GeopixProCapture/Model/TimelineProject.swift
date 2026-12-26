@@ -46,6 +46,8 @@ struct TimelineProject: Codable, Equatable {
         var recipe = PhotoRecipe()
         var length: Double
         var hasSound: Bool
+        var sourceWidth: Double?
+        var sourceHeight: Double?
         /// Its sound was taken off to a row of its own.
         var detached = false
         var into = Transition()
@@ -103,7 +105,17 @@ struct TimelineProject: Codable, Equatable {
     var music: Music?
     var canvas = Canvas.wide
     /// Clips of another shape fill the canvas, or stand in it whole.
-    var fill = true
+    var fill = false
+
+    /// Top-left coordinates shared by the selection outline and compositor.
+    static func overlayRect(in canvas: CGRect, heightRatio: Double, scale: Double, x: Double, y: Double) -> CGRect {
+        guard canvas.width > 0, canvas.height > 0, heightRatio.isFinite, heightRatio > 0 else { return .zero }
+        let width = min(canvas.width * min(1, max(0.1, scale)), canvas.height / heightRatio)
+        let height = min(canvas.height, width * heightRatio)
+        let left = min(canvas.width - width, max(0, canvas.width * x - width / 2))
+        let top = min(canvas.height - height, max(0, canvas.height * y - height / 2))
+        return CGRect(x: canvas.minX + left, y: canvas.minY + top, width: width, height: height)
+    }
     /// The music steps back while a clip can be heard.
     var duck = true
     /// All clips equally loud.

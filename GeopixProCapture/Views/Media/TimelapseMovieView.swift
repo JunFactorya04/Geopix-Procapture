@@ -4,6 +4,8 @@ import SwiftUI
 /// format, and Save.
 struct TimelapseMovieView: View {
     let source: TimelapseMovie.Source
+    var startRaw = false
+    @State private var showRun = false
     @Environment(CameraRig.self) private var rig
     @Environment(\.dismiss) private var dismiss
     @State private var movie = TimelapseMovie()
@@ -41,7 +43,18 @@ struct TimelapseMovieView: View {
             .background(Color.black)
             .navigationTitle("Timelapse video")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented:$showRun) {
+                if case .log(let session) = source {
+                    ScrollView { RunSourceControls(session:session).padding() }
+                        .presentationDetents([.medium,.large])
+                }
+            }
             .toolbar {
+                if case .log = source {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("Photos") { stop(); showRun = true }.disabled(movie.isExporting)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(movie.isExporting) }
             }
         }
@@ -49,7 +62,7 @@ struct TimelapseMovieView: View {
         .interactiveDismissDisabled(movie.isExporting)
         .task {
             movie.cards = { [rig] in Self.cards(rig, source) }
-            await movie.load(source, library: library)
+            await movie.load(source, library: library, preferRaw:startRaw)
         }
         .task(id: PictureKey(movie, index)) {
             guard !movie.frames.isEmpty, playing == nil else { return }

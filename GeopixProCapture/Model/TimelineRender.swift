@@ -84,13 +84,14 @@ final class TimelineCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
         }
         for over in part.over {
             guard let buffer = frame(over.layer.track) else { continue }
-            // As wide as asked, whatever its own shape.
             let own = shape(over.layer, buffer)
-            let width = canvas.width * over.scale
-            let size = CGSize(width: width.rounded(), height: (width * own.height / max(own.width, 1)).rounded())
+            let rect = TimelineProject.overlayRect(in: canvas, heightRatio: own.height / max(own.width, 1),
+                                                   scale: over.scale, x: over.x, y: over.y)
+            guard !rect.isEmpty else { continue }
+            let size = CGSize(width: max(1, rect.width.rounded()), height: max(1, rect.height.rounded()))
             let small = draw(over.layer, buffer, at: time, into: size, fill: true)
-            let at = CGAffineTransform(translationX: (canvas.width * over.x - size.width / 2).rounded(),
-                                       y: (canvas.height * (1 - over.y) - size.height / 2).rounded())
+            let at = CGAffineTransform(translationX: min(canvas.width - size.width, rect.minX.rounded()),
+                                       y: min(canvas.height - size.height, max(0, (canvas.height - rect.maxY).rounded())))
             image = small.transformed(by: at).composited(over: image)
         }
         return image.cropped(to: canvas)
@@ -388,9 +389,7 @@ enum TimelineBuilder {
         let scale = short / min(play.size.width, play.size.height)
         made.renderSize = CGSize(width: (play.size.width * scale / 2).rounded() * 2, height: (play.size.height * scale / 2).rounded() * 2)
         made.frameDuration = CMTime(value: 1000, timescale: CMTimeScale((min(60, max(play.fps, 24)) * 1000).rounded()))
-        made.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        made.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        made.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        VideoTools.configureSDR(made)
         return made
     }
 }

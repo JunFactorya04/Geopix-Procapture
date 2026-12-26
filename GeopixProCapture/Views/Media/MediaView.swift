@@ -2,13 +2,14 @@ import SwiftUI
 import AVFoundation
 
 /// The Media tab: photos copied from the cameras into the app. Opens offline; Import brings more in
-/// from a camera card, from each new shot, or from iPhone Photos. Library, Photo and Video are its pages.
+/// from a camera card, from each new shot, or from iPhone Photos. Library, Photo, Video and Create are its pages.
 struct MediaView: View {
     enum Filter: String, CaseIterable { case all = "All", raw = "RAW", notInPhotos = "Not in Photos", inPhotos = "In Photos" }
 
     private let library = MediaLibrary.shared
-    enum Page: String, CaseIterable { case library = "Library", photo = "Photo", video = "Video" }
+    enum Page: String, CaseIterable { case library = "Library", photo = "Photo", video = "Video", create = "Create" }
 
+    @State private var createMode: CreateMode?
     @State private var page = startPage
     @State private var editingPhoto: MediaShot.ID?
     @State private var editingClip: MediaShot.ID?
@@ -57,11 +58,12 @@ struct MediaView: View {
         return out
     }
 
-    /// Both pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
+    /// Media pages with their title bar; `body` adds sheets and questions. In one expression the compiler gives up.
     private var pages: some View {
         SwiftUI.Group {
             switch page {
             case .library: grid
+            case .create: creation
             case .photo: editor(.photo, $editingPhoto).id(Page.photo)
             case .video: editor(.video, $editingClip).id(Page.video)
             }
@@ -71,22 +73,56 @@ struct MediaView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: MediaShot.ID.self) { id in MediaDetailView(shotID: id) }
         .navigationDestination(item: $demoDetail) { id in MediaDetailView(shotID: id) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if page == .library || page == .create { pagePicker.padding(.horizontal, 12).padding(.vertical, 6).background(.bar) }
+        }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Media page", selection: $page) {
-                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 204)
-                .disabled(selecting)
+            if page == .photo || page == .video {
+                ToolbarItem(placement: .principal) { pagePicker.frame(maxWidth: 285) }
             }
             if page == .library { libraryTools } else { backTool }
         }
-        // Editing gets the room of the tab bar; Back returns to the library and brings it back.
-        .toolbar(page == .library ? .automatic : .hidden, for: .tabBar)
-        // Photo and Video turn with the phone, unless its rotation is locked.
-        .onChange(of: page, initial: true) { _, page in turn(page != .library) }
+        .toolbar(page == .library || page == .create ? .automatic : .hidden, for: .tabBar)
+        .onChange(of: page, initial: true) { _, page in turn(page == .photo || page == .video) }
         .onDisappear { turn(false) }
+    }
+
+    private var pagePicker: some View {
+            Picker("Media page", selection: $page) {
+                ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(selecting)
+    }
+
+    private var creation: some View {
+        List {
+            Section {
+                Button { createMode = .lapse } label: {
+                    Label("Timelapse", systemImage: "timelapse")
+                }
+                Button { showImport = true } label: {
+                    Label("Import photos", systemImage: "square.and.arrow.down")
+                }
+            } header: {
+                Text("Create a video")
+            } footer: {
+                Text("Select a sequence, then adjust timing, exposure and colour.")
+            }
+            if !log.finished.isEmpty {
+                Section("Recorded sessions") {
+                    timelapses.listRowInsets(EdgeInsets())
+                }
+            }
+            Section("Combine photos") {
+                ForEach(CreateMode.allCases.filter { $0 != .lapse }) { mode in
+                    Button { createMode = mode } label: {
+                        Label(mode.rawValue, systemImage: mode.icon)
+                    }
+                }
+            }
+        }
+        .fullScreenCover(item: $createMode) { CreateStudio(mode: $0) }
     }
 
     private func turn(_ free: Bool) {
@@ -342,7 +378,7 @@ struct MediaView: View {
                         .buttonStyle(.bordered)
                         .background(.regularMaterial, in: Capsule())
                 }
-                Button { movie = .init(source: .shots(selectedShots)) } label: { Label("Make video · \(photos)", systemImage: "film.stack") }
+                Button { movie = .init(source: .shots(selectedShots.filter { !$0.isVideo })) } label: { Label("Make video · \(photos)", systemImage: "film.stack") }
                     .buttonStyle(.borderedProminent)
             }
             .buttonBorderShape(.capsule)
