@@ -120,6 +120,10 @@ final class AutoRamp {
     @ObservationIgnored private var owed: ExposureRamp.Exposure?
     /// ISO waiting for the shutter to close.
     @ObservationIgnored private var turning: Task<Void, Never>?
+    /// Watches that the camera takes the last change.
+    @ObservationIgnored private var confirming: Task<Void, Never>?
+    /// Between two looks at what the camera reports.
+    @ObservationIgnored var confirmBeat: Duration = .milliseconds(250)
     @ObservationIgnored private var interval: () -> Double = { 5 }
     @ObservationIgnored private var measuring = false
     @ObservationIgnored private var generation = UUID()
@@ -199,7 +203,7 @@ final class AutoRamp {
         phase = .off
         starBreak = .none
         camera?.onPhoto = nil
-        for task in [switching, breaking, turning, sleepTimer, reconnecting, demo] { task?.cancel() }
+        for task in [switching, breaking, turning, confirming, sleepTimer, reconnecting, demo] { task?.cancel() }
         allowSleep()
         CameraLog.add("Auto Ramp off after \(photos) photos")
     }
@@ -461,16 +465,56 @@ final class AutoRamp {
     private func set(_ next: ExposureRamp.Exposure, on camera: CameraModel) {
         guard !camera.hasPendingExposureEdit else { return }
         let shutters = camera.options(.shutter)
+        var sent: [CameraModel.Setting: String] = [:]
         if let i = CameraRecipe.nearest(next.shutter, in: shutters, CameraRecipe.seconds), camera.value(.shutter) != shutters[i] {
             camera.set(.shutter, index: i)
+            sent[.shutter] = shutters[i]
         }
-        setISO(next.iso, on: camera)
+        if let iso = sendISO(next.iso, on: camera) { sent[.iso] = iso }
+        confirm(sent, on: camera)
     }
 
     private func setISO(_ iso: Double, on camera: CameraModel) {
+        guard let sent = sendISO(iso, on: camera) else { return }
+        confirm([.iso: sent], on: camera)
+    }
+
+    /// The value sent, or nil when the camera has it already.
+    private func sendISO(_ iso: Double, on camera: CameraModel) -> String? {
         let isos = camera.options(.iso)
-        if let i = CameraRecipe.nearest(iso, in: isos, { Double($0) }), camera.value(.iso) != isos[i] {
-            camera.set(.iso, index: i)
+        guard let i = CameraRecipe.nearest(iso, in: isos, { Double($0) }), camera.value(.iso) != isos[i] else { return nil }
+        camera.set(.iso, index: i)
+        return isos[i]
+    }
+
+    /// A camera that is exposing or reading its card can answer OK and keep the old value. Its next report
+    /// tells; then the value is sent again, until it falls between two exposures.
+    private func confirm(_ sent: [CameraModel.Setting: String], on camera: CameraModel) {
+        confirming?.cancel()
+        guard !sent.isEmpty, !camera.isSimulated else { return }
+        let token = generation, end = Date().addingTimeInterval(min(max(interval() * 2, 15), 90))
+        confirming = Task { [weak self, weak camera, confirmBeat] in
+            var open = sent, tries = 0
+            var edits = camera?.edits ?? 0
+            while !open.isEmpty, Date() < end {
+                try? await Task.sleep(for: confirmBeat)
+                // Something else was set meanwhile, by hand or by Star Focus: that counts.
+                guard !Task.isCancelled, let self, self.isOn, self.generation == token, let camera, self.camera === camera,
+                      camera.connection == .connected, camera.edits == edits else { return }
+                open = open.filter { camera.reported[$0.key] != $0.value }
+                // The box holds the shutter: only while it is closed.
+                if let bulb = self.bulb, bulb.isOpen() || !bulb.isRunning() { continue }
+                for (setting, value) in open where camera.reported[setting] != nil {
+                    guard let i = camera.options(setting).firstIndex(of: value) else { return }
+                    camera.set(setting, index: i)
+                    edits = camera.edits
+                    tries += 1
+                }
+            }
+            guard tries > 0 || !open.isEmpty, !Task.isCancelled else { return }
+            let names = sent.map { "\($0.key.rawValue) \($0.value)" }.sorted().joined(separator: ", ")
+            CameraLog.add(open.isEmpty ? "Auto Ramp: \(names) taken, sent again \(tries) times"
+                          : "Auto Ramp: \(names) not confirmed, sent again \(tries) times")
         }
     }
 

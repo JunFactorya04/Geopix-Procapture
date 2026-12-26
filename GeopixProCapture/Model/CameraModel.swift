@@ -406,8 +406,15 @@ final class CameraModel {
         settings[s] = index
         let opts = options(s)
         settling[s] = nil
+        reported[s] = nil
+        edits += 1
         if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
     }
+
+    /// What the camera itself said since the last value was sent with `set`; nil = nothing yet.
+    @ObservationIgnored private(set) var reported: [Setting: String] = [:]
+    /// Grows with every value set, by the app or by hand.
+    @ObservationIgnored private(set) var edits = 0
 
     /// What was sent and is not confirmed yet. A camera goes on reporting the old value for a moment.
     @ObservationIgnored private var settling: [Setting: String] = [:]
@@ -439,6 +446,7 @@ final class CameraModel {
         let opts = options(s)
         guard opts.indices.contains(index) else { return }
         settings[s] = index
+        edits += 1
         pendingSend[s]?.cancel()
         pendingSend[s] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -457,6 +465,7 @@ final class CameraModel {
             remoteOptions[s] = ability
             if let now { show(s, now) }
         }
+        if let value { reported[s] = value }
         guard let value, pendingSend[s] == nil else { return } // the dial is being turned: the finger wins
         if let sent = settling[s] {
             guard value == sent else {

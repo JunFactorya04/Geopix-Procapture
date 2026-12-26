@@ -244,7 +244,11 @@ final class AutoRampTests: XCTestCase {
         func focusStep(_ step: CameraModel.FocusStep) {}
         func focusNudge(_ delta: Double) {}
         func setFocusMode(_ mode: CameraModel.FocusMode) {}
-        func set(_ setting: CameraModel.Setting, value: String) { sent.append(value) }
+        var onSet: ((CameraModel.Setting, String) -> Void)?
+        func set(_ setting: CameraModel.Setting, value: String) {
+            sent.append(value)
+            onSet?(setting, value)
+        }
         func halfPress() {}
         func shoot(autofocus: Bool) {}
     }
@@ -283,6 +287,38 @@ final class AutoRampTests: XCTestCase {
         report(model, mode: "M")
         ramp.take(.init(level: -3.4, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
         XCTAssertEqual(stub.sent, ["M", "1/80"], "same target as before the drop, one step at a time")
+    }
+
+    /// The a7 IV answered OK to a new ISO while it was busy, and kept the old one.
+    @MainActor
+    func testSendsAgainWhatTheCameraDidNotTake() async throws {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp()
+        ramp.confirmBeat = .milliseconds(10)
+        var busy = 2
+        stub.onSet = { [weak model] setting, value in
+            busy -= 1
+            let answer = busy < 0 ? value : "1/100"
+            Task { @MainActor in model?.applyRemote(setting, value: answer, ability: nil) }
+        }
+        ramp.start(model, interval: { 15 }, reconnect: {})
+        defer { ramp.stop() }
+        ramp.take(.init(level: -3, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+        ramp.take(.init(level: -3.4, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+        for _ in 0..<100 where busy >= 0 { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(stub.sent, ["1/80", "1/80", "1/80"], "until it is taken, and not once more")
+        XCTAssertEqual(model.value(.shutter), "1/80")
+        // Turned by hand while the camera does not answer: the person's value stays.
+        stub.onSet = nil
+        ramp.take(.init(level: -3.9, clipped: 0, exposure: .init(shutter: 1.0 / 80, iso: 100)))
+        ramp.take(.init(level: -3.9, clipped: 0, exposure: .init(shutter: 1.0 / 80, iso: 100)))
+        let sent = stub.sent.count
+        XCTAssertGreaterThan(sent, 3)
+        model.setSoon(.shutter, index: 4)
+        model.applyRemote(.shutter, value: "1/80", ability: nil)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(stub.sent.count, sent + 1)
+        XCTAssertEqual(stub.sent.last, "1/125")
     }
 
     /// Day to Milky Way: dark enough pauses the box, focuses once, puts the exposure back and goes on.
