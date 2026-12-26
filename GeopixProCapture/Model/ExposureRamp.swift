@@ -279,7 +279,10 @@ struct ExposureRamp: Codable, Sendable {
         }
         var changes: [Double] = []
         for i in zones.indices { changes.append(zones[i] - response * stops - calm[i]) }
-        let usual: Double = changes.sorted()[changes.count / 2]
+        // Even when half the frame is covered: the light itself seldom jumps, so a third that stayed is believed.
+        let still = changes.filter { abs($0) <= Self.strangeZone }
+        let voters: [Double] = still.count * 3 >= changes.count ? still : changes
+        let usual: Double = voters.sorted()[voters.count / 2]
         var sum: Double = 0
         for i in zones.indices {
             if abs(changes[i] - usual) > Self.strangeZone, strange[i] < passing {
