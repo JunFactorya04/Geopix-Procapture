@@ -145,7 +145,9 @@ final class OneScreenUITests: XCTestCase {
     func testLiveVideoFits() {
         let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoVideo", "STBY")
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["LUT Euro"].exists)
+        XCTAssertTrue(app.buttons["LUT Neutral"].exists)
+        XCTAssertFalse(app.buttons["Save the LUT in use"].isEnabled, "no LUT is on")
+        assertAboveTabBar(app.buttons["Cine EI --"], in: app, "Cine EI")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
         let quality = app.buttons["Quality 140M 4:2:2 10bit"]
         assertAboveTabBar(quality, in: app, "Quality")
@@ -155,6 +157,23 @@ final class OneScreenUITests: XCTestCase {
         settle(higher)
         higher.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["Quality 100M 4:2:0 8bit"].waitForExistence(timeout: 15))
+    }
+
+    @MainActor
+    func testLiveVideoCineEI() {
+        let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "fx30", "-demoVideo", "STBY")
+        let ei = app.buttons["Cine EI 800"]
+        XCTAssertTrue(ei.waitForExistence(timeout: 15))
+        assertAboveTabBar(ei, in: app, "Cine EI")
+        ei.tap()
+        let higher = app.buttons["Higher by 1"]
+        XCTAssertTrue(higher.waitForExistence(timeout: 15), "the ring turns Cine EI")
+        settle(higher)
+        higher.press(forDuration: 0.12)
+        XCTAssertTrue(app.buttons["Cine EI 1000"].waitForExistence(timeout: 15))
+        app.buttons["LUT Neutral"].tap()
+        let save = app.buttons["Save the LUT in use"]
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: save)], timeout: 10)
     }
 
     @MainActor

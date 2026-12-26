@@ -66,6 +66,23 @@ struct LUTCube: Equatable, @unchecked Sendable {
         size = n
         data = values.withUnsafeBufferPointer { Data(buffer: $0) }
     }
+
+    /// As a .cube file.
+    func text(title: String) -> String {
+        var lines = ["TITLE \"\(title)\"", "LUT_3D_SIZE \(size)", ""]
+        lines.reserveCapacity(size * size * size + 3)
+        data.withUnsafeBytes { raw in
+            let v = raw.bindMemory(to: Float.self)
+            for i in stride(from: 0, to: v.count, by: 4) { lines.append("\(Self.short(v[i])) \(Self.short(v[i + 1])) \(Self.short(v[i + 2]))") }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Five decimals, never "1e-05".
+    private static func short(_ value: Float) -> String {
+        let n = Int((min(max(value, 0), 1) * 100_000).rounded()), digits = String(n % 100_000)
+        return "\(n / 100_000)." + String(repeating: "0", count: 5 - digits.count) + digits
+    }
 }
 
 /// What the person did to one photo. Neutral values = no change.

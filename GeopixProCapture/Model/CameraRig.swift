@@ -115,6 +115,8 @@ final class CameraRig {
         switch UserDefaults.standard.string(forKey: "demoCamera") {
         case "sony":
             addSimulated(name: "Sony ILCE-7M4", loupe: true)
+        case "fx30":
+            addSimulated(name: "Sony ILME-FX30", loupe: true)
         case "two":
             addSimulated(name: "Canon EOS R6 Mark III", loupe: false)
             addSimulated(name: "Sony ILCE-7M4", loupe: false)

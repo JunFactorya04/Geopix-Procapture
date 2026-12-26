@@ -3,16 +3,18 @@ import UniformTypeIdentifiers
 
 // Live Control in Video: the look on the phone's picture (not recorded), and what the camera records.
 
-/// LOG switch, the looks as small pictures of the scene, and + for a .cube file.
+/// LOG switch, the looks as small pictures of the scene, + for .cube files, and the look in use as a file.
 struct LUTStrip: View {
     @Environment(CameraModel.self) private var camera
     @State private var importing = false
+    @State private var saving: CubeFile?
+    @State private var savingNow = false
     private let store = LookStore.shared
 
     private static let cubeTypes: [UTType] = [UTType(filenameExtension: "cube"), .data].compactMap { $0 }
 
     private var looks: [String] {
-        LookStore.builtIns.map(\.id) + store.user.filter { $0.cubeFile != nil }.map { "user:\($0.id)" }
+        SLog3Look.all.map(\.id) + store.user.filter { $0.cubeFile != nil }.map { "user:\($0.id)" }
     }
 
     var body: some View {
@@ -45,15 +47,38 @@ struct LUTStrip: View {
                         .background(Color(.tertiarySystemFill))
                 }
             }
-            .frame(width: 44)
-            .accessibilityLabel("Import a .cube LUT")
+            .frame(width: 40)
+            .accessibilityLabel("Import .cube LUTs")
+            // On this view: SwiftUI keeps only one file dialog per view.
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.cubeTypes, allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result, !urls.isEmpty else { return }
+                Task { await add(urls) }
+            }
+            Button {
+                Task {
+                    guard let file = await lut.file() else { return }
+                    saving = CubeFile(name: file.name, text: file.text)
+                    savingNow = true
+                }
+            } label: {
+                item(selected: false) {
+                    Image(systemName: "square.and.arrow.down").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(lut.isActive ? Color.primary : Color.secondary.opacity(0.5))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(.tertiarySystemFill))
+                }
+            }
+            .frame(width: 40)
+            .disabled(!lut.isActive)
+            .accessibilityLabel("Save the LUT in use")
+            .fileExporter(isPresented: $savingNow, document: saving, contentType: CubeFile.type,
+                          defaultFilename: saving?.name) { result in
+                saving = nil
+                if case .failure = result { camera.touchAFHint = "The LUT could not be saved." }
+            }
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: false, vertical: true)
-        .fileImporter(isPresented: $importing, allowedContentTypes: Self.cubeTypes) { result in
-            guard case .success(let url) = result else { return }
-            Task { await add(url) }
-        }
         // The small pictures follow the scene, slowly: they must not cost the live picture its speed.
         .task(id: "\(lut.log)-\(looks.count)") {
             while !Task.isCancelled {
@@ -89,21 +114,37 @@ struct LUTStrip: View {
             .contentShape(Rectangle())
     }
 
-    private func add(_ url: URL) async {
-        guard url.pathExtension.lowercased() == "cube" else {
-            camera.touchAFHint = "Choose a .cube file."
-            return
+    private func add(_ urls: [URL]) async {
+        var first: String?, bad = 0
+        for url in urls.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard url.pathExtension.lowercased() == "cube", let (entry, _) = try? await store.importFile(url) else {
+                bad += 1
+                continue
+            }
+            if first == nil { first = entry.recipe.look }
         }
-        do {
-            let (entry, _) = try await store.importFile(url)
-            camera.lut.choose(entry.recipe.look)
-        } catch {
-            camera.touchAFHint = "This file is not a 3D LUT Geopix can use (.cube, 2 to 65 points)."
-        }
+        if let first { camera.lut.choose(first) }
+        if bad > 0 { camera.touchAFHint = "\(bad) of \(urls.count) files are not a 3D LUT Geopix can use (.cube, 2 to 65 points)." }
     }
 }
 
-/// File format, frame rate, quality and picture profile as the camera reports them. A tap hands the
+struct CubeFile: FileDocument {
+    static let type = UTType(filenameExtension: "cube") ?? .data
+    static let readableContentTypes = [type]
+    let name: String
+    let text: String
+
+    init(name: String, text: String) {
+        self.name = name
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
+}
+
+/// File format, frame rate, quality, picture profile and Cine EI as the camera reports them. A tap hands the
 /// ring to one; a value the camera keeps locked is grey and says why.
 struct MovieRow: View {
     @Environment(CameraModel.self) private var camera
@@ -120,18 +161,24 @@ struct MovieRow: View {
                     .accessibilityLabel("Recording format \(camera.movieFormat ?? "unknown")")
             } else {
                 GeometryReader { geo in
-                    let unit = (geo.size.width - 15) / 4.3
+                    let unit = (geo.size.width - 20) / 4.4
                     HStack(spacing: 5) {
-                        cell(.file).frame(width: unit * 1.15)
-                        cell(.rate).frame(width: unit * 0.7)
-                        cell(.quality).frame(width: unit * 1.7)
-                        cell(.profile).frame(width: unit * 0.75)
+                        cell(.file).frame(width: unit)
+                        cell(.rate).frame(width: unit * 0.65)
+                        cell(.quality).frame(width: unit * 1.25)
+                        cell(.profile).frame(width: unit * 0.7)
+                        cell(.ei).frame(width: unit * 0.8)
                     }
                 }
                 .frame(height: 40)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// "140M 4:2:2 10bit" in a small cell: "140M 422 10".
+    static func short(_ quality: String) -> String {
+        quality.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "bit", with: "")
     }
 
     private func cell(_ s: CameraModel.MovieSetting) -> some View {
@@ -147,7 +194,7 @@ struct MovieRow: View {
         } label: {
             VStack(spacing: 1) {
                 Text(s.rawValue).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-                Text(value).font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(open ? Color.primary : Color.secondary)
+                Text(s == .quality ? Self.short(value) : value).font(.footnote.weight(.bold)).monospacedDigit().foregroundStyle(open ? Color.primary : Color.secondary)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.7)
@@ -175,7 +222,7 @@ struct LUTMenu: View {
             Toggle("S-Log3 to Rec.709", isOn: Binding(get: { camera.lut.log }, set: { camera.lut.log = $0 }))
             Picker("LUT", selection: Binding(get: { camera.lut.look }, set: { camera.lut.choose($0) })) {
                 Text("None").tag(String?.none)
-                ForEach(LookStore.builtIns) { Text(LiveLUT.shortName($0.id)).tag(String?.some($0.id)) }
+                ForEach(SLog3Look.all) { Text($0.name).tag(String?.some($0.id)) }
                 ForEach(store.user.filter { $0.cubeFile != nil }) { Text($0.name).tag(String?.some("user:\($0.id)")) }
             }
         }

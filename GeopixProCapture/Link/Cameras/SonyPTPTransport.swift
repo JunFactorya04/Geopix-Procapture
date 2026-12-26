@@ -278,6 +278,9 @@ final class SonyPTPTransport: CameraTransport {
         }
         if CameraModel.MovieSetting.allCases.contains(where: { news.contains(SonyMovie.code($0)) }) {
             let movie = SonyMovie.read(props)
+            if news.contains(SonyPropCode.exposureIndex), let p = props[SonyPropCode.exposureIndex] {
+                CameraLog.add("Sony Cine EI: \(p.current) of \(p.enumeration), \(p.writable ? "can" : "can't") be set")
+            }
             model.applyMovie(values: movie.values, options: movie.options)
         }
         if let state = props[SonyPropCode.movieRecState]?.current {

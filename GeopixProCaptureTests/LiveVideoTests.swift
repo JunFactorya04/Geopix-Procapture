@@ -48,6 +48,47 @@ final class LiveVideoTests: XCTestCase {
         XCTAssertEqual(c.z, 1, accuracy: 0.0001)
     }
 
+    func testOwnLooksAreMadeForLogAndKeepTheOrderOfGreys() throws {
+        for look in SLog3Look.all {
+            let cube = LUTCube(size: 33, data: look.cube().withUnsafeBufferPointer { Data(buffer: $0) })
+            XCTAssertTrue(LiveLUTMath.takesLog(cube), look.name)
+            var last = -1.0
+            for i in 0...50 {
+                let c = look.color(sLog3: SIMD3(repeating: Double(i) / 50))
+                XCTAssertGreaterThanOrEqual(c.y, last - 0.0001, look.name)
+                last = c.y
+            }
+            // The switch for log changes nothing: it is not converted twice.
+            XCTAssertEqual(LiveLUTMath.bake(log: true, look: cube, amount: 1, takesLog: true),
+                           LiveLUTMath.bake(log: false, look: cube, amount: 1, takesLog: true))
+        }
+        let grey = SLog3Look.all[0].color(sLog3: SIMD3(repeating: 420.0 / 1023))
+        XCTAssertEqual(grey.x, 0.40, accuracy: 0.01)
+        XCTAssertEqual(grey.x, grey.z, accuracy: 0.001)
+    }
+
+    func testAFinishedLookIsNotTakenForALogLook() throws {
+        var text = "LUT_3D_SIZE 2\n"
+        for b in 0...1 { for g in 0...1 { for r in 0...1 { text += "\(r) \(g) \(b)\n" } } }
+        XCTAssertFalse(LiveLUTMath.takesLog(try LUTCube(text: text)))
+    }
+
+    func testCubeFileReadsBackTheSame() throws {
+        let cube = LUTCube(size: 33, data: SLog3Look.all[2].cube().withUnsafeBufferPointer { Data(buffer: $0) })
+        let again = try LUTCube(text: cube.text(title: "Geopix_Cine_Slog3_Teal"))
+        XCTAssertEqual(again.size, 33)
+        let a: [Float] = cube.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let b: [Float] = again.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        XCTAssertLessThan(zip(a, b).map { abs($0 - $1) }.max() ?? 1, 0.00002)
+    }
+
+    func testCineEIIsReadFromACameraThatHasIt() {
+        let read = SonyMovie.read([0xD022: prop(0xD022, 800, [200, 400, 800, 1600])])
+        XCTAssertEqual(read.values[.ei], "800")
+        XCTAssertEqual(read.options[.ei], ["200", "400", "800", "1600"])
+        XCTAssertNil(SonyMovie.read([:]).values[.ei], "an A7 IV has none")
+    }
+
     @MainActor
     func testLogFollowsTheProfileOnlyWhenItChanges() {
         let lut = LiveLUT()

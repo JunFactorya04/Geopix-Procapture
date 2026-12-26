@@ -378,6 +378,10 @@ final class CameraModel {
                        options: [.file: ["XAVC HS 4K", "XAVC S 4K", "XAVC S HD", "XAVC S-I 4K", "XAVC S-I HD"],
                                  .rate: ["50p", "25p"], .quality: ["140M 4:2:2 10bit", "100M 4:2:0 8bit", "60M 4:2:0 8bit"],
                                  .profile: ["Off"] + (1...11).map { "PP\($0)" }])
+            if name.contains("FX30") {
+                let list = ["200", "250", "320", "400", "500", "640", "800", "1000", "1250", "1600", "2000", "2500", "3200"]
+                applyMovie(values: movieValues.merging([.ei: "800"]) { $1 }, options: movieOptions.merging([.ei: list]) { $1 })
+            }
         }
         t.start()
     }
