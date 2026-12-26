@@ -58,6 +58,10 @@ final class USBCameraBrowser {
     /// Asks for permission once, then watches the USB port for cameras.
     func start() {
         guard !running else { return }
+        // The Simulator has no USB port and lacks the call below: the app would stop there.
+        #if targetEnvironment(simulator)
+        status = "No USB port in the Simulator"
+        #else
         running = true
         status = "Asking for permission…"
         browser.requestContentsAuthorization { [weak self] contents in
@@ -72,6 +76,7 @@ final class USBCameraBrowser {
                 }
             }
         }
+        #endif
     }
 
     func device(id: String) -> ICCameraDevice? { devices[id] }

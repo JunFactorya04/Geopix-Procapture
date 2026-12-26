@@ -985,11 +985,13 @@ enum PhotoRenderer {
             return nil
         }
         if let maxPixels {
-            // A photo that is not made smaller is decoded like in Export, once: on the owner's iPhone a
-            // 2000 pixel PNG came out black with an effect through the thumbnail, and right through Export.
+            // A photo that is not made smaller is read exactly like in Export: on the owner's iPhone a 2000 pixel
+            // PNG came out black with an effect through the thumbnail, and right through Export.
             let long = longSide(url, raw: false)
             if long > 0, long <= CGFloat(maxPixels),
                let whole = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) {
+                // The editor draws the same photo again and again: decode it only once there.
+                if maxPixels > 1600 { return whole }
                 let space = whole.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? sRGB
                 if let pixels = context.createCGImage(whole, from: whole.extent, format: .RGBA8, colorSpace: space) {
                     return CIImage(cgImage: pixels)
