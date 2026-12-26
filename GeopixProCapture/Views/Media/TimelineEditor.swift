@@ -289,12 +289,14 @@ struct TimelineEditor: View {
         } label: {
             VStack(spacing: 4) {
                 Color(.tertiarySystemFill)
-                    .overlay { if let looks { Image(uiImage: looks).resizable().scaledToFill() } }
+                    // A wide picture is cut to the tile for the eye only: its hidden ends took the taps of the tiles beside it.
+                    .overlay { if let looks { Image(uiImage: looks).resizable().scaledToFill().allowsHitTesting(false) } }
                     .frame(width: 74, height: 100)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 3))
                 Text(name).font(.caption.weight(on ? .bold : .medium)).foregroundStyle(on ? Color.accentColor : Color.primary).lineLimit(1)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Template \(name)")

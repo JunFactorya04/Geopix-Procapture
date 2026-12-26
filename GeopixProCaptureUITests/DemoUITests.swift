@@ -20,10 +20,12 @@ final class DemoUITests: XCTestCase {
         let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%' OR label BEGINSWITH 'Originals '")).firstMatch
         let last = Date().addingTimeInterval(most ?? seconds)
         var end = Date().addingTimeInterval(seconds), shown = ""
+        // The message goes after 2.5 s. Where the finished file can be shared, that button stays.
+        let share = app.buttons["Share the export"], had = share.exists
         while Date() < min(end, last) {
-            if saved.waitForExistence(timeout: 1) { return }
+            if saved.waitForExistence(timeout: 1) || !had && share.exists { return }
             // A snapshot: the text may be gone by the time it is read.
-            if most != nil, let now = try? progress.snapshot().label, now != shown {
+            if most != nil, progress.exists, let now = try? progress.snapshot().label, now != shown {
                 (shown, end) = (now, Date().addingTimeInterval(seconds))
             }
             guard alert.exists else { continue }
@@ -147,7 +149,8 @@ final class DemoUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Too few stars to line the photos up."].waitForExistence(timeout: 120))
         XCTAssertTrue(app.buttons["Denoise 40"].isHittable, "on one screen")
         XCTAssertFalse(app.buttons["Save photo"].isEnabled)
-        choose(app.segmentedControls.buttons["Video"])
+        // The Media page behind has a "Video" of its own.
+        choose(app.segmentedControls.containing(.button, identifier: "Star Trail").buttons["Video"].firstMatch)
         XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
     }
 
@@ -266,7 +269,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Skin"].tap()
         XCTAssertTrue(app.buttons["Strong"].waitForExistence(timeout: 5))
         for preset in ["Light", "Natural", "Strong"] { XCTAssertTrue(app.buttons[preset].isHittable, preset) }
-        choose(app.buttons["Strong"])
+        // Tapped again it takes everything off: an earlier run may have left it on.
+        if !app.buttons["Strong"].isSelected { choose(app.buttons["Strong"]) }
         app.buttons["Teeth"].tap()
         XCTAssertTrue(app.buttons["Teeth"].isSelected)
         XCTAssertTrue(app.buttons["All faces"].isHittable && app.buttons["Reset"].isHittable, "all on one screen")
@@ -274,7 +278,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
-        XCTAssertTrue(app.switches["Show mask"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Overlay"].waitForExistence(timeout: 5))
         app.buttons["Adjust"].tap()
         XCTAssertTrue(app.buttons["Sharpen"].waitForExistence(timeout: 5))
         app.buttons["Sharpen"].firstMatch.tap()
@@ -418,9 +422,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Template"].tap()
         let night = app.buttons["Template Night Drive"]
         XCTAssertTrue(night.waitForExistence(timeout: 5))
-        night.tap()
-        let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: night)
-        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "the template is on")
+        // The small pictures of the templates are being drawn: a short tap gets lost.
+        choose(night)
         app.buttons["Sound"].tap()
         app.buttons["Riser"].tap()
         app.buttons["Riser 2"].tap()
