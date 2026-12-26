@@ -102,12 +102,13 @@ final class TimelapseMovie {
 
     // MARK: Reading
 
-    func load(_ source: Source, library: MediaLibrary) async {
+    func load(_ source: Source, library: MediaLibrary, preferRaw: Bool = false) async {
         guard self.source == nil else { return }
         self.source = source
         switch source {
         case .shots(let shots):
             recipe = shots.first { $0.edit != nil }?.edit
+            useRaw = preferRaw && shots.allSatisfy(\.hasRaw)
             hasBoth = shots.contains { $0.hasRaw && $0.hasJPEG }
             await read(shots, library: library)
         case .log(let session):
@@ -397,6 +398,31 @@ final class TimelapseMovie {
     }
 
     private func originals(of session: TimelapseSession) async throws -> [Frame] {
+        let lib = MediaLibrary.shared
+        if let ids = session.info.imported, ids.count >= max(session.info.shots ?? 0,session.count),
+           session.info.ended != nil, session.info.endUnknown != true {
+            let index = Dictionary(uniqueKeysWithValues:lib.shots.map { ($0.id,$0) })
+            var local = [Frame]()
+            for id in ids {
+                try Task.checkCancellation()
+                guard let shot = index[id],
+                      let file = shot.files.first(where: { !$0.isVideo && $0.isRaw == (session.info.syncFormat == "RAW") }) else { break }
+                let url = lib.url(of:file)
+                let proxy = session.originals.appendingPathComponent(file.storedName + ".jpg")
+                let raw = file.isRaw
+                let facts = await Task.detached(priority:.utility) {
+                    try? FileManager.default.createDirectory(at:proxy.deletingLastPathComponent(),withIntermediateDirectories:true)
+                    return PhotoProxy.facts(of:proxy) ?? PhotoProxy.make(from:url,raw:raw,to:proxy,pixels:1280)
+                }.value
+                guard let facts else { break }
+                local.append(Frame(proxy:proxy,url:url,raw:raw,name:file.name,facts:facts,shot:id))
+                state = .copying(local.count,ids.count)
+            }
+            if local.count == ids.count && local.count>1 { return Self.sorted(local).0 }
+        }
+        guard !RunOriginals.shared.busy else { throw CreateIssue("Wait for the timelapse transfer to finish.") }
+        RunOriginals.shared.videoReading = true
+        defer { RunOriginals.shared.videoReading = false }
         let (card, files) = try await TimelapseOriginals.find(session.photos(), missed: session.missed, in: cards())
         state = .copying(0, files.count)
         let copies = try await TimelapseOriginals.copy(files, from: card, to: session.originals) { [weak self] n in
@@ -409,7 +435,7 @@ final class TimelapseMovie {
 
     func write(_ frames: [Frame], gains: [Double], to url: URL) async throws {
         let recipe = recipe, canvas = canvas, fps = fps
-        let cube = await LookStore.shared.cube(for: recipe?.look)
+        let cube = try await LookStore.shared.exportCube(recipe)
         try await Self.write(frames, gains: gains, recipe: recipe, cube: cube, canvas: canvas, fps: fps, to: url) { [weak self] part in
             await self?.report(part)
         }

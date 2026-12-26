@@ -34,7 +34,7 @@ struct FocusPanel: View {
             }
 
             FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, feel: camera.ringFeel,
-                      onEnd: { camera.endFocusNudge() }) { delta in camera.nudgeFocus(by: delta) }
+                      onEnd: { camera.endFocusNudge() }, onDelta: { camera.nudgeFocus(by: $0) })
 
             GlassGroup(spacing: 6) {
                 HStack(spacing: 6) {
@@ -151,11 +151,14 @@ struct FocusRing: View {
     var farLabel = "Far"
     var height: CGFloat = 56
     /// Settings dial: no coasting, snaps to a tooth when let go, no haptic of its own (the value change clicks).
-    var detents = false
+    private var detents: Bool { onStep != nil }
+    @State private var teeth = SettingDetents()
+    @GestureState private var touching = false
     /// Drives a lens: speed decides how far, and the ring stops with the finger (see FocusRingFeel).
     var feel: FocusRingFeel? = nil
     var onEnd: (() -> Void)? = nil
-    let onDelta: (Double) -> Void
+    var onStep: ((Int) -> Void)? = nil
+    var onDelta: (Double) -> Void = { _ in }
     @State private var offset: CGFloat = 0
     @State private var lastX: CGFloat?
     @State private var spin: Task<Void, Never>?
@@ -164,7 +167,7 @@ struct FocusRing: View {
     /// Drag distance that sweeps the whole focus range.
     static let fullRange: CGFloat = 600
     /// Drag that brings the next tooth under the needle (one click, one value on the settings dial).
-    static let toothTravel: CGFloat = 27
+    static let toothTravel = CGFloat(SettingDetents.pitch)
     private static let ribs = 36           // ribs around the whole ring
     private var tick: Int { Int((offset / Self.toothTravel).rounded(.down)) }
 
@@ -213,9 +216,14 @@ struct FocusRing: View {
         .sensoryFeedback(.selection, trigger: detents ? 0 : tick)
         .gesture(
             DragGesture(minimumDistance: 0)
+                .updating($touching) { _, active, _ in active = true }
                 .onChanged { value in
                     guard enabled else { return }
                     spin?.cancel()
+                    if detents {
+                        track(value.translation.width)
+                        return
+                    }
                     let dx = value.location.x - (lastX ?? value.location.x)
                     lastX = value.location.x
                     if let feel {
@@ -232,14 +240,16 @@ struct FocusRing: View {
                     if feel != nil {
                         onEnd?()
                     } else if detents {
-                        onEnd?()
-                        let snapped = (offset / Self.toothTravel).rounded() * Self.toothTravel
-                        animate(by: snapped - offset)
+                        track(value.translation.width)
+                        finishDial()
                     } else if !reduceMotion {
                         coast(velocity: value.velocity.width)
                     }
                 }
         )
+        .onChange(of: touching) { _, active in
+            if !active && detents { finishDial() }
+        }
         .onChange(of: kick) { old, new in
             // Step buttons: roll the ring the same way, at least one rib so small steps still click.
             let pts = CGFloat(new - old) * Self.fullRange
@@ -247,16 +257,44 @@ struct FocusRing: View {
             let shown = pts == 0 ? 0 : (pts < 0 ? -1 : 1) * max(abs(pts), minimum)
             animate(by: min(max(shown, -90), 90))
         }
-        .onDisappear { spin?.cancel() }
+        .onDisappear {
+            spin?.cancel()
+            if detents { finishDial() }
+        }
         .accessibilityElement()
         .accessibilityLabel(nearLabel == "Near" ? "Focus ring" : "Dial")
         .accessibilityAdjustableAction { direction in
+            guard enabled else { return }
+            if let onStep {
+                onStep(direction == .increment ? 1 : -1)
+                onEnd?()
+                return
+            }
             switch direction {
             case .increment: onDelta(0.015)
             case .decrement: onDelta(-0.015)
             @unknown default: break
             }
         }
+    }
+
+    @State private var dialActive = false
+    private func track(_ points: CGFloat) {
+        dialActive = true
+        offset = points
+        let clicks = teeth.move(points: Double(points))
+        if clicks != 0 { onStep?(clicks) }
+    }
+
+    private func finishDial() {
+        guard dialActive else { return }
+        dialActive = false
+        let correction = CGFloat(teeth.count) * Self.toothTravel - offset
+        teeth = SettingDetents()
+        // The cylinder repeats every rib. Rebase to avoid carrying a partial step.
+        offset = -correction
+        animate(by: correction)
+        onEnd?()
     }
 
     private func turn(by dx: CGFloat, gain: Double = 1) {

@@ -18,6 +18,13 @@ final class TimelapseSession: Identifiable {
         var shots: Int?
         /// The box said it was over, but not how many photos it took meanwhile.
         var endUnknown: Bool?
+        var focusTimes: [Date]?
+        var syncFormat: String?
+        var cameraID: String?
+        var needsSync: Bool?
+        var imported: [UUID]?
+        var firstEXIF: String?
+        var lastEXIF: String?
     }
 
     /// One line of `photos.jsonl`.
@@ -76,7 +83,7 @@ final class TimelapseSession: Identifiable {
 
     /// Enough for a video. The box counts too: the camera's card has what the app missed.
     var isWorthKeeping: Bool {
-        count >= TimelapseLog.fewest || count >= 3 && (info.shots ?? 0) >= TimelapseLog.fewest
+        (info.syncFormat != nil && count >= 2) || count >= TimelapseLog.fewest || count >= 3 && (info.shots ?? 0) >= TimelapseLog.fewest
     }
 
     /// Where this timelapse goes on before and after the photos the app got.
@@ -106,8 +113,10 @@ final class TimelapseLog {
     /// Newest first.
     private(set) var sessions: [TimelapseSession] = []
     private(set) var running = false
+    @ObservationIgnored weak var liveRig: CameraRig?
     private let root: URL
-    @ObservationIgnored private var open: TimelapseSession?
+    private var open: TimelapseSession?
+    var currentSession: TimelapseSession? { open }
     @ObservationIgnored private weak var source: CameraModel?
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private var waiting = 0
@@ -175,7 +184,11 @@ final class TimelapseLog {
             await queue?.value
             guard let session, session !== open else { return }
             if session.isWorthKeeping {
+                let stamps = session.photos().map(\.data.taken).filter { !$0.isEmpty }
                 session.change {
+                    $0.firstEXIF = stamps.min()
+                    $0.lastEXIF = stamps.max()
+                    $0.needsSync = !endUnknown && $0.syncFormat != nil
                     $0.ended = Date()
                     $0.endUnknown = endUnknown
                 }
@@ -189,8 +202,14 @@ final class TimelapseLog {
     func take(_ data: Data, name: String, from camera: CameraModel) {
         // Slower than the photos arrive: miss one rather than fill the memory.
         guard running, waiting < 5, source == nil || source === camera, let session = session(for: camera) else { return }
+        if let rig = liveRig, rig.ramps.contains(where: { $0.camera === camera && $0.phase == .focusing }) {
+            if let image = CGImageSourceCreateWithData(data as CFData,nil), let date = PhotoFacts(image).date {
+                session.change { $0.focusTimes = ($0.focusTimes ?? []) + [date] }
+            }
+            return
+        }
         waiting += 1
-        let file = String(format: "%06d.jpg", session.count + waiting)
+        let file = UUID().uuidString + ".jpg"
         let out = session.folder.appendingPathComponent(file), n = shots
         queue = Task { [queue] in
             await queue?.value
@@ -216,7 +235,13 @@ final class TimelapseLog {
             return last
         }
         guard let new = try? TimelapseSession(in: root, camera: camera.mediaCameraName) else { return nil }
-        new.change { $0.shots = shots }
+        new.change {
+            $0.shots = shots
+            if let rig = liveRig, let slot = rig.slots.first(where: { $0.model === camera }) {
+                $0.cameraID = slot.entry?.identity ?? slot.storageKey
+                $0.syncFormat = RunOriginals.choice
+            }
+        }
         sessions.insert(new, at: 0)
         open = new
         CameraLog.add("Timelapse log: started")
@@ -404,7 +429,7 @@ enum TimelapseOriginals {
 
     /// The files of the timelapse, oldest first, one per shot: the JPEG, or the RAW when there is none.
     /// Those the app missed are found by going on from file to file in the rhythm of the timelapse.
-    static func find(_ photos: [TimelapseSession.Photo], missed: Missed = .init(), in sources: [CardSource]) async throws -> (CardSource, [CardFile]) {
+    static func find(_ photos: [TimelapseSession.Photo], missed: Missed = .init(), in sources: [CardSource], format: String? = nil, focusTimes: [Date] = []) async throws -> (CardSource, [CardFile]) {
         guard !sources.isEmpty else { throw Problem.noCamera }
         let zone = PhotoFacts.seconds(photos.first?.data.zone)
         let dates = photos.compactMap(\.data.date)
@@ -435,10 +460,20 @@ enum TimelapseOriginals {
                 throw CancellationError()
             } catch {
                 problem = error
+                if format != nil { continue }
             }
             // Canon sends the photos under their card names, Sony without.
-            let shots = pick(seen, zone: zone), times = shots.map { $0.taken(zone: zone) }
-            let sure = shots.indices.filter { names.contains(shots[$0].stem) || times[$0].map(span.contains) ?? false }
+            let eligible = seen.filter { file in
+                guard let format else { return true }
+                guard format == "RAW" ? file.isRaw : file.isJPEG else { return false }
+                guard let time = file.taken(zone:zone) else { return false }
+                return !focusTimes.contains { abs(time.timeIntervalSince($0)) < 1 }
+            }
+            let shots = pick(eligible, zone: zone), times = shots.map { $0.taken(zone: zone) }
+            let sure = shots.indices.filter { i in
+                if format != nil { return times[i].map(span.contains) ?? false }
+                return names.contains(shots[i].stem) || times[i].map(span.contains) ?? false
+            }
             guard var from = sure.first, var to = sure.last else { continue }
             func follows(_ i: Int) -> Bool {
                 guard shots.indices.contains(i - 1), shots.indices.contains(i), let a = times[i - 1], let b = times[i] else { return false }
@@ -449,6 +484,7 @@ enum TimelapseOriginals {
             while after > 0, follows(to + 1) { (to, after) = (to + 1, after - 1) }
             let kept = Set(sure)
             let found = shots.indices.filter { kept.contains($0) || $0 >= from && $0 < sure[0] || $0 > sure[sure.count - 1] && $0 <= to }.map { shots[$0] }
+            if format != nil && found.isEmpty { continue }
             if found.count > best?.1.count ?? 0 { best = (source, found) }
         }
         guard let (source, files) = best else { throw problem ?? Problem.notFound }
@@ -481,15 +517,19 @@ enum TimelapseOriginals {
                     if let size, try big.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init) != size { throw MediaError.mismatch }
                     // Core Image tells a RAW by its name.
                     let named = big.deletingPathExtension().appendingPathExtension(file.ext)
-                    try FileManager.default.moveItem(at: big, to: named)
+                    if big != named { try FileManager.default.moveItem(at: big, to: named) }
                     defer { try? FileManager.default.removeItem(at: named) }
-                    let half = small.appendingPathExtension("partial")
+                    let half = small.appendingPathExtension(UUID().uuidString + ".partial")
+                    defer { try? FileManager.default.removeItem(at: half) }
                     guard let facts = PhotoProxy.make(from: named, raw: raw, to: half, pixels: PhotoProxy.videoPixels) else { return nil }
-                    try FileManager.default.moveItem(at: half, to: small)
+                    if FileManager.default.fileExists(atPath: small.path) {
+                        _ = try FileManager.default.replaceItemAt(small, withItemAt: half)
+                    } else { try FileManager.default.moveItem(at: half, to: small) }
                     return facts
                 }.value
             }
-            if let facts { out.append((file, small, facts)) }
+            guard let facts else { throw EditError.unreadable }
+            out.append((file, small, facts))
             progress(n + 1)
         }
         return out

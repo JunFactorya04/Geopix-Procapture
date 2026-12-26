@@ -3,7 +3,7 @@ import AVFoundation
 import CoreImage
 
 // Video editing for the Media tab: the same recipe as photos (look, strength, adjustments) applied
-// frame by frame through Core Image, plus trim, speed, framing and sound (ClipEdit). SDR clips; HDR / Log clips are flagged, never guessed.
+// frame by frame through Core Image, plus trim, speed, framing and sound (ClipEdit). SDR output. HDR traits are reported. Log gamma and camera gamut require a known source.
 
 /// The recipe the player's frames are drawn with. The video compositor calls from its own thread.
 final class RecipeBox: @unchecked Sendable {
@@ -131,6 +131,13 @@ enum ClipMusic {
 }
 
 enum VideoTools {
+    /// Request the same SDR delivery space in the single-clip and multitrack pipelines.
+    static func configureSDR(_ composition: AVMutableVideoComposition) {
+        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+    }
+
     static func info(_ asset: AVAsset) async -> VideoInfo {
         var info = VideoInfo()
         info.duration = (try? await asset.load(.duration).seconds) ?? 0
@@ -233,6 +240,7 @@ enum VideoTools {
                            context: PhotoRenderer.context)
         })
         guard let composition = made.mutableCopy() as? AVMutableVideoComposition else { throw EditError.export }
+        configureSDR(composition)
         composition.renderSize = target
         if timeline.changesSpeed {
             // Eight times faster would otherwise ask for eight times the frames.
@@ -360,7 +368,7 @@ extension MediaLibrary {
         guard let file = shot.files.first(where: \.isVideo) else { throw EditError.unreadable }
         let asset = AVURLAsset(url: url(of: file))
         let box = RecipeBox()
-        box.set(recipe, await LookStore.shared.cube(for: recipe.look))
+        box.set(recipe, try await LookStore.shared.exportCube(recipe))
         let info = await VideoTools.info(asset)
         guard info.duration > 0 else { throw EditError.unreadable }
         let timeline = try await VideoTools.timeline(asset, info: info, recipe: recipe)

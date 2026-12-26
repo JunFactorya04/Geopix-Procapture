@@ -130,7 +130,17 @@ enum RampTuner {
                 }
             }
         }
-        best.night = night(shoots, now: now.night)
+        var candidate = best
+        candidate.night = night(shoots, now: now.night)
+        if candidate != best {
+            let scores = shoots.map { replay($0, candidate) }
+            let sum = total(scores)
+            if sum.cost < before.cost * better,
+               zip(scores, own).allSatisfy({ $0.cost <= $1.cost * worse + 0.01 }) {
+                best = candidate
+                after = sum
+            }
+        }
         return best == now ? nil : Suggestion(tuning: best, before: before, after: after)
     }
 

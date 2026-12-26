@@ -80,7 +80,7 @@ extension BoxStore {
         guard isLive else { return nil }
         if mode == "TRAIL MODE" {
             guard isOnline(index), state(index).mode == mode, state(index).running else { return nil }
-            return state(index).trail?.int("ss") == 1
+            return ExposureRamp.bulbOpen(trail: true, state: state(index).trail?.int("ss"))
         }
         let session: Int
         if hub.mode == mode, hub.multi?.int("role") ?? Int(hub.cfg["mb.role"] ?? 0) == MultiRole.main.rawValue {
@@ -90,6 +90,6 @@ extension BoxStore {
         } else {
             return nil
         }
-        return session == 0 ? nil : session == 3
+        return ExposureRamp.bulbOpen(trail: false, state: session)
     }
 }

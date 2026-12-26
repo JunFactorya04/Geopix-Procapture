@@ -170,11 +170,11 @@ struct TimelineEditor: View {
         GeometryReader { geo in
             let canvas = project.canvas.size
             let fit = AVMakeRect(aspectRatio: CGSize(width: canvas.width, height: canvas.height), insideRect: CGRect(origin: .zero, size: geo.size))
-            let w = fit.width * o.scale
+            let rect = TimelineProject.overlayRect(in: fit, heightRatio: overlayShape(o), scale: o.scale, x: o.x, y: o.y)
             RoundedRectangle(cornerRadius: 3).strokeBorder(.yellow, lineWidth: 2)
                 .contentShape(Rectangle())
-                .frame(width: w, height: w * overlayShape(o))
-                .position(x: fit.minX + o.x * fit.width, y: fit.minY + o.y * fit.height)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
                 .gesture(DragGesture(coordinateSpace: .named("stage")).onChanged { g in
                     place(o.id) {
                         $0.x = min(1, max(0, (g.location.x - fit.minX) / max(1, fit.width)))
@@ -193,6 +193,10 @@ struct TimelineEditor: View {
 
     /// Height to width of an overlay's picture.
     private func overlayShape(_ o: TimelineProject.Overlay) -> Double {
+        if let w = o.clip.sourceWidth, let h = o.clip.sourceHeight, w > 0, h > 0 {
+            let size = (o.clip.recipe.clip ?? ClipEdit()).outputSize(w, h)
+            return size.height / max(1, size.width)
+        }
         guard let film = media.film[o.clip.shot]?.first?.size, film.width > 0 else { return 9.0 / 16 }
         let size = (o.clip.recipe.clip ?? ClipEdit()).outputSize(film.width * 10, film.height * 10)
         return size.height / size.width
@@ -413,7 +417,8 @@ struct TimelineEditor: View {
         } else {
             HStack(spacing: 6) {
                 ForEach(TimelineProject.Canvas.allCases, id: \.self) { c in chip(c.rawValue, project.canvas == c) { $0.canvas = c } }
-                chip("Fill", project.fill) { $0.fill.toggle() }
+                chip("Fit", !project.fill) { $0.fill = false }
+                chip("Fill", project.fill) { $0.fill = true }
             }
             .padding(.horizontal, 12)
         }
@@ -487,7 +492,7 @@ struct TimelineEditor: View {
                     Text("\(Int(progress * 100))%").font(.subheadline.monospacedDigit()).frame(width: 44, alignment: .trailing)
                     Button("Cancel", role: .cancel) { exportJob?.cancel() }.buttonStyle(.bordered)
                 } else {
-                    Button(action: export) { Text("Export").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34) }
+                    Button(action: export) { Text("Export · SDR 709").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34) }
                         .buttonStyle(.borderedProminent)
                         .disabled(play == nil)
                         .accessibilityLabel("Export now")
@@ -625,7 +630,7 @@ private struct ClipTile: View {
     var body: some View {
         Color(.tertiarySystemFill)
             .aspectRatio(16.0 / 10, contentMode: .fit)
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .overlay { if let image { Image(uiImage: image).resizable().scaledToFit() } }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(number == nil ? .clear : Color.accentColor, lineWidth: 3))
             .overlay(alignment: .topTrailing) {

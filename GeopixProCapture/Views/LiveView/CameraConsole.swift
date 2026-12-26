@@ -336,39 +336,33 @@ struct CentralDial: View {
     @Environment(CameraModel.self) private var camera
     @Binding var target: DialTarget
     let onTouch: () -> Void
-    @State private var accumulated = 0.0
     @State private var settingKick = 0.0
 
     /// Ring travel (focus units) per value step: exactly one tooth passing the needle.
     /// (FocusRing.toothTravel / FocusRing.fullRange = 27 pt of 600 pt.)
-    private static let stepTravel = 27.0 / 600.0
+    private static let stepTravel = SettingDetents.pitch / Double(FocusRing.fullRange)
 
     var body: some View {
         VStack(spacing: 6) {
             header
             if target == .focus {
                 FocusRing(enabled: camera.focusMode == .mf, kick: camera.ringKick, height: 40, feel: camera.ringFeel,
-                          onEnd: { camera.endFocusNudge() }) { delta in
-                    camera.nudgeFocus(by: delta)
-                }
+                          onEnd: { camera.endFocusNudge() }, onDelta: { camera.nudgeFocus(by: $0) })
                 focusButtons
             } else {
                 ValueStrip(options: options, index: index, neighbours: target.isVideoOnly && target != .lutLevel ? 1 : 2)
                 FocusRing(enabled: true, kick: settingKick, nearLabel: "", farLabel: "", height: 34,
-                          detents: true, onEnd: { accumulated = 0 }) { delta in
+                          onStep: { steps in
                     onTouch()
-                    accumulated += delta
-                    // Round to the nearest tooth: the ring snaps to the same tooth when let go.
-                    while accumulated >= Self.stepTravel / 2 { accumulated -= Self.stepTravel; move(1, roll: false) }
-                    while accumulated <= -Self.stepTravel / 2 { accumulated += Self.stepTravel; move(-1, roll: false) }
-                }
+                    move(steps, roll: false)
+                })
+                .id(target)
                 settingButtons
             }
         }
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
-        .onChange(of: target) { _, _ in accumulated = 0 }
         .sensoryFeedback(.selection, trigger: index)
     }
 

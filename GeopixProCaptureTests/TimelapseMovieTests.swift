@@ -198,6 +198,12 @@ final class TimelapseMovieTests: XCTestCase {
                                 original: { _ in throw URLError(.unknown) })
         let (_, found) = try await TimelapseOriginals.find(photos, in: [source])
         XCTAssertEqual(found.map(\.name), ["DSC2.JPG", "DSC3.ARW", "DSC4.JPG"])
+        let raw = try await TimelapseOriginals.find(photos,in:[source],format:"RAW").1
+        XCTAssertEqual(raw.map(\.name), ["DSC3.ARW","DSC4.ARW"])
+        let jpeg = try await TimelapseOriginals.find(photos,in:[source],format:"JPEG").1
+        XCTAssertEqual(jpeg.map(\.name), ["DSC2.JPG","DSC4.JPG"])
+        let skip = try await TimelapseOriginals.find(photos,in:[source],format:"RAW",focusTimes:[Date(timeIntervalSince1970:Double(start)/1000+10)]).1
+        XCTAssertEqual(skip.map(\.name), ["DSC4.ARW"])
         do {
             _ = try await TimelapseOriginals.find(photos, in: [])
             XCTFail("no camera")

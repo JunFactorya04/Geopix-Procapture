@@ -37,7 +37,7 @@ struct AutoRampAIView: View {
                     .disabled(book.tuning(kind) == .init())
             }
         }
-        .task(id: Question(kind: kind, tuning: book.tuning(kind), shoots: book.shoots(kind).count)) { await learn() }
+        .task(id: Question(kind: kind, tuning: book.tuning(kind), shoots: book.shoots(kind).prefix(RampTuner.shoots).map { "\($0.id)-\($0.samples.count)" })) { await learn() }
         .task { await watchLive() }
         // Opens on what the box is doing.
         .onAppear {
@@ -184,7 +184,7 @@ struct AutoRampAIView: View {
     private struct Question: Equatable {
         var kind: RampShoot.Kind
         var tuning: ExposureRamp.Tuning
-        var shoots: Int
+        var shoots: [String]
     }
 
     private func learn() async {
