@@ -102,6 +102,11 @@ final class AutoRamp {
         didSet { UserDefaults.standard.set(maxISO, forKey: "ramp.maxISO") }
     }
 
+    /// The person's shutter time stays as it is: only the ISO follows the light.
+    var holdsShutter = UserDefaults.standard.bool(forKey: "ramp.holdsShutter") {
+        didSet { UserDefaults.standard.set(holdsShutter, forKey: "ramp.holdsShutter") }
+    }
+
     /// Max ISO, or the one the person started with when that is higher (Milky Way starts at 6400).
     private(set) var startISO = 0.0
     var isoCeiling: Double { max(maxISO, startISO) }
@@ -165,7 +170,11 @@ final class AutoRamp {
         badStarts = 0
         starBreak = stars == nil ? .none : .planned
         // The Milky Way needs what its own preset has.
-        if stars != nil, maxISO < 6400 { maxISO = 6400 }
+        if stars != nil {
+            if maxISO < 6400 { maxISO = 6400 }
+            // From daylight to the stars is far more than the ISO alone can follow.
+            holdsShutter = false
+        }
         breaksLeft = 3
         nextBreak = .distantPast
         owed = nil
@@ -239,7 +248,8 @@ final class AutoRamp {
         }
         guard let started = shoot?.started else { return }
         shoot?.samples.append(.init(t: Date().timeIntervalSince(started), level: reading.level, clipped: reading.clipped,
-                                    shutter: exposure.shutter, iso: exposure.iso, live: live, ev: ramp.offset))
+                                    shutter: exposure.shutter, iso: exposure.iso, live: live, ev: ramp.offset,
+                                    held: kind == .timelapse && holdsShutter ? true : nil))
         if let shoot, shoot.samples.count % 50 == 0 { book.keep(shoot) }
     }
 
@@ -467,9 +477,11 @@ final class AutoRamp {
     }
 
     private func range(of camera: CameraModel) -> ExposureRamp.Range {
-        .init(shutters: camera.options(.shutter).compactMap(CameraRecipe.seconds),
-              isos: camera.options(.iso).compactMap { Double($0) },
-              maxShutter: ExposureRamp.maxShutter(interval: interval()), maxISO: isoCeiling)
+        var range = ExposureRamp.Range(shutters: camera.options(.shutter).compactMap(CameraRecipe.seconds),
+                                       isos: camera.options(.iso).compactMap { Double($0) },
+                                       maxShutter: ExposureRamp.maxShutter(interval: interval()), maxISO: isoCeiling)
+        if holdsShutter, let now = exposure(of: camera)?.shutter { range.hold(now) }
+        return range
     }
 
     /// Sends only what differs.

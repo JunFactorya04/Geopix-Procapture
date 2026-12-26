@@ -24,6 +24,8 @@ struct RampShoot: Codable, Identifiable, Sendable {
         var live: Double?
         /// The person's EV when it was taken.
         var ev: Double
+        /// The person kept the shutter time.
+        var held: Bool? = nil
 
         var stops: Double { log2(shutter * iso / 100) }
         /// The light itself, whatever the camera was set to.
@@ -85,6 +87,11 @@ enum RampTuner {
             if ramp.offset != sample.ev { ramp.offset = sample.ev }
             // In Trail and Multi Box the runner decided the time, now as then.
             if shoot.kind != .timelapse { camera.shutter = sample.shutter }
+            var range = range
+            if sample.held == true {
+                camera.shutter = sample.shutter
+                range.hold(sample.shutter)
+            }
             let photo = ExposureRamp.Reading(level: sample.scene + camera.stops, clipped: sample.clipped, exposure: camera)
             let decision = shoot.kind == .timelapse
                 ? ramp.add(photo, camera: camera, range: range, interval: shoot.interval, live: sample.live)

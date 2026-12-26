@@ -336,6 +336,56 @@ final class AutoRampTests: XCTestCase {
         XCTAssertEqual(stub.sent, ["M", "1/80"], "same target as before the drop, one step at a time")
     }
 
+    /// The person's test on the a7 IV: a lamp on, then off again. The shutter stays, the ISO goes down and back.
+    func testKeptShutterLeavesTheLightToTheISO() {
+        let isos = (0...21).map { 100 * pow(2, Double($0) / 3) }
+        let shutters = (0...30).map { pow(2, Double($0) / 3 - 9) }
+        let start = ExposureRamp.Exposure(shutter: shutters[11], iso: isos[14])
+        for held in [true, false] {
+            var ramp = ExposureRamp(), camera = start, lowest = start.iso
+            ramp.start(with: .init(level: -3, clipped: 0, exposure: camera), at: camera)
+            for photo in 1...80 {
+                var range = ExposureRamp.Range(shutters: shutters, isos: isos, maxShutter: 3, maxISO: 6400)
+                if held { range.hold(camera.shutter) }
+                let lamp = (15..<45).contains(photo) ? 1.3 : 0
+                let level = -3 + lamp + (camera.stops - start.stops) * 1.2
+                if case .change(let next) = ramp.add(.init(level: level, clipped: 0, exposure: camera), camera: camera,
+                                                     range: range, interval: 4.5) { camera = next }
+                lowest = min(lowest, camera.iso)
+            }
+            XCTAssertLessThan(lowest, start.iso * 0.7, "lamp on")
+            if held {
+                XCTAssertEqual(camera.shutter, start.shutter)
+                XCTAssertEqual(log2(camera.iso / start.iso), 0, accuracy: 0.4, "lamp off")
+            } else {
+                XCTAssertGreaterThan(camera.shutter, start.shutter * 1.2)
+            }
+        }
+    }
+
+    func testKeptShutterGivesWayToAShortInterval() {
+        var range = ExposureRamp.Range(shutters: [0.5, 1, 2, 4], isos: [100, 200], maxShutter: 1, maxISO: 200)
+        range.hold(4)
+        XCTAssertEqual(range.shutters, [0.5, 1])
+        range.hold(0.5)
+        XCTAssertEqual(range.shutters, [0.5])
+    }
+
+    @MainActor
+    func testKeptShutterSendsOnlyISO() {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp(), usual = ramp.holdsShutter
+        defer { ramp.holdsShutter = usual }
+        ramp.holdsShutter = true
+        ramp.start(model, interval: { 15 }, reconnect: {})
+        defer { ramp.stop() }
+        for level in [-3, -3.4, -3.4, -3.4] {
+            ramp.take(.init(level: level, clipped: 0, exposure: .init(shutter: 1.0 / 100, iso: 100)))
+        }
+        XCTAssertEqual(model.value(.shutter), "1/100")
+        XCTAssertFalse(stub.sent.isEmpty)
+        XCTAssertTrue(stub.sent.allSatisfy { !$0.contains("/") }, "\(stub.sent)")
+    }
+
     /// The a7 IV kept the old ISO twice while it was busy.
     @MainActor
     func testSendsAgainWhatTheCameraDidNotTake() async throws {

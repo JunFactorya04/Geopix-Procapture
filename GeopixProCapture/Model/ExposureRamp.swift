@@ -48,6 +48,12 @@ struct ExposureRamp: Codable, Sendable {
             self.isos = quiet.isEmpty ? Array(real.prefix(1)) : quiet
         }
 
+        /// Only this shutter time, unless the interval is too short for it.
+        mutating func hold(_ shutter: Double) {
+            guard let longest = shutters.last, shutter <= longest * 1.05 else { return }
+            shutters = [shutter]
+        }
+
         var isUsable: Bool { !shutters.isEmpty && !isos.isEmpty }
     }
 

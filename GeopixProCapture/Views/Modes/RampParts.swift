@@ -13,7 +13,7 @@ extension AutoRamp {
         case .waiting: return ("Waiting for a photo", .secondary)
         case .switching: return ("Setting mode M…", .secondary)
         case .needsManual: return (bulb == nil ? "Set the camera to M" : "Set the camera to Bulb", .orange)
-        case .limit: return (ramp.error < 0 ? "At max ISO" : bulb == nil ? "At fastest shutter" : "At lowest ISO", .orange)
+        case .limit: return (ramp.error < 0 ? "At max ISO" : bulb == nil && !holdsShutter ? "At fastest shutter" : "At lowest ISO", .orange)
         case .focusing: return ("Timelapse paused", .orange)
         case .running where warnsDark: return ("Dark start, raise EV", .orange)
         case .running: return ("\(photos) photos", .green)
@@ -74,6 +74,39 @@ struct RampTile: View {
         .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) \(value)")
+    }
+}
+
+/// The shutter time; a tap keeps it as it is (lit), so that only the ISO follows the light.
+struct RampShutterTile: View {
+    let ramp: AutoRamp
+    let camera: CameraModel
+
+    var body: some View {
+        let held = ramp.holdsShutter, value = camera.value(.shutter)
+        Button { ramp.holdsShutter.toggle() } label: {
+            VStack(spacing: 1) {
+                Text(value).font(.headline).monospacedDigit().rollingNumber(value)
+                HStack(spacing: 3) {
+                    Image(systemName: held ? "lock.fill" : "lock.open")
+                    Text("Shutter")
+                }
+                .font(.caption2)
+                .foregroundStyle(held ? Color.orange : Color.secondary)
+            }
+            .foregroundStyle(Color.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(held ? Color.orange.opacity(0.18) : Color(.tertiarySystemFill),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Keep shutter")
+        .accessibilityValue(value)
+        .accessibilityAddTraits(held ? [.isButton, .isSelected] : .isButton)
     }
 }
 
