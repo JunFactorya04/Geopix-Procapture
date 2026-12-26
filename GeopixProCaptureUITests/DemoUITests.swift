@@ -142,7 +142,8 @@ final class DemoUITests: XCTestCase {
         shot.name = "star-trail"
         shot.lifetime = .keepAlways
         add(shot)
-        choose(app.segmentedControls.buttons["Video"])
+        // The Media page behind has a "Video" of its own.
+        choose(app.segmentedControls.containing(.button, identifier: "Star Trail").buttons["Video"].firstMatch)
         XCTAssertTrue(app.navigationBars["Timelapse video"].waitForExistence(timeout: 5))
     }
 
@@ -249,7 +250,7 @@ final class DemoUITests: XCTestCase {
         app.buttons["Curve"].tap()
         XCTAssertTrue(app.buttons["RGB"].waitForExistence(timeout: 5), "the fine tools sit in the same row")
         app.buttons["Mask"].tap()
-        XCTAssertTrue(app.switches["Show mask"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["Overlay"].waitForExistence(timeout: 5))
         app.buttons["Adjust"].tap()
         XCTAssertTrue(app.buttons["Sharpen"].waitForExistence(timeout: 5))
         app.buttons["Sharpen"].firstMatch.tap()
