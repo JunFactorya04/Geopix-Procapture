@@ -17,16 +17,12 @@ struct Viewfinder: View {
     /// Console: only the focus frame on the picture; LiveCard shows the values below it.
     var clean = false
 
-    /// Width over height of the picture, so that all of it shows, as on the camera's screen. In Video never
-    /// higher than 16:9: that is what the camera records, also when its dial is on Photo and it sends 3:2.
-    /// nil = all the room (offline message).
+    /// Width over height of the picture, so that all of it shows, as on the camera's screen, 3:2 in Video too
+    /// when the camera sends that. nil = all the room (offline message).
     static func shape(of camera: CameraModel) -> CGFloat? {
         if camera.isOffline { return nil }
-        let video = camera.captureMode == .video
-        if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 {
-            return video ? max(size.width / size.height, 16 / 9) : size.width / size.height
-        }
-        return video ? 16 / 9 : 3 / 2
+        if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
+        return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
     }
 
     /// Where the focus point, a place on the picture, is in a view that may cut the picture or have bars.

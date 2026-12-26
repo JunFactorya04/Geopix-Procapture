@@ -8,12 +8,11 @@ struct LiveCard: View {
     var badge: String? = nil
     var onReconnect: (() -> Void)? = nil
 
-    private static let photoGlass: CGFloat = 44
-    private static let photoGlassMinimum: CGFloat = 32
-    private static let videoGlassMinimum: CGFloat = 50
+    private static let fullGlass: CGFloat = 44
+    private static let leastGlass: CGFloat = 32
 
     /// A whole 3:2 picture as wide as the card, and its values.
-    static func fullHeight(width: CGFloat) -> CGFloat { (width * 2 / 3 + photoGlass).rounded() }
+    static func fullHeight(width: CGFloat) -> CGFloat { (width * 2 / 3 + fullGlass).rounded() }
 
     var body: some View {
         let video = camera.captureMode == .video
@@ -22,7 +21,7 @@ struct LiveCard: View {
             let w = geo.size.width, h = geo.size.height
             let ratio = shape ?? 3 / 2
             // Offline the message has the whole card.
-            let glass = shape == nil ? 0 : max(video ? Self.videoGlassMinimum : Self.photoGlassMinimum, h - w / ratio)
+            let glass = shape == nil ? 0 : max(Self.leastGlass, h - w / ratio)
             let picture = CGSize(width: min(w, max(1, h - glass) * ratio), height: max(1, h - glass))
             ZStack(alignment: .top) {
                 Color.black
@@ -92,16 +91,16 @@ private struct LiveValues: View {
     let video: Bool
 
     var body: some View {
-        VStack(spacing: video ? 4 : 6) {
-            if video { recording }
-            HStack(spacing: 8) {
-                if camera.showHistogram {
-                    HistogramView(histogram: camera.assist.histogram, compact: true)
-                        .frame(width: 68, height: 30)
-                    VectorscopeView(scope: camera.assist.vector)
-                        .frame(width: 30, height: 30)
-                }
-                Spacer(minLength: 0)
+        HStack(spacing: 8) {
+            if camera.showHistogram {
+                HistogramView(histogram: camera.assist.histogram, compact: true)
+                    .frame(width: 68, height: 28)
+                VectorscopeView(scope: camera.assist.vector)
+                    .frame(width: 28, height: 28)
+            }
+            // Video says one line more in the same room, so that its picture is as large as in Photo.
+            VStack(alignment: .trailing, spacing: 0) {
+                if video { recording }
                 HStack(spacing: 10) {
                     ForEach([CameraModel.Setting.shutter, .aperture, .iso, .ev], id: \.self) { s in
                         Text(camera.value(s))
@@ -113,8 +112,9 @@ private struct LiveValues: View {
                         Text("\(camera.shots)").foregroundStyle(.white.opacity(0.75)).accessibilityLabel("\(camera.shots) shots")
                     }
                 }
-                .font(.footnote.weight(.semibold))
+                .font(video ? .caption.weight(.semibold) : .footnote.weight(.semibold))
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .monospacedDigit()
         .lineLimit(1)
@@ -138,7 +138,7 @@ private struct LiveValues: View {
             Text(camera.movieFormat ?? "Video")
             if let look = camera.lut.label { Text(look) }
         }
-        .font(.caption.weight(.semibold))
+        .font(.caption2.weight(.semibold))
     }
 }
 
