@@ -60,9 +60,9 @@ struct MediaShot: Codable, Hashable, Identifiable {
         default: return ""
         }
     }
-    /// The file to show: the JPEG when there is one (fast), else the RAW's embedded preview.
     /// Changes when the picture to show does: another file, or another edit.
     var look: String { "\(previewFile?.storedName ?? "") \(edit?.hashValue ?? 0)" }
+    /// The file to show: the JPEG when there is one (fast), else the RAW's embedded preview.
     var previewFile: MediaFile? { files.first { !$0.isRaw } ?? files.first }
 }
 
