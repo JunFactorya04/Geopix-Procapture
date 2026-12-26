@@ -137,7 +137,9 @@ final class OneScreenUITests: XCTestCase {
         video.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
         XCTAssertEqual(picture.frame.minY, place.minY, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(picture.frame.minX, 0)
+        // 16:9, as recorded, from one side of the card to the other.
+        XCTAssertEqual(picture.frame.width / picture.frame.height, 16.0 / 9, accuracy: 0.03)
+        XCTAssertEqual(picture.frame.width, app.frame.width - 32, accuracy: 4)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.

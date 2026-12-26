@@ -221,6 +221,8 @@ final class SonyPTPTransport: CameraTransport {
         return await read.value
     }
 
+    private var cinemaListed = false
+
     private func readPropsNow(full: Bool) async -> Bool {
         var usesDeltas = false
         if case .ip = client { usesDeltas = !full && deltas != false }
@@ -252,8 +254,22 @@ final class SonyPTPTransport: CameraTransport {
         let known = CameraModel.Setting.allCases.filter { SonyPTP.code(for: $0).map { props[$0] != nil } ?? false }
         CameraLog.step("Sony props", "\(props.count) parsed from \(r.data.count) bytes; settings found: "
                        + known.map(\.rawValue).joined(separator: " "))
+        listCinemaProps()
         applyProps(Set(all.keys))
         return true
+    }
+
+    /// Once for a Cinema Line body (FX30): what it reports, to find how it switches Cine EI and Log Shooting.
+    private func listCinemaProps() {
+        guard !cinemaListed, model?.cameraName.uppercased().contains("ILME") == true else { return }
+        cinemaListed = true
+        let lines = props.values.filter { $0.code >= 0xD000 }.sorted { $0.code < $1.code }.map { p -> String in
+            let list = p.enumeration.prefix(8).map { String($0, radix: 16) }.joined(separator: " ")
+            return String(p.code, radix: 16) + "=" + String(p.current, radix: 16) + (list.isEmpty ? "" : "[\(list)]") + (p.writable ? "w" : "")
+        }
+        for start in stride(from: 0, to: lines.count, by: 20) {
+            CameraLog.add("Cinema props " + lines[start..<min(start + 20, lines.count)].joined(separator: " "))
+        }
     }
 
     /// Shows what changed; the rest is left alone, so the screen is not redrawn for nothing.

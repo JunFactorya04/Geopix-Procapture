@@ -17,17 +17,28 @@ struct Viewfinder: View {
     /// Console: only the focus frame on the picture; LiveCard shows the values below it.
     var clean = false
 
-    /// Width over height of the picture, so that all of it shows, as on the camera's screen. nil = all
-    /// the room (offline message).
+    /// Width over height of the picture, so that all of it shows, as on the camera's screen. In Video never
+    /// higher than 16:9: that is what the camera records, also when its dial is on Photo and it sends 3:2.
+    /// nil = all the room (offline message).
     static func shape(of camera: CameraModel) -> CGFloat? {
         if camera.isOffline { return nil }
-        if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 { return size.width / size.height }
-        return camera.captureMode == .video && !camera.isDemo ? 16 / 9 : 3 / 2
+        let video = camera.captureMode == .video
+        if !camera.isDemo, let size = camera.frame?.size, size.width > 0, size.height > 0 {
+            return video ? max(size.width / size.height, 16 / 9) : size.width / size.height
+        }
+        return video ? 16 / 9 : 3 / 2
+    }
+
+    /// Where the focus point, a place on the picture, is in a view that may cut the picture or have bars.
+    private func focusPlace(in size: CGSize) -> CGPoint {
+        guard !camera.isDemo, let picture = camera.frame?.size else { return camera.focusPoint }
+        return TouchAF.viewPoint(image: camera.focusPoint, viewSize: size, imageSize: picture, fill: fill)
     }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
+            let place = focusPlace(in: size)
             ZStack {
                 Group {
                     if camera.isOffline {
@@ -64,7 +75,7 @@ struct Viewfinder: View {
                     .frame(width: size.width, height: size.height)
                     .background(Color.black)
                     .clipped()
-                    .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: camera.focusPoint.x, y: camera.focusPoint.y))
+                    .scaleEffect(camera.isOffline ? 1 : camera.magnification, anchor: UnitPoint(x: place.x, y: place.y))
                     .animation(.smooth, value: camera.magnification)
                 // Offline there is only the message and its button: nothing is drawn over them.
                 if !camera.isOffline {
@@ -72,7 +83,7 @@ struct Viewfinder: View {
                     FocusFrame(magnified: camera.magnification > 1, afActive: camera.focusMode != .mf,
                                sharp: camera.focusMode == .mf && camera.assist.inFocus)
                         .frame(width: 54, height: 54)
-                        .position(x: camera.focusPoint.x * size.width, y: camera.focusPoint.y * size.height)
+                        .position(x: place.x * size.width, y: place.y * size.height)
                         .animation(.snappy, value: camera.focusPoint)
                         .allowsHitTesting(false)
                     if clean { movieSwitch } else if minimal { minimalOverlays } else { overlays }
@@ -117,11 +128,13 @@ struct Viewfinder: View {
             .contentShape(Rectangle())
             .gesture(
                 SpatialTapGesture().onEnded { value in
-                    camera.focusPoint = CGPoint(x: min(max(value.location.x / size.width, 0.05), 0.95),
-                                                y: min(max(value.location.y / size.height, 0.05), 0.95))
                     // The camera's AF frame follows, on the picture itself (a grid tile may show bars).
                     let imageSize = camera.isDemo ? CGSize(width: 3, height: 2) : (camera.frame?.size ?? CGSize(width: 3, height: 2))
-                    camera.touchFocus(at: TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: fill, fit: !fill))
+                    let point = TouchAF.imagePoint(tap: value.location, viewSize: size, imageSize: imageSize, fill: fill, fit: !fill)
+                    // The simulated scene takes any shape.
+                    let shown = camera.isDemo ? CGPoint(x: value.location.x / size.width, y: value.location.y / size.height) : point
+                    camera.focusPoint = CGPoint(x: min(max(shown.x, 0.05), 0.95), y: min(max(shown.y, 0.05), 0.95))
+                    camera.touchFocus(at: point)
                 }
             )
         }

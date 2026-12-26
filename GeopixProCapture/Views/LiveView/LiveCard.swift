@@ -10,7 +10,7 @@ struct LiveCard: View {
 
     private static let photoGlass: CGFloat = 44
     private static let photoGlassMinimum: CGFloat = 38
-    private static let videoGlassMinimum: CGFloat = 62
+    private static let videoGlassMinimum: CGFloat = 50
 
     /// A whole 3:2 picture as wide as the card, and its values.
     static func fullHeight(width: CGFloat) -> CGFloat { (width * 2 / 3 + photoGlass).rounded() }
@@ -92,7 +92,7 @@ private struct LiveValues: View {
     let video: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: video ? 4 : 6) {
             if video { recording }
             HStack(spacing: 8) {
                 if camera.showHistogram {

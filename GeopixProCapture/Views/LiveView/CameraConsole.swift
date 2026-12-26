@@ -46,7 +46,7 @@ struct CameraConsole: View {
     /// Below this height (iPhone SE) the console scrolls instead of shrinking the picture further.
     static let minimumHeight: CGFloat = 600
     /// Height of everything in Video but the live card and the ring, whatever the ring turns.
-    static func videoRows(small: Bool) -> CGFloat { small ? 354 : 364 }
+    static func videoRows(small: Bool) -> CGFloat { small ? 348 : 364 }
 
     var body: some View {
         let camera = slot.model
