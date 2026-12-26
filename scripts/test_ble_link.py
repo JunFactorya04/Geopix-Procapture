@@ -13,6 +13,9 @@ s=s.replace('UserDefaults.standard','testDefaults')
 s=s.replace("import Observation","").replace("@Observable","").replace("@ObservationIgnored","")
 assert 'linkTimeout: Double = 20' in s
 s=s.replace('linkTimeout: Double = 20','linkTimeout: Double = 1')
+for a,b in [('firstLinkTimeout: Double = 9','firstLinkTimeout: Double = 1'),('askAgainAfter: Double = 4','askAgainAfter: Double = 0.4')]:
+    assert a in s
+    s=s.replace(a,b)
 fake=r'''
 let testDefaults = UserDefaults(suiteName: ProcessInfo.processInfo.environment["GEOPIX_TEST_SUITE"]!)!
 let CBCentralManagerOptionRestoreIdentifierKey="a",CBCentralManagerOptionShowPowerAlertKey="b", CBCentralManagerScanOptionAllowDuplicatesKey="c",CBCentralManagerRestoredStatePeripheralsKey="d", CBAdvertisementDataLocalNameKey="e"
@@ -42,7 +45,8 @@ class CBPeripheral {
     func maximumWriteValueLength(for:Write)->Int{limit}
     var written=[String]()
     func writeValue(_ d:Data, for c:CBCharacteristic,type:Write){written.append(String(decoding:d,as:UTF8.self))}
-    func discoverServices(_ s:[CBUUID]){}
+    var asked=0
+    func discoverServices(_ s:[CBUUID]){asked+=1}
     func discoverCharacteristics(_ c:[CBUUID],for s:CBService){}
     func setNotifyValue(_ b:Bool,for c:CBCharacteristic){}
     func readValue(for c:CBCharacteristic){}
@@ -274,6 +278,43 @@ test=r'''
  air("GEOPIX-B");precondition(savedName()=="GEOPIX-B")
  w.scan();precondition(savedName()=="GEOPIX-OLD-09")
  print("PASS saved name follows the box's Bluetooth name")
+ // The box connects and does not even name its services: a new connection after a moment.
+ w.stopScan();verify(w,v,a,"A");precondition(w.isOpen)
+ var log=[String]();w.onLog={log.append($0)}
+ drop(nil);a.state = .connected;w.centralManager(v,didConnect:a)
+ let again=v.requests.count
+ try? await Task.sleep(for:.seconds(0.6));precondition(a.state == .disconnected && log.contains("Box silent at: services"))
+ try? await Task.sleep(for:.seconds(2.1));precondition(v.requests.count==again+1)
+ verify(w,v,a,"A");precondition(w.isOpen)
+ // Silent later on: asked once more on the same link.
+ drop(nil);a.state = .connected;w.centralManager(v,didConnect:a);w.peripheral(a,didDiscoverServices:nil)
+ let asked=a.asked
+ try? await Task.sleep(for:.seconds(0.6));precondition(a.asked==asked+1 && a.state == .connected)
+ verify(w,v,a,"A");precondition(w.isOpen)
+ print("PASS a silent box is connected again or asked again")
+ // Services changed while the link comes up: found again, and the link opens.
+ drop(nil);a.state = .connected;w.centralManager(v,didConnect:a)
+ w.peripheral(a,didDiscoverServices:nil)
+ let changed=a.asked;w.peripheral(a,didModifyServices:a.services!);precondition(a.asked==changed+1)
+ verify(w,v,a,"A");precondition(w.isOpen)
+ // While open the link stays usable until the new characteristics arrive.
+ w.peripheral(a,didModifyServices:a.services!);precondition(w.isOpen && w.send("{}"))
+ w.peripheral(a,didDiscoverServices:nil);w.peripheral(a,didDiscoverCharacteristicsFor:a.services![0],error:nil)
+ w.peripheral(a,didUpdateNotificationStateFor:a.services![0].characteristics![1],error:nil)
+ precondition(w.isOpen && w.send("{}"))
+ print("PASS changed services are read again, an open link stays open")
+ // A tap on a saved box that stays silent starts over once by itself; a new box is left alone for its code.
+ drop(nil);w.scan();w.connect(a.identifier);a.state = .connected;w.centralManager(v,didConnect:a)
+ let taps=v.requests.count
+ try? await Task.sleep(for:.seconds(2.4));precondition(v.requests.count==taps+1 && w.connectingID==a.identifier)
+ a.state = .connected;w.centralManager(v,didConnect:a)
+ try? await Task.sleep(for:.seconds(2.4));precondition(v.requests.count==taps+1 && w.connectingID==a.identifier)
+ verify(w,v,a,"A");w.stopScan();precondition(w.isOpen)
+ let new=CBPeripheral();v.cache.append(new)
+ w.scan();w.connect(new.identifier);new.state = .connected;w.centralManager(v,didConnect:new)
+ let alone=new.asked
+ try? await Task.sleep(for:.seconds(2.4));precondition(new.asked==alone && w.connectingID==new.identifier && new.state == .connected)
+ print("PASS a tap on a silent saved box starts over once, a new box is left alone")
  }
 }
 '''

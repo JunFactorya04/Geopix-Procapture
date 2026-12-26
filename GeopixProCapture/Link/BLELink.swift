@@ -56,6 +56,12 @@ final class BLELink: NSObject {
     @ObservationIgnored private var tx: CBCharacteristic?
     @ObservationIgnored private var info: CBCharacteristic?
     @ObservationIgnored private var verifyRetries = 0
+    /// What the box was last asked for while a link comes up, and since when; named in the log when it stays silent.
+    private enum Step: String { case services, characteristics, updates, info }
+    @ObservationIgnored private var step = Step.services
+    @ObservationIgnored private var linkedAt = Date()
+    /// The tap on a saved box was already started over once by itself.
+    @ObservationIgnored private var tapRestarted = false
     @ObservationIgnored private var incoming = Data()
     @ObservationIgnored private var discardingFrame = false
     @ObservationIgnored private var notifyRetries = 0
@@ -267,7 +273,9 @@ final class BLELink: NSObject {
         }
     }
 
-    func connect(_ id: UUID) {
+    func connect(_ id: UUID) { connect(id, again: false) }
+
+    private func connect(_ id: UUID, again: Bool) {
         guard radio == .on, let central, let p = central.retrievePeripherals(withIdentifiers: [id]).first else {
             pairError = "Box unavailable. Turn it on and select its exact ID when it appears."
             return
@@ -278,6 +286,7 @@ final class BLELink: NSObject {
         }
         if isOpen && peripheral?.identifier == id { return }
         manualID = id
+        tapRestarted = again
         authFailures = 0
         generation += 1
         searchID = nil
@@ -301,7 +310,7 @@ final class BLELink: NSObject {
         verifyRetries = 0
         if p.state == .connected {
             startPairTimer(id, seconds: Self.codeTimeout)
-            p.discoverServices([Self.serviceUUID])
+            askServices(p, held: true)
             return
         }
         central.connect(p, options: nil)
@@ -330,16 +339,74 @@ final class BLELink: NSObject {
     /// again; without this it would hang until the app restarts.
     private func startLinkTimer() {
         let epoch = generation
+        // A box that knows this phone answers within a second or two. Later tries wait longer, for a weak signal.
+        let limit = autoRetries == 0 ? Self.firstLinkTimeout : Self.linkTimeout
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.linkTimeout))
+            try? await Task.sleep(for: .seconds(limit))
             // Once Info was read, the wait for the snapshot has its own limit.
             guard let self, self.generation == epoch, !self.isOpen, self.manualID == nil, self.pendingName == nil,
                   self.peripheral?.state == .connected else { return }
-            self.failAttempt("The box did not answer. Trying again.")
+            self.failSilent()
         }
     }
 
     static let linkTimeout: Double = 20
+    static let firstLinkTimeout: Double = 9
+    static let askAgainAfter: Double = 4
+
+    /// Starts reading a connected box. Seen on the owner's box: on a link iOS had kept from before, the first
+    /// question was never answered, and a new connection worked at once. So a saved box that does not even name
+    /// its services is connected again after `askAgainAfter`; one that stops later is asked once more.
+    private func askServices(_ p: CBPeripheral, held: Bool) {
+        linkedAt = Date()
+        onLog?(held ? "Box: link kept by iOS" : "Box: connected")
+        discover(p)
+        guard saved.contains(where: { $0.id == p.identifier }) else { return }
+        let epoch = generation, id = p.identifier
+        /// Nothing came back, and no code is being typed.
+        func isSilent(_ link: BLELink) -> Bool {
+            link.generation == epoch && !link.isOpen && link.pendingName == nil && link.verifyRetries == 0 && link.notifyRetries == 0
+                && link.peripheral?.state == .connected
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.askAgainAfter))
+            guard let self, isSilent(self), let p = self.peripheral else { return }
+            if self.step == .services {
+                if self.manualID == id { await self.connectOnceMore(id); return }
+                if self.autoRetries == 0 { self.failSilent(); return }
+            }
+            self.onLog?("Box silent at: \(self.step.rawValue), asking again")
+            self.discover(p)
+            try? await Task.sleep(for: .seconds(Self.firstLinkTimeout - Self.askAgainAfter))
+            // While Info is read iOS may be showing its field for the code: leave that alone.
+            if isSilent(self), self.manualID == id, self.step != .info { await self.connectOnceMore(id) }
+        }
+    }
+
+    private func failSilent() {
+        onLog?("Box silent at: \(step.rawValue)")
+        failAttempt("The box did not answer. Trying again.")
+    }
+
+    /// The box tapped in the sheet stays silent: a new connection by itself, once for each tap.
+    private func connectOnceMore(_ id: UUID) async {
+        guard !tapRestarted else { return }
+        onLog?("Box silent at: \(step.rawValue), connecting again")
+        abandonAttempt()
+        connectingID = id
+        try? await Task.sleep(for: .seconds(1))
+        guard connectingID == id, peripheral == nil else { return }
+        connectingID = nil
+        if sheetOpen, !isOpen, manualID == nil { connect(id, again: true) }
+    }
+
+    private func discover(_ p: CBPeripheral) {
+        step = .services
+        rx = nil
+        tx = nil
+        info = nil
+        p.discoverServices([Self.serviceUUID])
+    }
 
     /// Callbacks from a box other than the one in use (an old box leaving, or one iOS keeps
     /// connected as a phone remote) must not touch this link.
@@ -407,7 +474,7 @@ final class BLELink: NSObject {
             if p.state == .disconnected { central.connect(p, options: nil) }
             if p.state == .connected {
                 startLinkTimer()
-                p.discoverServices([Self.serviceUUID])
+                askServices(p, held: true)
             }
             return
         }
@@ -418,7 +485,7 @@ final class BLELink: NSObject {
             connectingID = id
             if p.state == .connected {
                 startLinkTimer()
-                p.discoverServices([Self.serviceUUID])
+                askServices(p, held: true)
             } else if p.state == .disconnected {
                 central.connect(p, options: nil)
             } else if p.state == .disconnecting {
@@ -458,6 +525,7 @@ final class BLELink: NSObject {
             persistSaved()
         }
         isOpen = true
+        onLog?(String(format: "Box linked %.1f s after connecting", Date().timeIntervalSince(linkedAt)))
         connectingID = nil
         pairError = nil
         if rememberedID != p.identifier { remember(p.identifier) }
@@ -655,7 +723,7 @@ extension BLELink: CBCentralManagerDelegate {
             } else {
                 startLinkTimer()
             }
-            peripheral.discoverServices([Self.serviceUUID])
+            askServices(peripheral, held: false)
         }
     }
 
@@ -692,6 +760,23 @@ extension BLELink: CBCentralManagerDelegate {
 // MARK: - CBPeripheralDelegate
 
 extension BLELink: CBPeripheralDelegate {
+    /// The box says its services changed: what was found before is void, and an answer still awaited may never come.
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        let changed = invalidatedServices.map(\.uuid)
+        MainActor.assumeIsolated {
+            guard changed.contains(Self.serviceUUID), isCurrent(peripheral), peripheral.state == .connected else { return }
+            if isOpen {
+                // The link stays up on what it has until the new ones arrive.
+                peripheral.discoverServices([Self.serviceUUID])
+            } else {
+                onLog?("Box services changed at: \(step.rawValue)")
+                pendingName = nil
+                resetAssembly()
+                discover(peripheral)
+            }
+        }
+    }
+
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
             guard isCurrent(peripheral) else { return }
@@ -699,6 +784,7 @@ extension BLELink: CBPeripheralDelegate {
                 failAttempt(error?.localizedDescription ?? "This box has no Geopix Bluetooth service (update its firmware)")
                 return
             }
+            if !isOpen { step = .characteristics }
             peripheral.discoverCharacteristics([Self.rxUUID, Self.txUUID, Self.infoUUID], for: service)
         }
     }
@@ -713,6 +799,7 @@ extension BLELink: CBPeripheralDelegate {
                 failAttempt("Bluetooth service incomplete (update the box firmware)")
                 return
             }
+            if !isOpen { step = .updates }
             // Encrypted characteristic: iOS runs pairing (passkey shown on the box) on first use.
             peripheral.setNotifyValue(true, for: tx)
         }
@@ -729,6 +816,7 @@ extension BLELink: CBPeripheralDelegate {
                 // Subscribing alone does not need pairing on the box, so it proves nothing.
                 // Read the encrypted info characteristic: it succeeds only once the passkey was
                 // accepted (or a bonded phone restored encryption).
+                step = .info
                 if let info { peripheral.readValue(for: info) }
             } else if notifyRetries < (manualID != nil ? Self.pairingRetries : 3), let tx {
                 // Usually "insufficient authentication" while the pairing dialog is up: try again.
