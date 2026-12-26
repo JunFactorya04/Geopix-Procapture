@@ -120,6 +120,24 @@ final class StarTrailTests: XCTestCase {
         XCTAssertLessThan(image.data[(Self.hot[1].y * Self.width + Self.hot[1].x) * 4 + 1], 150, "in the sky")
     }
 
+    /// Slanted lines have bright spots all along, as the lanes of the demo's running track do.
+    func testAPatternIsNoSky() throws {
+        let photos = (0..<6).map { i -> Bitmap in
+            let image = Bitmap(width: Self.width, height: Self.height)
+            for y in 0..<Self.height {
+                for x in 0..<Self.width {
+                    let line = y > 150 && (x * 3 + y * 2 * (x / 80 - 3)) % 190 < 7
+                    for c in 0..<3 { image.data[(y * Self.width + x) * 4 + c] = UInt8((line ? 230 : 120) - i * 6) }
+                    image.data[(y * Self.width + x) * 4 + 3] = 255
+                }
+            }
+            return image
+        }
+        XCTAssertGreaterThan(SkyStars.find(photos[0]).count, 100, "the pattern looks like stars")
+        let made = try XCTUnwrap(try StarTrail.make(count: 6, style: .line, gap: 0.2, load: { photos[$0] }))
+        XCTAssertNil(made.drift)
+    }
+
     func testLandIsTheMean() throws {
         let image = try make(.line).image
         var sum = 0.0
