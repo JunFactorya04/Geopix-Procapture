@@ -1407,7 +1407,7 @@ struct PhotoEditorView: View {
             VStack(spacing: 5) {
                 Group {
                     if let image = thumbs[id] {
-                        Image(uiImage: image).resizable().scaledToFill()
+                        Image(uiImage: image).resizable().scaledToFill().allowsHitTesting(false)
                     } else {
                         Color(.tertiarySystemFill)
                     }
@@ -1438,6 +1438,8 @@ struct PhotoEditorView: View {
                     .lineLimit(1)
                     .padding(.top, -4)
             }
+            // The picture is wider than the tile; without this its hidden ends take the taps of the next look.
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label ?? name)

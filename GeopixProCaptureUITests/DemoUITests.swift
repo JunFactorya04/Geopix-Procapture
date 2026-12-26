@@ -269,7 +269,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Skin"].tap()
         XCTAssertTrue(app.buttons["Strong"].waitForExistence(timeout: 5))
         for preset in ["Light", "Natural", "Strong"] { XCTAssertTrue(app.buttons[preset].isHittable, preset) }
-        choose(app.buttons["Strong"])
+        // Tapped again it takes everything off: an earlier run may have left it on.
+        if !app.buttons["Strong"].isSelected { choose(app.buttons["Strong"]) }
         app.buttons["Teeth"].tap()
         XCTAssertTrue(app.buttons["Teeth"].isSelected)
         XCTAssertTrue(app.buttons["All faces"].isHittable && app.buttons["Reset"].isHittable, "all on one screen")
