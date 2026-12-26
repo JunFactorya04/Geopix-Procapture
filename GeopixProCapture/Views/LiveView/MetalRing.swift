@@ -3,11 +3,11 @@ import SwiftUI
 /// The look of every ring in the app: a knurled metal cylinder in a black slot, seen from the front. Values
 /// are engraved on the band above the ribs, so they turn with it, grow at the needle and fade at the sides.
 struct MetalRing: View {
-    /// How far the ring is turned, in points at the needle; more brings the values on the right.
+    /// How far the ring is turned, in points at the needle; more brings what stands on the right.
     let roll: Double
     /// Points between two values.
     let pitch: Double
-    /// The value `k` places from the current one; nil draws nothing there.
+    /// What stands `k` places to the right of the current value; nil draws nothing there.
     var label: ((Int) -> String?)? = nil
     let height: CGFloat
 

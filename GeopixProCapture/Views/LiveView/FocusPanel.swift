@@ -142,8 +142,8 @@ private struct FocusScale: View {
 
 /// A ring turned by the finger. For focus: drag right = farther; a flick keeps it spinning and slowing down,
 /// every rib passing the needle gives a click, and the Near/Far step buttons turn it too (`kick`, in focus
-/// units). With `onStep` it is a settings dial: the values stand on the ring, lower left and higher right, and
-/// move with the finger, so the next higher value is pulled in from the right.
+/// units). With `onStep` it is a settings dial: drag right = higher here too. The values stand on the ring and move
+/// with the finger, so the higher ones are on the left and roll in from there.
 struct FocusRing: View {
     let enabled: Bool
     var kick: Double = 0
@@ -179,8 +179,8 @@ struct FocusRing: View {
     private var tick: Int { Int((offset / Self.toothTravel).rounded(.down)) }
 
     var body: some View {
-        MetalRing(roll: detents ? Double(offset - settled) : -Double(offset), pitch: detents ? pitch : SettingDetents.pitch,
-                  label: label, height: height)
+        MetalRing(roll: detents ? Double(settled - offset) : -Double(offset), pitch: detents ? pitch : SettingDetents.pitch,
+                  label: label.map { value in { value(-$0) } }, height: height)
         .overlay(alignment: .topLeading) { edgeLabel(nearLabel) }
         .overlay(alignment: .topTrailing) { edgeLabel(farLabel) }
         .opacity(enabled ? 1 : 0.4)
@@ -193,7 +193,7 @@ struct FocusRing: View {
                     guard enabled else { return }
                     spin?.cancel()
                     if detents {
-                        track(-value.translation.width)
+                        track(value.translation.width)
                         return
                     }
                     let dx = value.location.x - (lastX ?? value.location.x)
