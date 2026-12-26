@@ -270,7 +270,27 @@ struct SkyDrift: Sendable {
             next.stars = ps.count
             fit = next
         }
+        guard let fit, fit.isTrue(from, move, near: 0.8 * max(scale, 1), reach: reach) else { return nil }
         return fit
+    }
+
+    /// Edges and patterns of a picture without stars match each other here and there, in any direction as often as in
+    /// this one, and the curve runs wild between them. Stars match in one direction, and none moves farther than looked for.
+    private func isTrue(_ from: [(x: Double, y: Double)], _ move: [(x: Double, y: Double)], near: Double, reach: Double) -> Bool {
+        var longest = 0.0
+        for y in 0...8 {
+            for x in 0...8 {
+                let d = at(width * Double(x) / 8, height * Double(y) / 8)
+                longest = max(longest, hypot(d.dx, d.dy))
+            }
+        }
+        guard longest <= reach else { return false }
+        guard longest > 1.5 else { return true }
+        let backwards = zip(from, move).filter { p, d in
+            let at = at(p.x, p.y)
+            return hypot(at.dx + d.x, at.dy + d.y) < near
+        }.count
+        return Double(stars) > 1.5 * Double(backwards)
     }
 
     /// Least squares over the first `terms` terms.

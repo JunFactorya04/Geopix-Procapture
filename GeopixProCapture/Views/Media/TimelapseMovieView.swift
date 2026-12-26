@@ -14,7 +14,7 @@ struct TimelapseMovieView: View {
     @State private var playing: Task<Void, Never>?
     @State private var coloring: Coloring?
     @State private var trails: [StarTrail.Style: CGImage] = [:]
-    @State private var trailFailed = false
+    @State private var trailProblem: String?
     private let library = MediaLibrary.shared
 
     private struct Coloring: Identifiable {
@@ -82,10 +82,14 @@ struct TimelapseMovieView: View {
         .task(id: TrailKey(movie)) {
             guard movie.result == .starTrail, !TrailKey(movie).reading, !movie.frames.isEmpty, trails[movie.trail] == nil else { return }
             stop()
-            trailFailed = false
-            let style = movie.trail, new = await movie.trailPreview()
-            guard !Task.isCancelled else { return }
-            if let new { trails[style] = new } else { trailFailed = true }
+            trailProblem = nil
+            let style = movie.trail
+            do {
+                let new = try await movie.trailPreview()
+                if !Task.isCancelled { trails[style] = new }
+            } catch {
+                if !Task.isCancelled { trailProblem = error.localizedDescription }
+            }
         }
         .onChange(of: movie.useRaw) { trails = [:] }
         .fullScreenCover(item: $coloring) { photo in
@@ -129,8 +133,8 @@ struct TimelapseMovieView: View {
     private var stage: some View {
         ZStack {
             Color(white: 0.08)
-            if movie.result == .starTrail, trailFailed {
-                Text("Too few photos").foregroundStyle(.secondary)
+            if movie.result == .starTrail, let trailProblem {
+                Text(trailProblem).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
             } else if let picture = movie.result == .video ? picture : trails[movie.trail] {
                 Image(decorative: picture, scale: 1).resizable().scaledToFit()
             } else {

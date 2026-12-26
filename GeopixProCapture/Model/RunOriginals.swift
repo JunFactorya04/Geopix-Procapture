@@ -66,7 +66,7 @@ final class RunOriginals {
             busy = true
             let work = Task { @MainActor in
                 do {
-                    try await self.collect(s,rig:rig,format:format,live:live,usb:usb)
+                    try await self.collect(s,rig:rig,format:format,live:live,manual:manual,usb:usb)
                 } catch is CancellationError {
                     self.message = "Paused. Saved files are kept."
                 } catch {
@@ -82,7 +82,7 @@ final class RunOriginals {
         }
     }
 
-    private func collect(_ session: TimelapseSession, rig:CameraRig, format:String, live:Bool, usb:String?) async throws {
+    private func collect(_ session: TimelapseSession, rig:CameraRig, format:String, live:Bool, manual:Bool, usb:String?) async throws {
         let log = TimelapseLog.shared
         let library = MediaLibrary.shared
         let sources: [CardSource]
