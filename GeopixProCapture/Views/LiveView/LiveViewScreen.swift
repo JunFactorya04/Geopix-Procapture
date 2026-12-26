@@ -12,7 +12,7 @@ struct Viewfinder: View {
     var fill = false
     /// Full screen monitor: no rounded corners, no LIVE pill or exposure capsule (the bars show them).
     var minimal = false
-    /// Fill the whole screen: a 3:2 picture loses a strip at the top and bottom, but there are no bars.
+    /// Fill all the room: a 3:2 picture may lose a strip at the top and bottom, but there are no bars.
     var cover = false
     /// Console: only the focus frame on the picture; LiveCard shows the values below it.
     var clean = false

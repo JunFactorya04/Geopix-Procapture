@@ -129,7 +129,9 @@ final class OneScreenUITests: XCTestCase {
         let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony")
         let picture = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Live view. Focus'")).firstMatch
         XCTAssertTrue(picture.waitForExistence(timeout: 15))
-        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: 0.05)
+        // The whole 3:2 picture on a large iPhone; a small one may cut a tenth, never leave borders.
+        XCTAssertEqual(picture.frame.width / picture.frame.height, 1.5, accuracy: app.frame.width >= 420 ? 0.05 : 0.17)
+        XCTAssertEqual(picture.frame.width, app.frame.width - 32, accuracy: 1)
         // Video keeps the picture where it was.
         let place = picture.frame
         let video = app.buttons["Video"]
@@ -137,9 +139,8 @@ final class OneScreenUITests: XCTestCase {
         video.press(forDuration: 0.12)
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
         XCTAssertEqual(picture.frame.minY, place.minY, accuracy: 1)
-        // The whole 3:2 picture, as large as in Photo; on a large iPhone from one side of the card to the other.
         XCTAssertEqual(picture.frame.width, place.width, accuracy: 1)
-        if app.frame.width >= 420 { XCTAssertEqual(picture.frame.width, app.frame.width - 32, accuracy: 4) }
+        XCTAssertEqual(picture.frame.height, place.height, accuracy: 1)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.

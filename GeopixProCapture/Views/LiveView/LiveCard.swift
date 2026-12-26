@@ -22,7 +22,11 @@ struct LiveCard: View {
             let ratio = shape ?? 3 / 2
             // Offline the message has the whole card.
             let glass = shape == nil ? 0 : max(Self.leastGlass, h - w / ratio)
-            let picture = CGSize(width: min(w, max(1, h - glass) * ratio), height: max(1, h - glass))
+            // From side to side. A small iPhone lacks a few points for that: there the picture loses a thin
+            // strip above and below instead of getting borders. Only far less room (iPhone SE) brings those.
+            let whole: CGFloat = max(1, h - glass) * ratio
+            let fills: Bool = whole >= w * 0.9
+            let picture = CGSize(width: fills ? w : whole, height: max(1, h - glass))
             ZStack(alignment: .top) {
                 Color.black
                 if shape != nil {
@@ -33,7 +37,7 @@ struct LiveCard: View {
                         .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.3)).frame(height: 0.5) }
                         .offset(y: picture.height)
                 }
-                Viewfinder(badge: badge, onReconnect: onReconnect, fill: true, clean: true)
+                Viewfinder(badge: badge, onReconnect: onReconnect, fill: true, cover: fills, clean: true)
                     .frame(width: shape == nil ? w : picture.width, height: picture.height)
                 if shape != nil {
                     LiveValues(video: video)
