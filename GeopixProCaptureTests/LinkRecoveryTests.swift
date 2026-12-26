@@ -161,4 +161,39 @@ final class BLEPairingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(BLELink.codeTimeout, 30)
         XCTAssertEqual(BLELink.pairingRetries, 30)
     }
+
+    /// Turning ISO on a camera that goes on reporting the old value for a moment.
+    func testTheRingIsNotPulledBackByAnOldReport() async throws {
+        let model = CameraModel()
+        model.demoAllowed = false
+        let list = ["100", "200", "400", "800"]
+        model.attachForTesting(StubTransport(), brand: .sony, host: "10.0.0.9")
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "100")
+        model.setSoon(.iso, index: 2)
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "400", "the finger wins while it turns")
+        try await Task.sleep(for: .milliseconds(450))
+        model.applyRemote(.iso, value: "100", ability: list)
+        XCTAssertEqual(model.value(.iso), "400", "sent, not taken over yet")
+        model.applyRemote(.iso, value: "400", ability: list)
+        model.applyRemote(.iso, value: "800", ability: list)
+        XCTAssertEqual(model.value(.iso), "800", "confirmed: from here on the camera counts")
+        // Refused: the camera's own value comes back by itself.
+        model.setSoon(.iso, index: 0)
+        try await Task.sleep(for: .milliseconds(450))
+        model.applyRemote(.iso, value: "800", ability: list)
+        XCTAssertEqual(model.value(.iso), "100")
+        try await Task.sleep(for: .seconds(CameraModel.settleTime + 0.3))
+        XCTAssertEqual(model.value(.iso), "800")
+        // A new list keeps the value, not its place.
+        model.applyRemote(.iso, value: nil, ability: ["Auto"] + list)
+        XCTAssertEqual(model.value(.iso), "800")
+    }
+
+    func testOnlyCamerasWithAnAddressAreAsked() {
+        let list = [CameraEntry(brand: "Sony", host: "192.168.31.250", name: "ILCE-7M4"), CameraEntry(brand: "Sony", host: "", name: ""),
+                    CameraEntry(brand: "Canon", host: CameraEntry.usbHost, name: "Canon EOS R5")]
+        XCTAssertEqual(CameraScanner.askable(list).map(\.host), ["192.168.31.250"])
+    }
 }

@@ -28,7 +28,15 @@ struct LiveTabRoot: View {
                     rig.connect(entry)
                 }
             }
+            // Already known to be online when the tab opens: no waiting for a search.
+            .onChange(of: CameraScanner.shared.found, initial: true) { _, found in connectKnown(found) }
+            .onChange(of: nav.tab) { _, _ in connectKnown(CameraScanner.shared.found) }
             .onChange(of: store.hub.members.count) { _, _ in store.watch(labels: rig.assignedBoxLabels) }
+    }
+
+    private func connectKnown(_ found: [CameraEntry]) {
+        guard nav.tab == .live, rig.slots.isEmpty else { return }
+        rig.autoConnect(found)
     }
 
     @ViewBuilder
@@ -52,7 +60,7 @@ struct CameraDiscoveryView: View {
     @Environment(CameraRig.self) private var rig
     @Environment(\.dismiss) private var dismiss
     let inSheet: Bool
-    @State private var scanner = CameraScanner()
+    private let scanner = CameraScanner.shared
     @State private var showManual = false
 
     private var available: [CameraEntry] {
@@ -157,7 +165,7 @@ struct CameraDiscoveryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    scanner.scan()
+                    search()
                 } label: {
                     Label("Search again", systemImage: "arrow.clockwise")
                 }
@@ -167,21 +175,20 @@ struct CameraDiscoveryView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .refreshable { scanner.scan() }
+        .refreshable { search() }
         .task {
             while !Task.isCancelled {
-                scanner.scan()
+                search()
                 try? await Task.sleep(for: .seconds(15))
             }
         }
         .onDisappear { scanner.stop() }
-        .onChange(of: scanner.found) { _, found in
-            if !inSheet { rig.autoConnect(found) }
-        }
         .sheet(isPresented: $showManual) {
             ManualCameraSheet { entry in connect(entry) }
         }
     }
+
+    private func search() { scanner.scan(first: rig.recents.filter { !rig.isConnected($0) }) }
 
     private func connect(_ entry: CameraEntry) {
         rig.connect(entry)

@@ -153,11 +153,14 @@ struct FocusRing: View {
     /// Settings dial: no coasting, snaps to a tooth when let go, no haptic of its own (the value change clicks).
     private var detents: Bool { onStep != nil }
     @State private var teeth = SettingDetents()
+    @State private var click = DialClick()
     @GestureState private var touching = false
     /// Drives a lens: speed decides how far, and the ring stops with the finger (see FocusRingFeel).
     var feel: FocusRingFeel? = nil
     var onEnd: (() -> Void)? = nil
     var onStep: ((Int) -> Void)? = nil
+    /// Settings dial: how many values are left below and above when the finger comes down.
+    var room: (() -> ClosedRange<Int>)? = nil
     var onDelta: (Double) -> Void = { _ in }
     @State private var offset: CGFloat = 0
     @State private var lastX: CGFloat?
@@ -213,7 +216,7 @@ struct FocusRing: View {
         .overlay(alignment: .trailing) { if !farLabel.isEmpty { edgeLabel(farLabel).padding(.trailing, 10) } }
         .opacity(enabled ? 1 : 0.4)
         .contentShape(Rectangle())
-        .sensoryFeedback(.selection, trigger: detents ? 0 : tick)
+        .onChange(of: detents ? 0 : tick) { _, _ in click.tooth() }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .updating($touching) { _, active, _ in active = true }
@@ -240,7 +243,7 @@ struct FocusRing: View {
                     if feel != nil {
                         onEnd?()
                     } else if detents {
-                        track(value.translation.width)
+                        // The value stays as it was felt: a finger that rolls off adds nothing.
                         finishDial()
                     } else if !reduceMotion {
                         coast(velocity: value.velocity.width)
@@ -261,6 +264,7 @@ struct FocusRing: View {
             spin?.cancel()
             if detents { finishDial() }
         }
+        .onAppear { click.ready() }
         .accessibilityElement()
         .accessibilityLabel(nearLabel == "Near" ? "Focus ring" : "Dial")
         .accessibilityAdjustableAction { direction in
@@ -280,10 +284,20 @@ struct FocusRing: View {
 
     @State private var dialActive = false
     private func track(_ points: CGFloat) {
-        dialActive = true
-        offset = points
+        if !dialActive {
+            dialActive = true
+            spin?.cancel()
+            teeth = SettingDetents(room: room?())
+            click.ready()
+        }
+        let ended = teeth.isAtEnd
         let clicks = teeth.move(points: Double(points))
-        if clicks != 0 { onStep?(clicks) }
+        offset = CGFloat(teeth.shown)
+        if clicks != 0 {
+            click.tooth()
+            onStep?(clicks)
+        }
+        if teeth.isAtEnd && !ended { click.end() }
     }
 
     private func finishDial() {
@@ -340,6 +354,30 @@ struct FocusRing: View {
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Color(.secondarySystemGroupedBackground).opacity(0.9), in: Capsule())
             .allowsHitTesting(false)
+    }
+}
+
+/// What the finger feels on a ring. UIKit's own generators, kept awake: they answer in the same moment, while
+/// feedback bound to a changed value waits for the screen to be drawn.
+@MainActor
+final class DialClick {
+    private lazy var tap = UIImpactFeedbackGenerator(style: .rigid)
+    private lazy var stop = UIImpactFeedbackGenerator(style: .heavy)
+
+    func ready() {
+        tap.prepare()
+        stop.prepare()
+    }
+
+    func tooth() {
+        tap.impactOccurred(intensity: 0.85)
+        tap.prepare()
+    }
+
+    /// The last value: a thud instead of a click.
+    func end() {
+        stop.impactOccurred()
+        stop.prepare()
     }
 }
 

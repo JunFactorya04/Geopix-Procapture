@@ -59,16 +59,55 @@ struct FocusRingQueue {
     mutating func release() { pending = pending.signum() }
 }
 
-/// Settings only. Measure from touch-down so event rate cannot change the count.
+/// Settings only. Counted from touch-down, so the rate of touch events cannot change the count.
 struct SettingDetents {
     static let pitch = 27.0
+    /// A click falls past the middle between two teeth, and going back needs as much again: a finger that
+    /// rests or lifts on the edge cannot make the value jump to and fro.
+    static let grip = 0.62
     private(set) var count = 0
+    /// How many values are left on either side; the ring stops there.
+    var room: ClosedRange<Int>?
+    private var origin = 0.0
+    private var place = 0.0
+
+    init(room: ClosedRange<Int>? = nil) { self.room = room }
+
     mutating func move(points: Double) -> Int {
         guard points.isFinite, abs(points) < 1_000_000 else { return 0 }
-        let next = Int((points / Self.pitch).rounded(.toNearestOrAwayFromZero))
+        place = (points - origin) / Self.pitch
+        if let room {
+            // Past the last value the finger slides over the ring, so turning back counts at once.
+            let end = min(Double(room.upperBound) + Self.grip, max(Double(room.lowerBound) - Self.grip, place))
+            origin += (place - end) * Self.pitch
+            place = end
+        }
+        var next = count
+        // The smallest slack keeps a finger exactly on the edge from depending on rounding.
+        while place - Double(next) >= Self.grip - 1e-9 { next += 1 }
+        while Double(next) - place >= Self.grip - 1e-9 { next -= 1 }
+        if let room { next = min(room.upperBound, max(room.lowerBound, next)) }
         let delta = next - count
         count = next
         return delta
+    }
+
+    /// Pushed against the last value.
+    var isAtEnd: Bool {
+        guard let room else { return false }
+        return (count == room.upperBound && place - Double(count) > 0.5) || (count == room.lowerBound && Double(count) - place > 0.5)
+    }
+
+    /// Where the ring is drawn, in points: it holds on to its tooth, then gives way to the next one.
+    var shown: Double {
+        let away = place - Double(count)
+        return (Double(count) + away * (0.35 + 0.65 * min(1, abs(away) / Self.grip))) * Self.pitch
+    }
+
+    /// Clicks left below and above `value`.
+    static func room(_ value: Double, step: Double, range: ClosedRange<Double>) -> ClosedRange<Int> {
+        let down = Int(((value - range.lowerBound) / step - 1e-6).rounded(.up)), up = Int(((range.upperBound - value) / step - 1e-6).rounded(.up))
+        return -max(0, down)...max(0, up)
     }
 
     static func value(_ current: Double, clicks: Int, step: Double, range: ClosedRange<Double>) -> Double {

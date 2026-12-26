@@ -404,7 +404,8 @@ struct PhotoEditorView: View {
                     }
             }
         }
-        .sensoryFeedback(.selection, trigger: recipe)
+        // A turning ring clicks by itself.
+        .sensoryFeedback(trigger: recipe) { _, _ in dragging ? nil : .selection }
         .onDisappear {
             thumbRun += 1
             previewTask?.cancel()
@@ -1485,7 +1486,8 @@ struct PhotoEditorView: View {
                 .disabled(targetRecipe[keyPath: control.keyPath] == control.neutral)
             }
             FocusRing(enabled: control != .strength || targetRecipe.look != nil, nearLabel: "", farLabel: "", height: 34,
-                      onEnd: { dragging = false }, onStep: { nudge($0) })
+                      onEnd: { dragging = false }, onStep: { nudge($0) },
+                      room: { SettingDetents.room(targetRecipe[keyPath: control.keyPath], step: control.step, range: control.range) })
             .id("\(control.rawValue)-\(layerID?.uuidString ?? "global")")
             .accessibilityLabel("Dial")
             .accessibilityValue(EditControl.text(control, targetRecipe))
@@ -2142,7 +2144,8 @@ struct PhotoEditorView: View {
                 .disabled(targetRecipe.mix?.isNeutral ?? true)
             }
             FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 34,
-                      onEnd: { dragging = false }, onStep: { nudgeMix($0) })
+                      onEnd: { dragging = false }, onStep: { nudgeMix($0) },
+                      room: { SettingDetents.room(mixValue, step: 1, range: -100...100) })
             .id("\(band.rawValue)-\(part.rawValue)-\(mono)-\(layerID?.uuidString ?? "global")")
             .accessibilityLabel("Color dial")
             .accessibilityValue("\(band.name) \(part.rawValue) \(Int(mixValue.rounded()))")

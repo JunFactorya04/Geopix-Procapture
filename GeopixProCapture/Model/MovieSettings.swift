@@ -19,7 +19,7 @@ extension CameraModel {
         if movieOptions != options { movieOptions = options }
         if let profile = values[.profile] { lut.cameraProfile(profile) }
         let text = [movieValues[.file], movieValues[.rate]].compactMap { $0 }.joined(separator: " · ")
-        if !text.isEmpty { movieFormat = text }
+        if !text.isEmpty, movieFormat != text { movieFormat = text }
     }
 
     func canChange(_ s: MovieSetting) -> Bool { !recording && (movieOptions[s]?.count ?? 0) > 1 }

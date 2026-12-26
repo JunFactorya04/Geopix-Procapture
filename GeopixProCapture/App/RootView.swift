@@ -97,6 +97,10 @@ struct RootView: View {
             guard scenePhase == .active else { return }
             await RunOriginals.shared.watch(rig)
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await rig.watch(CameraScanner.shared)
+        }
         .onOpenURL { url in
             guard url.absoluteString.hasPrefix(TeamInvite.prefix) || url.absoluteString.hasPrefix(TeamInvite.web) else { return }
             nav.teamLink = url.absoluteString

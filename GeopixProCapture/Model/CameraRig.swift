@@ -48,6 +48,10 @@ final class CameraSlot: Identifiable {
         self.model = model
     }
 
+    /// It has shown pictures: when its link is lost and the camera answers again, it connects by itself.
+    @ObservationIgnored var wasLive = false
+    @ObservationIgnored var returns = 0
+
     /// Looking for a camera that was added without an IP.
     @ObservationIgnored var search: Task<Void, Never>?
 
@@ -249,6 +253,28 @@ final class CameraRig {
             guard recents.contains(where: { $0.id == entry.id }) else { continue }
             autoTried.insert(entry.id)
             connect(entry)
+        }
+    }
+
+    /// Keeps the Online marks of cameras used before right while the app is open, whatever tab is on
+    /// screen, and takes back a camera that was switched off and on.
+    func watch(_ scanner: CameraScanner) async {
+        while !Task.isCancelled {
+            let busy = Set(slots.filter { !$0.isOffline }.compactMap { $0.entry?.id })
+            scanner.inUse(busy)
+            for slot in slots where slot.model.isLive {
+                slot.wasLive = true
+                slot.returns = 0
+            }
+            await scanner.check(recents.filter { !busy.contains($0.id) })
+            guard !Task.isCancelled else { return }
+            for slot in slots where slot.isOffline && slot.wasLive && slot.returns < 3 && slot.model.stranger == nil {
+                guard let entry = slot.entry, scanner.found.contains(where: { $0.id == entry.id }) else { continue }
+                slot.returns += 1
+                CameraLog.add("\(entry.detail) answers again, connecting")
+                reconnect(slot)
+            }
+            try? await Task.sleep(for: .seconds(8))
         }
     }
 

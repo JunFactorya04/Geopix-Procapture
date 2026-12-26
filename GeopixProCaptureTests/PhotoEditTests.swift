@@ -429,8 +429,25 @@ final class PhotoEditTests: XCTestCase {
 
     func testSettingDialOneRibOneClick() {
         var dial = SettingDetents()
-        XCTAssertEqual([0.0, 13, 13.5, 13.5, 27, 54, 27, 0, -27].map { dial.move(points: $0) },
-                       [0, 0, 1, 0, 0, 1, -1, -1, -1])
+        XCTAssertEqual([0.0, 13, 16, 17, 27, 54, 27, 0, -27].map { dial.move(points: $0) },
+                       [0, 0, 0, 1, 0, 1, -1, -1, -1])
+        // A finger that trembles or rolls off between two teeth changes nothing.
+        dial = SettingDetents()
+        XCTAssertEqual([17.0, 12, 16, 11, 18, 13].map { dial.move(points: $0) }, [1, 0, 0, 0, 0, 0])
+        XCTAssertEqual(dial.move(points: 10), -1)
+        // The last value is the end, and turning back counts from there at once.
+        dial = SettingDetents(room: -1...2)
+        XCTAssertEqual([200.0, 500, 480, 450].map { dial.move(points: $0) }, [2, 0, 0, -1])
+        XCTAssertEqual(SettingDetents.room(98, step: 1, range: -100...100), -198...2)
+        XCTAssertEqual(SettingDetents.room(0.3, step: 0.1, range: 0.3...3), 0...27)
+        // The drawn ring never turns back while the finger goes on.
+        dial = SettingDetents()
+        var last = -1.0
+        for x in 0...300 {
+            _ = dial.move(points: Double(x))
+            XCTAssertGreaterThan(dial.shown, last)
+            last = dial.shown
+        }
         for c in EditControl.allCases {
             let expected = c == .exposure || c == .radius ? 0.1 : c == .strength ? 0.01 : 1
             XCTAssertEqual(c.step, expected)

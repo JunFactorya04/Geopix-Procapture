@@ -37,7 +37,8 @@ struct CameraConsole: View {
     let slot: CameraSlot
     var onCameras: (() -> Void)? = nil
     @State private var dial: DialTarget = .focus
-    @State private var touches = 0
+    /// When the ring was last turned. No state: a turn must not draw the whole screen again.
+    @State private var turned = LastTurn()
     @State private var showAssist = false
     // `-demoFullScreen YES` opens the landscape monitor straight away (screenshots).
     @State private var showBig = UserDefaults.standard.bool(forKey: "demoFullScreen")
@@ -68,7 +69,7 @@ struct CameraConsole: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .disabled(camera.isOffline)
                     .opacity(camera.isOffline ? 0.5 : 1)
-                    CentralDial(target: $dial) { touches += 1 }
+                    CentralDial(target: $dial) { turned.at = Date() }
                         .disabled(camera.isOffline)
                         .opacity(camera.isOffline ? 0.5 : 1)
                     if camera.captureMode == .video {
@@ -175,14 +176,24 @@ struct CameraConsole: View {
         }
         .onChange(of: camera.cameraName) { _, _ in rig.cameraNameChanged(slot) }
         // The ring goes back to focus after 5 s without touching a setting.
-        .task(id: "\(dial.title)-\(touches)") {
+        .task(id: dial.title) {
             guard dial != .focus else { return }
             // UI tests on a slow simulator need longer than 5 s between two taps.
-            try? await Task.sleep(for: .seconds(DemoMode.launched ? 60 : 5))
-            if !Task.isCancelled { withAnimation(.snappy) { dial = .focus } }
+            let rest: Double = DemoMode.launched ? 60 : 5
+            turned.at = Date()
+            while !Task.isCancelled {
+                let left = rest - Date().timeIntervalSince(turned.at)
+                guard left > 0 else {
+                    withAnimation(.snappy) { dial = .focus }
+                    return
+                }
+                try? await Task.sleep(for: .seconds(left))
+            }
         }
     }
 }
+
+private final class LastTurn { var at = Date() }
 
 /// "Box A · Detected" when a box assigned to this camera sees someone, else nil.
 @MainActor
@@ -337,6 +348,7 @@ struct CentralDial: View {
     @Binding var target: DialTarget
     let onTouch: () -> Void
     @State private var settingKick = 0.0
+    @State private var presses = 0
 
     /// Ring travel (focus units) per value step: exactly one tooth passing the needle.
     /// (FocusRing.toothTravel / FocusRing.fullRange = 27 pt of 600 pt.)
@@ -355,7 +367,7 @@ struct CentralDial: View {
                           onStep: { steps in
                     onTouch()
                     move(steps, roll: false)
-                })
+                }, room: { -index...max(0, options.count - 1 - index) })
                 .id(target)
                 settingButtons
             }
@@ -363,7 +375,7 @@ struct CentralDial: View {
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5))
-        .sensoryFeedback(.selection, trigger: index)
+        .sensoryFeedback(.selection, trigger: presses)
     }
 
     private var header: some View {
@@ -430,6 +442,7 @@ struct CentralDial: View {
             ForEach([-3, -1, 1, 3], id: \.self) { n in
                 Button {
                     onTouch()
+                    presses += 1
                     move(n, roll: true)
                 } label: {
                     Image(systemName: n < 0 ? (n == -1 ? "chevron.left" : "chevron.left.2") : (n == 1 ? "chevron.right" : "chevron.right.2"))
@@ -544,7 +557,6 @@ private struct ValueStrip: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .animation(.snappy, value: index)
         .accessibilityHidden(true)
     }
 }

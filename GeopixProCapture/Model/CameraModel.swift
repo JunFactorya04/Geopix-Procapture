@@ -405,7 +405,33 @@ final class CameraModel {
     func set(_ s: Setting, index: Int) {
         settings[s] = index
         let opts = options(s)
+        settling[s] = nil
         if opts.indices.contains(index) { transport?.set(s, value: opts[index]) }
+    }
+
+    /// What was sent and is not confirmed yet. A camera goes on reporting the old value for a moment.
+    @ObservationIgnored private var settling: [Setting: String] = [:]
+    /// What the camera said meanwhile.
+    @ObservationIgnored private var heard: [Setting: String] = [:]
+    @ObservationIgnored private var settleTasks: [Setting: Task<Void, Never>] = [:]
+    static let settleTime = 1.5
+
+    private func settle(_ s: Setting, on value: String) {
+        settling[s] = value
+        heard[s] = nil
+        settleTasks[s]?.cancel()
+        settleTasks[s] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.settleTime))
+            guard !Task.isCancelled, let self else { return }
+            // Not taken by the camera: its own value counts again.
+            self.settling[s] = nil
+            if let value = self.heard.removeValue(forKey: s), self.pendingSend[s] == nil { self.show(s, value) }
+        }
+    }
+
+    private func show(_ s: Setting, _ value: String) {
+        // Written only when it changes: every write draws all the cells and the ring again.
+        if let i = options(s).firstIndex(of: value), settings[s] != i { settings[s] = i }
     }
 
     /// Dial turns: show the new value at once, send it to the camera once the dial rests (300 ms).
@@ -418,15 +444,30 @@ final class CameraModel {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
             self.pendingSend[s] = nil
+            if self.transport != nil { self.settle(s, on: opts[index]) }
             self.transport?.set(s, value: opts[index])
         }
     }
 
     /// A transport reports a setting's current value and, optionally, what the camera accepts.
     func applyRemote(_ s: Setting, value: String?, ability: [String]?) {
-        if let ability, !ability.isEmpty { remoteOptions[s] = ability }
+        if let ability, !ability.isEmpty, remoteOptions[s] != ability {
+            // Another list: the value on screen keeps its name, not its place.
+            let now = settings[s].flatMap { options(s).indices.contains($0) ? options(s)[$0] : nil }
+            remoteOptions[s] = ability
+            if let now { show(s, now) }
+        }
         guard let value, pendingSend[s] == nil else { return } // the dial is being turned: the finger wins
-        if let i = options(s).firstIndex(of: value) { settings[s] = i }
+        if let sent = settling[s] {
+            guard value == sent else {
+                heard[s] = value
+                return
+            }
+            settling[s] = nil
+            heard[s] = nil
+            settleTasks[s]?.cancel()
+        }
+        show(s, value)
     }
 
     // MARK: Connection
