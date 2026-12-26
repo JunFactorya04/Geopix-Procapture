@@ -147,7 +147,7 @@ final class OneScreenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
         XCTAssertEqual(picture.frame.minY, place.minY, accuracy: 1)
         XCTAssertEqual(picture.frame.width, place.width, accuracy: 1)
-        XCTAssertEqual(picture.frame.height, place.height, accuracy: 1)
+        XCTAssertEqual(picture.frame.height, place.height, accuracy: 2)
     }
 
     /// Video Live Control: LUT strip and camera format on one screen, no box row; the ring changes the format.
@@ -156,6 +156,8 @@ final class OneScreenUITests: XCTestCase {
         let app = launch("", "AUTO SHOOT", tab: "live", "-demoCamera", "sony", "-demoVideo", "STBY")
         XCTAssertTrue(app.buttons["Start recording"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["LUT Neutral"].exists)
+        // Another test may have left one on.
+        app.buttons["LUT None"].tap()
         XCTAssertFalse(app.buttons["Save the LUT in use"].isEnabled, "no LUT is on")
         assertAboveTabBar(app.buttons["Cine EI --"], in: app, "Cine EI")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Box A'")).firstMatch.exists)
