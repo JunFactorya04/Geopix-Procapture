@@ -20,10 +20,12 @@ final class DemoUITests: XCTestCase {
         let progress = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '%' OR label BEGINSWITH 'Originals '")).firstMatch
         let last = Date().addingTimeInterval(most ?? seconds)
         var end = Date().addingTimeInterval(seconds), shown = ""
+        // The message goes after 2.5 s. Where the finished file can be shared, that button stays.
+        let share = app.buttons["Share the export"], had = share.exists
         while Date() < min(end, last) {
-            if saved.waitForExistence(timeout: 1) { return }
+            if saved.waitForExistence(timeout: 1) || !had && share.exists { return }
             // A snapshot: the text may be gone by the time it is read.
-            if most != nil, let now = try? progress.snapshot().label, now != shown {
+            if most != nil, progress.exists, let now = try? progress.snapshot().label, now != shown {
                 (shown, end) = (now, Date().addingTimeInterval(seconds))
             }
             guard alert.exists else { continue }
@@ -419,9 +421,8 @@ final class DemoUITests: XCTestCase {
         app.buttons["Template"].tap()
         let night = app.buttons["Template Night Drive"]
         XCTAssertTrue(night.waitForExistence(timeout: 5))
-        night.tap()
-        let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: night)
-        XCTAssertEqual(XCTWaiter().wait(for: [chosen], timeout: 10), .completed, "the template is on")
+        // The small pictures of the templates are being drawn: a short tap gets lost.
+        choose(night)
         app.buttons["Sound"].tap()
         app.buttons["Riser"].tap()
         app.buttons["Riser 2"].tap()
