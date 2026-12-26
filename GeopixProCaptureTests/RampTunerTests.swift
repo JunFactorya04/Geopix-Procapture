@@ -17,6 +17,14 @@ final class RampTunerTests: XCTestCase {
 
     private func dusk(_ n: Int) -> Double { -3 - 6 / (1 + exp((200 - Double(n)) / 30)) }
 
+    func testMultiAndTrailAgreeOnIdenticalLight() {
+        var data = shoot(.multi, interval: 15) { -3 - 3 * Double($0) / 400 }
+        let score = RampTuner.replay(data, .init())
+        data.kind = .trail
+        XCTAssertLessThan(score.off, 0.3)
+        XCTAssertEqual(score.off, RampTuner.replay(data, .init()).off)
+    }
+
     func testReplayFollowsTheLight() {
         let score = RampTuner.replay(shoot(light: dusk), .init())
         XCTAssertEqual(score.photos, 399)
@@ -34,6 +42,7 @@ final class RampTunerTests: XCTestCase {
         bad.tolerance = 0.2
         let found = try XCTUnwrap(RampTuner.suggest(shoots, now: bad))
         XCTAssertLessThan(found.after.cost, found.before.cost * RampTuner.better)
+        XCTAssertEqual(found.after.cost, RampTuner.total(shoots.map { RampTuner.replay($0, found.tuning) }).cost)
         XCTAssertEqual(found.tuning.protect, 0, "not a thing it can judge")
         XCTAssertNil(RampTuner.suggest([shoot(photos: 30, light: dusk)], now: bad), "too few photos")
     }

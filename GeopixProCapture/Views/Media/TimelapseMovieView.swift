@@ -4,6 +4,9 @@ import SwiftUI
 /// before and after, format, and Save.
 struct TimelapseMovieView: View {
     let source: TimelapseMovie.Source
+    var startRaw = false
+    var start = TimelapseMovie.Result.video
+    @State private var showRun = false
     @Environment(CameraRig.self) private var rig
     @Environment(\.dismiss) private var dismiss
     @State private var movie = TimelapseMovie()
@@ -42,7 +45,7 @@ struct TimelapseMovieView: View {
                         curve
                         options.disabled(movie.isExporting)
                     } else if movie.result == .milkyWay {
-                        MilkyWayPanel(maker: movie.milkyWay, brush: $brush) { sizeChoices }.disabled(movie.isExporting)
+                        MilkyWayPanel(maker: movie.milkyWay, brush: $brush) { formats([.jpeg, .tiff]); sizeChoices }.disabled(movie.isExporting)
                     } else {
                         trailOptions.disabled(movie.isExporting)
                     }
@@ -55,15 +58,27 @@ struct TimelapseMovieView: View {
             .background(Color.black)
             .navigationTitle(movie.result == .video ? "Timelapse video" : movie.result.rawValue)
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented:$showRun) {
+                if case .log(let session) = source {
+                    ScrollView { RunSourceControls(session:session).padding() }
+                        .presentationDetents([.medium,.large])
+                }
+            }
             .toolbar {
+                if case .log = source {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("Photos") { stop(); showRun = true }.disabled(movie.isExporting)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(movie.isExporting) }
             }
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(movie.isExporting)
         .task {
+            movie.result = start
             movie.cards = { [rig] in Self.cards(rig, source) }
-            await movie.load(source, library: library)
+            await movie.load(source, library: library, preferRaw:startRaw)
         }
         .task(id: PictureKey(movie, index)) {
             guard !movie.frames.isEmpty, playing == nil else { return }
@@ -278,15 +293,32 @@ struct TimelapseMovieView: View {
             choice("Style", "sparkles", movie.trail.rawValue) {
                 Picker("Style", selection: $movie.trail) { ForEach(StarTrail.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             }
+            formats(TimelapseMovie.Format.allCases)
+            if movie.format == .video {
+                choice("Speed", "speedometer", "\(movie.fps) fps") {
+                    Picker("Speed", selection: $movie.fps) { ForEach([6, 12, 24, 25, 30, 60], id: \.self) { Text("\($0) fps").tag($0) } }
+                }
+            }
             sizeChoices
-            MovieCell("Photos", "photo.stack", "\(TimelapseMovie.night(movie.frames).count)")
+            if !isTrailVideo { MovieCell("Photos", "photo.stack", "\(TimelapseMovie.night(movie.frames).count)") }
         }
     }
+
+    private func formats(_ all: [TimelapseMovie.Format]) -> some View {
+        let now = all.contains(movie.format) ? movie.format : .jpeg
+        return choice("Save as", "doc", now.rawValue) {
+            Picker("Save as", selection: Binding(get: { now }, set: { movie.format = $0 })) {
+                ForEach(all, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+        }
+    }
+
+    private var isTrailVideo: Bool { movie.result == .starTrail && movie.format == .video }
 
     @ViewBuilder private var sizeChoices: some View {
         if movie.hasBoth { sourceChoice }
         // Photos of the library are used as they are.
-        if case .log = source {
+        if isTrailVideo || isLog {
             choice("Size", "arrow.up.left.and.arrow.down.right", movie.size.rawValue) {
                 Picker("Size", selection: $movie.size) { ForEach(TimelapseMovie.Size.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             }
@@ -297,6 +329,8 @@ struct TimelapseMovieView: View {
         Menu(content: menu) { MovieCell(title, symbol, value) }
             .accessibilityLabel("\(title) \(value)")
     }
+
+    private var isLog: Bool { if case .log = source { true } else { false } }
 
     // MARK: Save
 
@@ -323,13 +357,18 @@ struct TimelapseMovieView: View {
                     stop()
                     if movie.result == .video { movie.save() } else { movie.savePhoto(into: library) }
                 } label: {
-                    Label(movie.result == .video ? "Save \(length) video" : "Save photo", systemImage: movie.result == .video ? "film.stack" : "photo")
+                    Label(saveTitle, systemImage: movie.result == .video || isTrailVideo ? "film.stack" : "photo")
                         .font(.headline.monospacedDigit()).frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(movie.result == .starTrail && trails[movie.trail] == nil || movie.result == .milkyWay && movie.milkyWay.picture == nil)
             }
         }
+    }
+
+    private var saveTitle: String {
+        if movie.result == .video { return "Save \(length) video" }
+        return isTrailVideo ? "Save video" : "Save photo"
     }
 
     private var length: String { movie.seconds < 60 ? String(format: "%.1f s", movie.seconds) : Fmt.duration(movie.seconds) }

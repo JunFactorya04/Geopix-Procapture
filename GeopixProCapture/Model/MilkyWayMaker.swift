@@ -149,7 +149,7 @@ final class MilkyWayMaker {
     var order: Order { Order(count: count, mask: mask, finish: finish) }
 
     /// As large as the photos are and the memory allows.
-    nonisolated static func make(_ frames: [TimelapseMovie.Frame], _ order: Order, progress: @escaping @Sendable (Double) -> Void) async throws -> CGImage {
+    nonisolated static func make(_ frames: [TimelapseMovie.Frame], _ order: Order, deep: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> CGImage {
         let stop = CancelFlag()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
@@ -159,7 +159,7 @@ final class MilkyWayMaker {
                 let load: @Sendable (Int) -> Bitmap? = { i in autoreleasepool { Bitmap.read(files[i].url, raw: files[i].raw, maxPixels: limit) } }
                 guard let survey = try MilkyWay.survey(count: files.count, times: times(chosen), load: load, cancelled: { stop.isOn }, progress: { progress($0 * 0.45) }),
                       let picture = try stacked(survey, order, load, stop, progress) else { throw CancellationError() }
-                guard let image = picture.bitmap().cgImage() else { throw EditError.export }
+                guard let image = deep ? picture.deep() : picture.bitmap().cgImage() else { throw EditError.export }
                 return image
             }.value
         } onCancel: { stop.set() }
@@ -181,6 +181,22 @@ extension TimelapseMovie.Frame {
         guard room > 0 else { return Int(side) }
         let long = max(facts.width, facts.height, 3), short = max(min(facts.width, facts.height), 2)
         return Int(min(side, (room * long / short).squareRoot()))
+    }
+}
+
+extension MilkyWay.Picture {
+    /// All 16 bits, for a TIFF.
+    func deep() -> CGImage? {
+        var pixels = Data(count: width * height * 6)
+        pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+            let to = bytes.bindMemory(to: UInt16.self)
+            // White is 255 * 256 here.
+            for i in 0..<width * height * 3 { to[i] = UInt16(min(UInt32(data[i]) * 257 / 256, 65535)) }
+        }
+        guard let provider = CGDataProvider(data: pixels as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+        return CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 48, bytesPerRow: width * 6, space: space,
+                       bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 

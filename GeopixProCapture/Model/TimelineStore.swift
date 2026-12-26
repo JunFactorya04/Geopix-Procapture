@@ -89,7 +89,8 @@ final class TimelineStore {
             var recipe = shot.edit ?? PhotoRecipe()
             // The timeline has one music for all.
             recipe.clip?.music = nil; recipe.clip?.musicName = nil
-            out.append(.init(shot: shot.id, recipe: recipe, length: info.duration, hasSound: info.hasAudio))
+            out.append(.init(shot: shot.id, recipe: recipe, length: info.duration, hasSound: info.hasAudio,
+                             sourceWidth: info.size.width, sourceHeight: info.size.height))
         }
         return out
     }
@@ -109,7 +110,13 @@ final class TimelineStore {
     /// Writes the timeline for Photos.
     static func export(_ project: TimelineProject, library: MediaLibrary, loud: [UUID: [Double]], options: VideoExportOptions,
                        progress: @escaping @MainActor (Double) -> Void) async throws -> URL {
-        let play = try await TimelineBuilder.make(project, files: files(library), cubes: await cubes(for: project), loud: loud)
+        let tables = await cubes(for: project)
+        for clip in project.segments + project.overlays.map(\.clip) {
+            if let id = clip.recipe.look, id.hasPrefix("cam:"), clip.recipe.strength > 0, tables[id] == nil {
+                throw EditError.missingCameraLook
+            }
+        }
+        let play = try await TimelineBuilder.make(project, files: files(library), cubes: tables, loud: loud)
         guard let session = AVAssetExportSession(asset: play.composition, presetName: AVAssetExportPresetHighestQuality) else { throw EditError.export }
         let out = try MediaLibrary.exportFile("Timeline_GPX.\(options.format.rawValue)")
         session.outputURL = out

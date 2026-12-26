@@ -47,7 +47,6 @@ struct VideoTemplate: Identifiable {
         Self.clear(&p)
         p.template = name
         p.canvas = canvas
-        p.fill = true
         let rate = ramp ? 1.6 : speed
         if p.segments.count == 1 { cut(&p, rate: rate) }
         for i in p.segments.indices {

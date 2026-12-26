@@ -3,6 +3,17 @@ import Foundation
 /// Decides the exposure of a timelapse that runs through sunset or sunrise. Pure arithmetic: photo
 /// brightness in, shutter and ISO out. `AutoRamp` connects it to a camera.
 struct ExposureRamp: Codable, Sendable {
+    enum ISOAction { case discard, wait, send }
+    static func isoAction(active: Bool, open: Bool) -> ISOAction {
+        guard active else { return .discard }
+        return open ? .wait : .send
+    }
+
+    static func bulbOpen(trail: Bool, state: Int?) -> Bool? {
+        guard let state, (trail ? 0...2 : 1...4).contains(state) else { return nil }
+        return state == (trail ? 1 : 3)
+    }
+
     /// What one photo looks like.
     struct Reading: Codable, Equatable, Sendable {
         /// Mean of log2(linear luminance): one unit is about one stop.

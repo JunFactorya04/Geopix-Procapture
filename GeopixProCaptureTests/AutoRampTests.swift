@@ -200,6 +200,22 @@ final class AutoRampTests: XCTestCase {
         }
     }
 
+    func testMissingBoxNeverReleasesAnISOChange() {
+        XCTAssertEqual(ExposureRamp.isoAction(active: false, open: false), .discard)
+        XCTAssertEqual(ExposureRamp.isoAction(active: false, open: true), .discard)
+        XCTAssertEqual(ExposureRamp.isoAction(active: true, open: true), .wait)
+        XCTAssertEqual(ExposureRamp.isoAction(active: true, open: false), .send)
+    }
+
+    func testTrailAndMainReportDifferentOpenStates() {
+        XCTAssertNil(ExposureRamp.bulbOpen(trail: true, state: nil))
+        XCTAssertNil(ExposureRamp.bulbOpen(trail: true, state: 3))
+        XCTAssertNil(ExposureRamp.bulbOpen(trail: false, state: 0))
+        XCTAssertNil(ExposureRamp.bulbOpen(trail: false, state: 5))
+        XCTAssertEqual((0...2).map { ExposureRamp.bulbOpen(trail: true, state: $0) }, [false,true,false])
+        XCTAssertEqual((1...4).map { ExposureRamp.bulbOpen(trail: false, state: $0) }, [false,false,true,false])
+    }
+
     func testMeterReadsStopsFromAPhoto() throws {
         func photo(_ grey: CGFloat) throws -> Data {
             let format = UIGraphicsImageRendererFormat()
@@ -420,6 +436,24 @@ final class AutoRampTests: XCTestCase {
         for _ in 0..<100 where stub.sent.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(stub.sent.count, 1)
         XCTAssertTrue(["125", "160"].contains(stub.sent.first ?? ""), "one step of ISO, nothing else")
+    }
+
+    @MainActor
+    func testMultiBoxLostWhileWaitingDropsISO() async throws {
+        let stub = Stub(), model = camera(stub, mode: "M"), ramp = AutoRamp()
+        model.applyRemote(.shutter, value: "Bulb", ability: ["Bulb", "1/100"])
+        final class MainBox { var online = true }
+        let main = MainBox()
+        ramp.start(model, interval: { 15 }, bulb: .init(mode: "MULTI BOX",
+                   isRunning: { main.online }, isOpen: { main.online }), reconnect: {})
+        defer { ramp.stop() }
+        for level in [-3.0, -3.5, -3.5] {
+            ramp.take(.init(level: level, clipped: 0, exposure: .init(shutter: 6, iso: 100)))
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        main.online = false
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertTrue(stub.sent.isEmpty)
     }
 
     @MainActor

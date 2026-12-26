@@ -3,7 +3,7 @@ import XCTest
 
 /// Twelve small photos of a turning sky over dark land: the stars become trails, all else stays out.
 final class StarTrailTests: XCTestCase {
-    private static let width = 480, height = 320, land = 270, count = 12
+    static let width = 480, height = 320, land = 270, count = 12
     /// The pole, and the turn from photo to photo.
     private static let pole = (x: 200.0, y: -60.0), turn = 0.016
     private static let hot = [(x: 60, y: 300), (x: 333, y: 41)]
@@ -16,12 +16,12 @@ final class StarTrailTests: XCTestCase {
         }
     }
 
-    private static let stars: [(x: Double, y: Double, light: Double)] = {
+    static let stars: [(x: Double, y: Double, light: Double)] = {
         var random = Random(state: 7)
         return (0..<170).map { _ in (random.next() * 560 - 40, random.next() * 340 - 40, 60 + random.next() * 110) }
     }()
 
-    private static func turned(_ x: Double, _ y: Double, by photos: Double) -> (x: Double, y: Double) {
+    static func turned(_ x: Double, _ y: Double, by photos: Double) -> (x: Double, y: Double) {
         let a = turn * photos, u = x - pole.x, v = y - pole.y
         return (pole.x + u * cos(a) - v * sin(a), pole.y + u * sin(a) + v * cos(a))
     }
@@ -29,7 +29,7 @@ final class StarTrailTests: XCTestCase {
     /// Where the aircraft is in photo i: a short line, seen once in each place.
     private static func plane(_ i: Int) -> (x: Range<Int>, y: Int) { (20 + i * 38..<44 + i * 38, 90 + i * 5) }
 
-    private static func photo(_ i: Int) -> Bitmap {
+    static func photo(_ i: Int) -> Bitmap {
         var random = Random(state: UInt64(1000 + i)), grey = [Double](repeating: 0, count: width * height)
         for y in 0..<height { for x in 0..<width { grey[y * width + x] = (y < land ? 34 : 14) + (random.next() - 0.5) * 6 } }
         for star in stars {
@@ -52,7 +52,7 @@ final class StarTrailTests: XCTestCase {
         return image
     }
 
-    private static let photos = (0..<count).map(photo)
+    static let photos = (0..<count).map(photo)
 
     /// Each style is made once for all tests.
     private static let made: [StarTrail.Style: (image: Bitmap, drift: SkyDrift?)] = {
@@ -155,6 +155,34 @@ final class StarTrailTests: XCTestCase {
         }
         XCTAssertLessThan(first / Double(whole.count), 0.6)
         XCTAssertGreaterThan(last / Double(whole.count), 0.95)
+    }
+
+    /// A picture after every photo: the line grows, the comet's head moves on and its tail fades.
+    func testGrowsPhotoByPhoto() throws {
+        let photos = Self.photos
+        func frames(_ style: StarTrail.Style) throws -> [Bitmap] {
+            var all: [Bitmap] = []
+            _ = try StarTrail.make(count: Self.count, style: style, gap: 0.2, load: { photos[$0] }, each: { all.append($0) })
+            return all
+        }
+        let line = try frames(.line), comet = try frames(.comet), back = try frames(.reversed)
+        XCTAssertEqual(line.count, Self.count)
+        XCTAssertEqual(comet.count, Self.count)
+        let whole = try make(.line).image
+        XCTAssertEqual(memcmp(line[Self.count - 1].data, whole.data, whole.count), 0, "the last picture is the photo")
+        let end = Self.count - 1
+        var early = 0.0, late = 0.0, tail = 0.0, head = 0.0, first = 0.0
+        for star in self.whole {
+            let a = Self.turned(star.x, star.y, by: 0), b = Self.turned(star.x, star.y, by: Double(end))
+            early += light(line[2], b.x, b.y)
+            late += light(line[end], b.x, b.y)
+            tail += light(comet[end], a.x, a.y)
+            head += light(comet[end], b.x, b.y)
+            first += light(back[end], a.x, a.y)
+        }
+        XCTAssertLessThan(early, late * 0.6)
+        XCTAssertLessThan(tail, head * 0.6)
+        XCTAssertGreaterThan(first, head * 0.9, "reversed, the head is where the stars began")
     }
 
     func testTooFewPhotosAndCancel() throws {

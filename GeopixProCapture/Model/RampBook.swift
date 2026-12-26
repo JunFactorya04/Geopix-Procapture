@@ -14,6 +14,7 @@ final class RampBook {
     @ObservationIgnored private(set) var running: [String: AutoRamp.Saved] = [:]
     /// nil = memory only (demo).
     private let root: URL?
+    private let writer = DispatchQueue(label: "GeoPix.RampBook", qos: .utility)
 
     static let kept = 30
     /// Fewer photos are a test, not a shoot.
@@ -61,7 +62,7 @@ final class RampBook {
         shoots.removeLast(old.count)
         guard let root else { return }
         let gone = old.map { Self.file(root, $0) }, file = Self.file(root, shoot)
-        Task.detached(priority: .utility) {
+        writer.async {
             for url in gone { try? FileManager.default.removeItem(at: url) }
             try? JSONEncoder().encode(shoot).write(to: file, options: .atomic)
         }

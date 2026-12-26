@@ -212,7 +212,7 @@ private struct StripTile: View {
     var body: some View {
         Color(.tertiarySystemFill)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: shot.isVideo ? .fit : .fill) }
             }
             .frame(width: shot.isVideo ? 62 : 42, height: 42)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

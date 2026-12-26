@@ -122,6 +122,7 @@ final class AutoRamp {
     @ObservationIgnored private var turning: Task<Void, Never>?
     @ObservationIgnored private var interval: () -> Double = { 5 }
     @ObservationIgnored private var measuring = false
+    @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var switching: Task<Void, Never>?
     @ObservationIgnored private var sleepTimer: Task<Void, Never>?
     @ObservationIgnored private var reconnecting: Task<Void, Never>?
@@ -193,6 +194,8 @@ final class AutoRamp {
         guard isOn else { return }
         if let shoot { book.keep(shoot) }
         if let place { book.remember(nil, camera: place.camera) }
+        generation = UUID()
+        measuring = false
         phase = .off
         starBreak = .none
         camera?.onPhoto = nil
@@ -205,14 +208,15 @@ final class AutoRamp {
 
     private func arrived(_ data: Data) {
         // A burst arrives faster than it is measured: the next photo is as good.
-        guard isOn, !measuring else { return }
+        guard isOn, !measuring, phase != .switching, phase != .focusing else { return }
+        let token = generation
         measuring = true
         let frame = camera.flatMap { $0.isLive ? $0.rawFrame : nil }, settings = camera.map(Self.settings) ?? ""
         Task { [weak self] in
             let (reading, live) = await Task.detached(priority: .userInitiated) {
                 (PhotoMeter.read(data), frame.flatMap { PhotoMeter.read($0)?.level })
             }.value
-            guard let self else { return }
+            guard let self, self.isOn, self.generation == token else { return }
             self.measuring = false
             // Only the change counts, and only between two looks with the same settings.
             let change = live.flatMap { now in self.lastLive.flatMap { $0.settings == settings ? now - $0.level : nil } }
@@ -242,6 +246,7 @@ final class AutoRamp {
 
     func take(_ reading: ExposureRamp.Reading, live: Double? = nil) {
         guard isOn, phase != .switching, phase != .focusing, let camera else { return }
+        guard !camera.hasPendingExposureEdit else { return }
         photos += 1
         keepAwake()
         defer { if phase != .focusing { remember(paused: owed) } }
@@ -293,6 +298,8 @@ final class AutoRamp {
 
     /// The box holds the shutter: mode and shutter stay as they are, the ISO follows.
     private func take(_ reading: ExposureRamp.Reading, held bulb: BulbBox, live: Double?, on camera: CameraModel) {
+        turning?.cancel()
+        guard camera.isSimulated || bulb.isRunning() else { return }
         // A shutter time of its own: the camera is not on Bulb. The simulated one has no box.
         if !camera.isSimulated, CameraRecipe.seconds(camera.value(.shutter)) != nil, !CameraRecipe.isBulb(camera.value(.mode)) {
             phase = .needsManual
@@ -329,16 +336,23 @@ final class AutoRamp {
     /// Cameras refuse settings during an exposure: wait until the shutter is closed.
     private func turnISO(to iso: Double, held bulb: BulbBox, on camera: CameraModel) {
         turning?.cancel()
-        guard bulb.isOpen() else {
-            setISO(iso, on: camera)
-            return
-        }
+        let token = generation
+        let original = camera.value(.iso)
         turning = Task { [weak self, weak camera] in
-            while bulb.isOpen() {
-                try? await Task.sleep(for: .milliseconds(200))
-                if Task.isCancelled { return }
+            while !Task.isCancelled {
+                guard let self, self.isOn, self.generation == token, let camera,
+                      self.camera === camera, !camera.hasPendingExposureEdit, camera.value(.iso) == original,
+                      camera.isSimulated || camera.connection == .connected else { return }
+                switch ExposureRamp.isoAction(active: camera.isSimulated || bulb.isRunning(), open: bulb.isOpen()) {
+                case .discard: return
+                case .wait: try? await Task.sleep(for: .milliseconds(200))
+                case .send:
+                    guard camera.isSimulated || CameraRecipe.seconds(camera.value(.shutter)) == nil
+                        || CameraRecipe.isBulb(camera.value(.mode)) else { return }
+                    self.setISO(iso, on: camera)
+                    return
+                }
             }
-            if let camera { self?.setISO(iso, on: camera) }
         }
     }
 
@@ -355,7 +369,9 @@ final class AutoRamp {
         remember(paused: keep)
         breaksLeft -= 1
         CameraLog.add("Auto Ramp: pause to focus on the stars")
+        let token = generation
         breaking = Task { [weak self, beat, focusOnStars] in
+            guard !Task.isCancelled else { return }
             sequence.pause()
             // The box says it is paused, and the exposure it may just have started is over.
             for _ in 0..<10 where sequence.state() != .paused { try? await Task.sleep(for: beat) }
@@ -364,7 +380,7 @@ final class AutoRamp {
                 try? await Task.sleep(for: beat * Int(keep.shutter + 3))
                 if !Task.isCancelled { sharp = await focusOnStars(camera) }
             }
-            self?.breakEnded(at: keep, sharp: sharp)
+            if self?.generation == token { self?.breakEnded(at: keep, sharp: sharp) }
             // Not part of this task: also after Auto Ramp was turned off, the timelapse has to go on.
             Task { await Self.resume(sequence, beat: beat) }
         }
@@ -375,7 +391,7 @@ final class AutoRamp {
         var running = 0
         for _ in 0..<700 {
             switch sequence.state() {
-            case .paused: sequence.resume()
+            case .paused: running = 0; sequence.resume()
             // Twice in a row: a slow pause may still be on its way.
             case .running: running += 1
             case .stopped: return
@@ -407,6 +423,7 @@ final class AutoRamp {
         }
         phase = .switching
         switching = Task { [weak self, modePatience] in
+            guard !Task.isCancelled, self?.isOn == true else { return }
             if !CameraRecipe.isMode(camera.value(.mode), "M") {
                 guard let i = camera.options(.mode).firstIndex(where: { CameraRecipe.isMode($0, "M") }) else {
                     self?.phase = .needsManual
@@ -442,6 +459,7 @@ final class AutoRamp {
 
     /// Sends only what differs.
     private func set(_ next: ExposureRamp.Exposure, on camera: CameraModel) {
+        guard !camera.hasPendingExposureEdit else { return }
         let shutters = camera.options(.shutter)
         if let i = CameraRecipe.nearest(next.shutter, in: shutters, CameraRecipe.seconds), camera.value(.shutter) != shutters[i] {
             camera.set(.shutter, index: i)

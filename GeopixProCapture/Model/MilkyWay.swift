@@ -177,6 +177,9 @@ enum MilkyWay {
     private static func follow(_ stars: [[SkyStars.Point]], _ good: [Int], _ reference: Int, _ times: [Double], _ w: Int, _ h: Int) -> [Int: SkyDrift] {
         let scale = max(Double(max(w, h)) / 3600, 1), home = stars[reference]
         var ways: [Int: SkyDrift] = [:]
+        // One pair of photos has too few stars under a bright sky; all steps together show the way of one step.
+        let steps = zip(good, good.dropFirst()).filter { $1 == $0 + 1 }, pace = steps.map { times[$1] - times[$0] }.sorted()
+        lazy var usual = SkyDrift.fit(steps.map { (stars[$0], stars[$1]) }, width: w, height: h, reach: max(14, Double(max(w, h)) / 200))
         for side in [good.filter { $0 > reference }, good.filter { $0 < reference }.reversed()] {
             var last: (time: Double, way: SkyDrift)?, before: (time: Double, way: SkyDrift)?
             for i in side {
@@ -190,6 +193,9 @@ enum MilkyWay {
                 }
                 if found == nil, let first = SkyDrift.fit([(home, stars[i])], width: w, height: h, reach: max(20, Double(max(w, h)) / 90)) {
                     found = match(home, grid, first, scale, w, h)
+                }
+                if found == nil, let step = pace.isEmpty ? nil : pace[pace.count / 2], step > 0, let usual {
+                    found = match(home, grid, usual.stretched(from: nil, by: (times[i] - times[reference]) / step), scale, w, h)
                 }
                 guard let found else { continue }
                 ways[i] = found
@@ -237,7 +243,8 @@ enum MilkyWay {
                 misses.append(miss)
             }
             guard from.count >= max(30, home.count / 12) else { return nil }
-            guard var next = SkyDrift.solve(from, move, nil, terms: terms, Double(w), Double(h)) else { return nil }
+            // A few stars do not hold a curve at the edges.
+            guard var next = SkyDrift.solve(from, move, nil, terms: from.count < 60 ? min(terms, 6) : terms, Double(w), Double(h)) else { return nil }
             misses.sort()
             next.miss = misses[misses.count / 2]
             next.stars = from.count

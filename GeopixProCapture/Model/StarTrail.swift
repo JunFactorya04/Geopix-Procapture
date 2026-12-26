@@ -4,7 +4,7 @@ import Foundation
 /// the mean of all photos. A star's light is kept only when the photo before or after has the star one
 /// step further on, which leaves out aircraft, satellites and hot pixels.
 enum StarTrail {
-    enum Style: String, CaseIterable, Sendable { case line = "Line", comet = "Comet" }
+    enum Style: String, CaseIterable, Sendable { case line = "Line", comet = "Comet", reversed = "Reversed" }
 
     enum Problem: LocalizedError {
         case tooFew
@@ -41,10 +41,15 @@ enum StarTrail {
 
     /// `gap`: the part of the time from photo to photo in which the shutter was closed; the trails are closed over it.
     /// `load` gives photo number i, nil when it cannot be read. nil = cancelled.
-    static func make(count n: Int, style: Style, gap: Double, load: @escaping @Sendable (Int) -> Bitmap?,
+    /// `each` gets the picture after every photo, for a video; there a comet's tail fades behind it.
+    static func make(count n: Int, style: Style, gap: Double, load: @escaping @Sendable (Int) -> Bitmap?, each: ((Bitmap) throws -> Void)? = nil,
                      cancelled: () -> Bool = { false }, progress: (Double) -> Void = { _ in }) throws -> (image: Bitmap, drift: SkyDrift?)? {
         guard n >= fewest else { throw Problem.tooFew }
-        let reader = PhotoReader(load)
+        // The comet's head is where the stars are last; reversed, where they are first.
+        let ordered: @Sendable (Int) -> Bitmap? = { i in load(style == .reversed ? n - 1 - i : i) }
+        let reader = PhotoReader(ordered)
+        let halfLife = Float(min(max(n / 8, 4), 30))
+        let fade: Float = each != nil && style != .line ? pow(0.5, 1 / halfLife) : 1
 
         // First the mean of up to 250 photos, taken in pairs, and the way of the stars from photo to photo.
         let pairs = min(n / 2, 125)
@@ -118,15 +123,30 @@ enum StarTrail {
             let next = photo(i + 1)
             if let now = current {
                 let lit = pick(now, previous, next, sum, Float(used), noise, field, into: &light)
-                let strength = style == .comet ? pow(Float(i + 1) / Float(n), 1.7) : 1
+                let strength = style == .line || fade < 1 ? 1 : pow(Float(i + 1) / Float(n), 1.7)
+                if fade < 1 { dim(&trails, fade) }
                 draw(light, lit, strength, field, gap: Float(gap), steps: steps, w, h, into: &trails)
             }
+            try each?(compose(trails, sum, Float(used), w, h))
             (previous, current) = (current, next)
             progress((Double(picks.count) + Double(i + 1)) / rounds)
         }
 
-        let out = Bitmap(width: w, height: h), width = w, height = h, all = trails, total = sum, scale = 1 / Float(used)
-        inBands(h) { rows in
+        return (compose(trails, sum, Float(used), w, h), drift)
+    }
+
+    private static func dim(_ trails: inout [UInt8], _ part: Float) {
+        let table = (0..<256).map { UInt8(Float($0) * part) }, count = trails.count
+        trails.withUnsafeMutableBufferPointer { t in
+            nonisolated(unsafe) let t = t.baseAddress!
+            inBands(count) { part in for i in part where t[i] > 0 { t[i] = table[Int(t[i])] } }
+        }
+    }
+
+    /// The trails on the mean of all photos.
+    private static func compose(_ all: [UInt8], _ total: [UInt16], _ used: Float, _ width: Int, _ height: Int) -> Bitmap {
+        let out = Bitmap(width: width, height: height), scale = 1 / used
+        inBands(height) { rows in
             for p in rows.lowerBound * width..<rows.upperBound * width {
                 let x = p % width, y = p / width, inside = x > 0 && y > 0 && x < width - 1 && y < height - 1
                 for c in 0..<3 {
@@ -149,7 +169,7 @@ enum StarTrail {
                 out.data[p * 4 + 3] = 255
             }
         }
-        return (out, drift)
+        return out
     }
 
     static func parts(_ size: Int) -> Int { (size + cell - 1) / cell }

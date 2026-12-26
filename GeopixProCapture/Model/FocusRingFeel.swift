@@ -58,3 +58,22 @@ struct FocusRingQueue {
     /// Finger up: at most the last fine step still goes out.
     mutating func release() { pending = pending.signum() }
 }
+
+/// Settings only. Measure from touch-down so event rate cannot change the count.
+struct SettingDetents {
+    static let pitch = 27.0
+    private(set) var count = 0
+    mutating func move(points: Double) -> Int {
+        guard points.isFinite, abs(points) < 1_000_000 else { return 0 }
+        let next = Int((points / Self.pitch).rounded(.toNearestOrAwayFromZero))
+        let delta = next - count
+        count = next
+        return delta
+    }
+
+    static func value(_ current: Double, clicks: Int, step: Double, range: ClosedRange<Double>) -> Double {
+        let tick = (current / step).rounded() + Double(clicks)
+        let result = (tick * step * 100).rounded() / 100
+        return min(range.upperBound, max(range.lowerBound, result))
+    }
+}

@@ -82,12 +82,16 @@ struct PhotoEditorView: View {
     @State private var undoStack: [PhotoRecipe] = []
     @State private var redoStack: [PhotoRecipe] = []
     @State private var dragging = false
-    @State private var accumulated = 0.0
     @State private var control = EditControl.exposure
     @State private var adjustPage = AdjustPage(rawValue: UserDefaults.standard.string(forKey: "demoAdjust") ?? "") ?? .basic
 
     @State private var base: CIImage?
     @State private var small: CIImage?
+    @State private var draftBase: CIImage?
+    @State private var previewPending = false
+    @State private var refineTask: Task<Void, Never>?
+    @State private var frameTask: Task<Void, Never>?
+    @State private var thumbVersion = 0
     /// Preview size against the full-size photo: sharpening is set in full-size pixels.
     @State private var shrink: CGFloat = 1
     @State private var fullScreen = false
@@ -104,6 +108,7 @@ struct PhotoEditorView: View {
     @State private var currentThumbs: Set<String> = []
     @State private var explainFit = false
     @State private var showGrid = false
+    @State private var lookSearch = ""
     /// What the library holds for this photo (embedded editor); nil until the photo's recipe is read.
     @State private var kept: PhotoRecipe?
     @State private var hadEdit = false
@@ -187,7 +192,7 @@ struct PhotoEditorView: View {
         switch tab {
         case .looks: return 186
         // One row more: the switch between the pages.
-        case .color, .curve, .grade, .effect: return 278
+        case .color, .curve, .grade, .effect, .mask: return 278
         default: return 236
         }
     }
@@ -227,8 +232,13 @@ struct PhotoEditorView: View {
         .background(Color(.systemGroupedBackground))
         .toolbar { if embedded { embeddedTools } }
         .onChange(of: lookGroup) { _, _ in Task { await renderThumbs() } }
+        .onChange(of: looks.favorites) { _, _ in
+            if lookGroup == Self.favoriteLooks { Task { await renderThumbs() } }
+        }
         // A variant that was not shown yet needs its picture too.
-        .onChange(of: recipe.look) { _, new in if new != nil { Task { await renderThumbs() } } }
+        .onChange(of: recipe.look) { _, new in
+            if let new, tab == .looks, !currentThumbs.contains(new) { Task { await renderThumbs() } }
+        }
         .alert("ΔE00", isPresented: $explainFit) {
             Button("OK") {}
         } message: {
@@ -269,12 +279,12 @@ struct PhotoEditorView: View {
         case .effect:
             EffectPanel(lights: recipe.lights, blur: recipe.blur, depth: recipe.depth, page: effectPage, kind: $lightKind, thumbs: lightThumbs, canFollow: isVideo,
                         following: following, change: lightChange, changeBlur: changeBlur, changeDepth: changeDepth, follow: follow)
-                .task(id: small == nil) { await renderLightThumbs() }
+                .task(id: "\(effectPage.wrappedValue.rawValue)-\(thumbVersion)-\(small == nil)") { await renderLightThumbs() }
         case .skin: SkinPanel(skin: recipe.skin ?? SkinEdit(), change: changeSkin) { dragging = false }
         case .adjust: adjustPanel
         case .color: VStack(spacing: 6) { colorPages; colorPanel }
         case .curve: VStack(spacing: 6) { colorPages; card { curvePanel } }
-        case .grade: VStack(spacing: 6) { colorPages; card { wheels } }
+        case .grade: VStack(spacing: 6) { colorPages; ScrollView { card { wheels } } }
         case .raw: card { rawPanel }
         case .mask: card { maskPanel }
         case .trim: trimPanel
@@ -344,6 +354,12 @@ struct PhotoEditorView: View {
             } else { render() }
         }
         .onChange(of: tab) { old, new in
+            if new == .mask {
+                showRegion = true
+                if currentLayer == nil && recipe.gradients.isEmpty { layerID = nil }
+            }
+            if new == .looks { Task { await renderThumbs() } }
+            else { thumbRun += 1 }
             guard isVideo else {
                 if new == .skin { showFace() } else if old == .skin { leaveFace() }
                 return
@@ -352,6 +368,10 @@ struct PhotoEditorView: View {
             // Trim shows the whole clip, the others what is kept of it.
             if new == .trim || old == .trim || old == .crop { refreshPlayer() }
         }
+        .onChange(of: recipe.gradients.map(\.id)) { _, ids in
+            if let id = layerID, !ids.contains(id) { selectTarget(nil) }
+        }
+        .onChange(of: visibleGradient) { _,_ in render() }
         .onChange(of: visibleMask) { _,_ in render() }
         .onChange(of: showGraph) { _,_ in render() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.lookTypes) { result in
@@ -386,8 +406,10 @@ struct PhotoEditorView: View {
         }
         .sensoryFeedback(.selection, trigger: recipe)
         .onDisappear {
+            thumbRun += 1
             previewTask?.cancel()
             previewTask = nil
+            refineTask?.cancel()
             baseTask?.cancel()
             exportJob?.cancel()
             followJob?.cancel()
@@ -465,6 +487,7 @@ struct PhotoEditorView: View {
         Button { compare.toggle() } label: {
             Image(systemName: compare ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
         }
+        .disabled(tab == .mask || (scopedTools && currentLayer != nil))
         .accessibilityLabel(compare ? "Hide before and after" : "Show before and after")
     }
 
@@ -490,7 +513,7 @@ struct PhotoEditorView: View {
                     .onTapGesture { clipPlayer.toggle() }
                     .overlay(alignment: .bottomLeading) {
                         if info.isHDR {
-                            Text("HDR clip")
+                            Text("HDR → SDR · Rec.709")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
@@ -505,14 +528,14 @@ struct PhotoEditorView: View {
                                         map: timeline?.map, move: moveLight, done: lightChange.done)
                         }
                     }
-            } else if !finePicture, options.frame.isActive, let framed {
+            } else if !finePicture, !(scopedTools && currentLayer != nil), options.frame.isActive, let framed {
                 Image(uiImage: framed)
                     .resizable()
                     .scaledToFit()
                     .padding(6)
                     .accessibilityLabel("Photo with frame")
             } else if let after {
-                if compare, let before {
+                if compare, tab != .mask, !(scopedTools && currentLayer != nil), let before {
                     BeforeAfterView(before: before, after: after, split: $split,
                                     afterLabel: recipe.look == nil ? "Edited" : looks.name(of: recipe.look))
                 } else {
@@ -532,6 +555,11 @@ struct PhotoEditorView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
+            if tab == .mask, guides, let layer = currentLayer, let after, layer.enabled {
+                GradientHandles(layer:layer,size:after.size,move:{ i,p,size in
+                    adjustLayer { $0.drag(i,to:p,size:size) }
+                },done:{ editingPro = false }).id(layer.id)
+            }
             if !isVideo, tab == .effect, let after, let mark {
                 LightMarker(at: mark.at, follows: mark.follows, name: mark.name, size: after.size, move: moveLight, done: lightChange.done)
             }
@@ -571,6 +599,9 @@ struct PhotoEditorView: View {
         .clipped()
         .contentShape(Rectangle())
         .overlay(alignment: .bottomTrailing) { if !isVideo { fullScreenButton } }
+        .overlay(alignment: .bottomLeading) {
+            if scopedTools && !recipe.gradients.isEmpty { targetMenu }
+        }
         .overlay(alignment: .topLeading) {
             if embedded {
                 HStack {
@@ -597,7 +628,7 @@ struct PhotoEditorView: View {
                 .buttonStyle(.bordered)
                 .tint(.white)
                 .background(.black.opacity(0.6), in: Capsule())
-                if showGraph && !isVideo && visibleMask == nil { histogram }
+                if showGraph && !isVideo && visibleMask == nil && visibleGradient == nil { histogram }
             }
             .padding(6)
         }
@@ -627,9 +658,9 @@ struct PhotoEditorView: View {
                 Button("Paste edits", systemImage: "doc.on.clipboard") {
                     guard let copied = PhotoClipboard.shared.recipe else { return }
                     commit { r in
-                        let local = r.regions
+                        let local = r.regions, layers = r.gradients
                         r = copied.forPaste(raw: r.useRaw)
-                        r.regions = local
+                        r.regions = local; r.gradients = layers
                     }
                 }
                 .disabled(PhotoClipboard.shared.recipe == nil)
@@ -735,19 +766,21 @@ struct PhotoEditorView: View {
     @State private var anchor: Int?
     @State private var wheel = "Midtone"
     @State private var region = PhotoRegion.subject
-    @State private var showRegion = false
+    @State private var showRegion = true
+    @State private var layerID: UUID?
+    @State private var guides = true
+    @State private var emptyMask = false
     @State private var showGraph = false
     @State private var stats = ChannelStats([])
     @State private var reloadID = 0
     @State private var baseTask: Task<Void,Never>?
     @State private var previewTask: Task<Void,Never>?
-    @State private var frameTask: Task<Void, Never>?
     @State private var editingPro = false
     @State private var nativeTemperature = 5500.0
     @State private var nativeTint = 0.0
     @State private var nativeBoost = 0.0
     @State private var originalRAW: UIImage?
-    private var visibleMask: PhotoRegion? { tab == .mask && showRegion ? region : nil }
+    private var visibleMask: PhotoRegion? { tab == .mask && showRegion && currentLayer == nil ? region : nil }
 
     private func continuous(_ change: (inout PhotoRecipe) -> Void) {
         if !editingPro { push(); editingPro = true }
@@ -766,14 +799,14 @@ struct PhotoEditorView: View {
 
     private var curveKey: String { ImportedColor.curveKeys[channel] }
     private var points: [ImportedColor.Point] {
-        recipe.imported?.curves[curveKey] ?? [.init(x: 0,y: 0),.init(x: 255,y: 255)]
+        targetRecipe.imported?.curves[curveKey] ?? [.init(x: 0,y: 0),.init(x: 255,y: 255)]
     }
     @ViewBuilder private var curvePanel: some View {
         HStack {
             Picker("Channel",selection: $channel) {
                 ForEach(0..<4,id: \.self) { i in Text(["RGB","R","G","B"][i]).tag(i) }
             }.pickerStyle(.segmented)
-            Button("Reset") { commit { r in r.updateColor { $0.curves[curveKey] = nil } } }
+            Button("Reset") { targetCommit { r in r.updateColor { $0.curves[curveKey] = nil } } }
         }
         Canvas { ctx, size in
             let p = points
@@ -816,14 +849,14 @@ struct PhotoEditorView: View {
                         let fixed = index == 0 || index == p.count-1
                         let offset = fixed ? p[index].x : min(p[index+1].x-1,max(p[index-1].x+1,x))
                         p[index] = .init(x:offset,y:y)
-                        continuous { r in r.updateColor { $0.curves[curveKey] = p } }
+                        targetContinuous { r in r.updateColor { $0.curves[curveKey] = p } }
                     }.onEnded { _ in editingPro = false; anchor = nil })
             }
         }.padding(.horizontal,6)
     }
 
     private func wheelValue(_ zone: String, _ field: String) -> Double {
-        let c = recipe.imported ?? ImportedColor()
+        let c = targetRecipe.imported ?? ImportedColor()
         return c.values["ColorGrade"+zone+field] ?? c["SplitToning"+zone+(field == "Sat" ? "Saturation" : field)]
     }
     private func dial(_ z: String) -> some View {
@@ -846,7 +879,7 @@ struct PhotoEditorView: View {
                     let x = Double(d.location.x-geo.size.width/2), y = Double(d.location.y-geo.size.height/2)
                     let angle = (atan2(y,x)*180/Double.pi+360).truncatingRemainder(dividingBy:360)
                     let sat = min(100,hypot(x,y)*100/max(1,Double(radius)))
-                    continuous { r in r.updateColor {
+                    targetContinuous { r in r.updateColor {
                         $0.values["ColorGrade"+z+"Hue"] = angle.rounded()
                         $0.values["ColorGrade"+z+"Sat"] = sat.rounded()
                     } }
@@ -858,13 +891,16 @@ struct PhotoEditorView: View {
     @ViewBuilder private var wheels: some View {
         HStack { dial("Shadow"); dial("Midtone"); dial("Highlight") }
         row("Light",wheelValue(wheel,"Lum"),-100...100) { v in
-            continuous { r in r.updateColor { $0.values["ColorGrade"+wheel+"Lum"] = v } }
+            targetContinuous { r in r.updateColor { $0.values["ColorGrade"+wheel+"Lum"] = v } }
         }
-        row("Balance",recipe.imported?["SplitToningBalance"] ?? 0,-100...100) { v in
-            continuous { r in r.updateColor { $0.values["SplitToningBalance"] = v } }
+        row("Balance",targetRecipe.imported?["SplitToningBalance"] ?? 0,-100...100) { v in
+            targetContinuous { r in r.updateColor { $0.values["SplitToningBalance"] = v } }
+        }
+        row("Blending",targetRecipe.imported?.values["ColorGradeBlending"] ?? 50,0...100) { v in
+            targetContinuous { r in r.updateColor { $0.values["ColorGradeBlending"] = v } }
         }
         Button("Reset " + wheel) {
-            commit { r in r.updateColor { c in
+            targetCommit { r in r.updateColor { c in
                 for key in Array(c.values.keys) where key.hasPrefix("ColorGrade"+wheel) || key.hasPrefix("SplitToning"+wheel) {
                     c.values[key] = nil
                 }
@@ -901,23 +937,149 @@ struct PhotoEditorView: View {
         }
     }
 
+    private var scopedTools: Bool {
+        !isVideo && [.adjust,.color,.curve,.grade].contains(tab)
+    }
+    private var targetRecipe: PhotoRecipe {
+        if scopedTools, let layer = currentLayer { return layer.settings }
+        return recipe
+    }
+    private func targetCommit(_ change: (inout PhotoRecipe) -> Void) {
+        let id = scopedTools ? layerID : nil
+        commit { $0.changeTarget(id,change) }
+    }
+    private func targetContinuous(_ change: (inout PhotoRecipe) -> Void) {
+        let id = scopedTools ? layerID : nil
+        continuous { $0.changeTarget(id,change) }
+    }
+    private func selectTarget(_ id: UUID?) {
+        layerID = id
+        dragging = false
+        editingPro = false
+        anchor = nil
+    }
+    private var targetMenu: some View {
+        let title = currentLayer.map { g in
+            g.shape.rawValue + " " + String((recipe.gradients.firstIndex(of:g) ?? 0)+1)
+        } ?? "Image Layer"
+        return Menu {
+            Button("Image Layer") { selectTarget(nil) }
+            ForEach(Array(recipe.gradients.enumerated()),id:\.element.id) { index, g in
+                Button("\(g.shape.rawValue) \(index+1)") { selectTarget(g.id) }
+            }
+            if let g = currentLayer, let index = recipe.gradients.firstIndex(of:g) {
+                Divider()
+                Button(g.enabled ? "Disable layer" : "Enable layer") {
+                    commit { $0.gradients[index].enabled.toggle() }
+                }
+                Button("Reset layer adjustments",role:.destructive) {
+                    targetCommit { $0 = PhotoRecipe() }
+                }
+                Button("Edit mask") { tab = .mask; panelOpen = true }
+            }
+        } label: {
+            Label(title + (currentLayer?.enabled == false ? " · Off" : ""),
+                  systemImage: "square.3.layers.3d")
+                .font(.caption.bold()).padding(9)
+                .foregroundStyle(currentLayer == nil ? Color.white : Color.yellow)
+                .background(Color.black.opacity(0.78),in:Capsule())
+        }.padding(6)
+    }
+
+    private var currentLayer: GPGradient? {
+        recipe.gradients.first { $0.id == layerID }
+    }
+    private var visibleGradient: UUID? {
+        tab == .mask && showRegion && currentLayer?.enabled == true ? layerID : nil
+    }
+    private func addLayer(_ shape: GPGradient.Shape) {
+        let layer = GPGradient(shape: shape)
+        commit { $0.gradients.append(layer) }
+        layerID = layer.id
+        showRegion = true
+        guides = true
+    }
+    private func adjustLayer(_ change: (inout GPGradient) -> Void) {
+        guard let i = recipe.gradients.firstIndex(where: { $0.id == layerID }) else { return }
+        continuous { change(&$0.gradients[i]) }
+    }
+    private func layerRow(_ title: String, _ key: WritableKeyPath<GPGradient,Double>,
+                          _ range: ClosedRange<Double>, _ step: Double = 1) -> some View {
+        row(title,currentLayer?[keyPath:key] ?? 0,range,step:step) { v in
+            adjustLayer { $0[keyPath:key] = v }
+        }
+    }
     @ViewBuilder private var maskPanel: some View {
-        Picker("Region",selection:$region) {
-            ForEach(PhotoRegion.allCases,id: \.self) { item in Text(item.rawValue).tag(item) }
-        }.pickerStyle(.segmented)
         HStack {
-            Toggle("Show mask",isOn:$showRegion).fixedSize()
+            Menu {
+                ForEach(Array(recipe.gradients.enumerated()),id:\.element.id) { index, layer in
+                    Button("\(layer.shape.rawValue) \(index+1)") {
+                        layerID = layer.id; showRegion = true; guides = true
+                    }
+                }
+                Divider()
+                ForEach(PhotoRegion.allCases,id:\.self) { item in
+                    Button(item.rawValue) { layerID = nil; region = item; showRegion = true }
+                }
+            } label: {
+                let title = currentLayer.map { layer in
+                    layer.shape.rawValue + " " + String((recipe.gradients.firstIndex(of:layer) ?? 0)+1)
+                } ?? region.rawValue
+                Label(title,systemImage:"square.3.layers.3d").lineLimit(1)
+            }
             Spacer()
-            Button("Reset") { commit { $0.regions[region.rawValue] = nil } }
+            Button("+ Linear") { addLayer(.linear) }
+            Button("+ Radial") { addLayer(.radial) }
+        }.font(.subheadline.bold()).buttonStyle(.bordered)
+        HStack {
+            Toggle("Overlay",isOn:$showRegion).fixedSize()
+            Spacer()
+            if let layer = currentLayer, let i = recipe.gradients.firstIndex(of:layer) {
+                Button { guides.toggle() } label: { Image(systemName:guides ? "viewfinder.circle.fill" : "viewfinder.circle") }
+                    .accessibilityLabel("Show handles")
+                Button { commit { $0.gradients[i].enabled.toggle() } } label: {
+                    Image(systemName:layer.enabled ? "eye" : "eye.slash")
+                }.accessibilityLabel("Enable layer")
+                Button(layer.inverted ? "Inverted" : "Invert") { commit { $0.gradients[i].inverted.toggle() } }
+                Button(role:.destructive) {
+                    commit { $0.gradients.remove(at:i) }
+                    layerID = recipe.gradients.last?.id
+                } label: { Image(systemName:"trash") }.accessibilityLabel("Delete layer")
+            } else {
+                Button("Reset") { commit { $0.regions[region.rawValue] = nil } }
+            }
         }.font(.caption.bold())
-        row("EV",recipe.regions[region.rawValue]?.ev ?? 0,-2...2,step:0.05) { v in
-            changeRegion { $0.ev = v }
+        ScrollView {
+            VStack(spacing:6) {
+                if let layer = currentLayer {
+                    if !layer.enabled { Text("Layer disabled").font(.caption2) }
+                    HStack {
+                        Button("Adjust layer") { tab = .adjust }
+                        Button("Color layer") { tab = .color }
+                    }.buttonStyle(.bordered)
+                    layerRow("EV",\.ev,-3...3,0.1)
+                    layerRow("Opacity",\.opacity,0...100)
+                    layerRow("Contrast",\.contrast,-100...100)
+                    layerRow("Sat",\.saturation,-100...100)
+                    layerRow("Warmth",\.warmth,-100...100)
+                    layerRow("Size",\.radius,0.04...1.5,0.01)
+                    if layer.shape == .radial { layerRow("Feather",\.feather,0.01...1,0.01) }
+                    else { layerRow("Angle",\.angle,-180...180) }
+                    layerRow("X",\.x,0...1,0.01)
+                    layerRow("Y",\.y,0...1,0.01)
+                } else {
+                    Text(emptyMask ? "No matching area. Try Linear or Radial." :
+                            (region == .subject || region == .background ? "Vision · foreground detection" : "Color selection · check the red overlay"))
+                        .font(.caption)
+                    row("EV",recipe.regions[region.rawValue]?.ev ?? 0,-2...2,step:0.05) { v in
+                        changeRegion { $0.ev = v }
+                    }
+                    row("Sat",recipe.regions[region.rawValue]?.saturation ?? 0,-100...100) { v in
+                        changeRegion { $0.saturation = v }
+                    }
+                }
+            }
         }
-        row("Sat",recipe.regions[region.rawValue]?.saturation ?? 0,-100...100) { v in
-            changeRegion { $0.saturation = v }
-        }
-        Text(region == .subject ? "Vision · all foreground subjects" : "Color selection · check the red overlay for overlap")
-            .font(.caption2)
     }
     private func changeRegion(_ f: (inout LocalEdit) -> Void) {
         var setting = recipe.regions[region.rawValue] ?? LocalEdit()
@@ -963,8 +1125,9 @@ struct PhotoEditorView: View {
 
     private var fitText: String {
         guard let look = CameraLooks.look(recipe.look) else { return "" }
-        return "\(look.name): average \(String(format: "%.1f", look.mean)), 95% of colors under \(String(format: "%.1f", look.p95)). "
-            + "Author's simulation, not a real A7 IV."
+        let mean = String(format: "%.2f", look.mean)
+        let p95 = String(format: "%.2f", look.p95)
+        return "\(look.name) · R5 source simulation\nMean ΔE00 \(mean) · P95 \(p95)\nThese scores describe the source profile. GeoPix uses an A7C II Standard reference. A7 IV output has not been measured."
     }
 
     private var looksPanel: some View {
@@ -999,7 +1162,7 @@ struct PhotoEditorView: View {
 
             strengthRow
         }
-        .sheet(isPresented: $showGrid) { lookGrid }
+        .sheet(isPresented: $showGrid, onDismiss: { lookSearch = "" }) { lookGrid }
     }
 
     @ViewBuilder
@@ -1023,11 +1186,46 @@ struct PhotoEditorView: View {
     /// A whole group at a glance; the photo above stays visible and follows each tap.
     private var lookGrid: some View {
         VStack(spacing: 12) {
-            groupStrip
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 10) { lookTiles }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 20)
+            HStack {
+                Image(systemName: "magnifyingglass")
+                TextField("Search all 166 camera looks", text: $lookSearch)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !lookSearch.isEmpty {
+                    Button { lookSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("Clear search")
+                }
+            }.padding(10).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal)
+            if lookSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                groupStrip
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 6)], spacing: 10) { lookTiles }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 20)
+                }
+            } else {
+                let results = CameraLooks.matches(lookSearch)
+                if results.isEmpty { Text("No matching camera looks").foregroundStyle(.secondary) }
+                List(results) { look in
+                    Button {
+                        lookGroup = look.group
+                        commit { r in
+                            if CameraLooks.look(r.look)?.family != look.family { r.strength = 1 }
+                            r.look = look.id
+                        }
+                        showGrid = false
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(look.name)
+                                Text(look.brand + " · " + look.group).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if looks.favorites.contains(look.id) { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                            if recipe.look == look.id { Image(systemName: "checkmark") }
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }.listStyle(.plain)
             }
         }
         .padding(.top, 24)
@@ -1062,7 +1260,7 @@ struct PhotoEditorView: View {
             variantMenu.frame(width: 84, alignment: .leading)
             Slider(value: Binding(get: { recipe.strength }, set: { v in
                 if !dragging { push(); dragging = true }
-                recipe.strength = (v * 20).rounded() / 20
+                recipe.strength = (v * 100).rounded() / 100
             }), in: 0...1) { editing in
                 if !editing { dragging = false }
             }
@@ -1148,11 +1346,11 @@ struct PhotoEditorView: View {
                         r.strength = 1
                     } else {
                         let raw = r.useRaw
-                        let local = r.regions
+                        let local = r.regions, layers = r.gradients
                         let start = r.trimStart, end = r.trimEnd, clip = r.clip
                         r = u.recipe
                         r.useRaw = raw
-                        r.regions = local
+                        r.regions = local; r.gradients = layers
                         r.trimStart = start
                         r.trimEnd = end
                         r.clip = clip
@@ -1182,7 +1380,7 @@ struct PhotoEditorView: View {
     private func cameraLookButton(_ look: CameraLook) -> some View {
         let marked = looks.favorites.contains(look.id)
         return lookButton(id: look.id, name: lookGroup == Self.favoriteLooks && !look.variant.isEmpty ? "\(look.title) \(look.variant)" : look.title,
-                          label: look.name, detail: look.brand, badge: "ΔE \(String(format: "%.1f", look.mean))", selected: recipe.look == look.id) {
+                          label: look.name, detail: look.brand, badge: look.id.hasPrefix("cam:GR3X_") ? "Same LUT" : (look.variant.isEmpty ? nil : look.variant), selected: recipe.look == look.id) {
             commit { $0.look = look.id; $0.strength = 1 }
         }
         .overlay(alignment: .topTrailing) {
@@ -1258,7 +1456,7 @@ struct PhotoEditorView: View {
                         .textCase(.uppercase)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    Text(EditControl.text(control, recipe))
+                    Text(EditControl.text(control, targetRecipe))
                         .font(.title3.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -1270,37 +1468,25 @@ struct PhotoEditorView: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: adjustPage) { _, page in
-                        accumulated = 0
                         dragging = false
                         if !page.controls.contains(control) { control = page.controls[0] }
                     }
                 }
                 Button {
-                    commit { $0[keyPath: control.keyPath] = control.neutral }
+                    targetCommit { $0[keyPath: control.keyPath] = control.neutral }
                 } label: {
                     Image(systemName: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
                 .accessibilityLabel("Reset \(control.title)")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(recipe[keyPath: control.keyPath] == control.neutral)
+                .disabled(targetRecipe[keyPath: control.keyPath] == control.neutral)
             }
-            FocusRing(enabled: control != .strength || recipe.look != nil, nearLabel: "", farLabel: "", height: 34,
-                      detents: true, onEnd: {
-                accumulated = 0
-                dragging = false
-            }) { delta in
-                accumulated += delta
-                let travel = 27.0 / 600.0
-                while accumulated >= travel / 2 { accumulated -= travel; nudge(1) }
-                while accumulated <= -travel / 2 { accumulated += travel; nudge(-1) }
-            }
+            FocusRing(enabled: control != .strength || targetRecipe.look != nil, nearLabel: "", farLabel: "", height: 34,
+                      onEnd: { dragging = false }, onStep: { nudge($0) })
+            .id("\(control.rawValue)-\(layerID?.uuidString ?? "global")")
             .accessibilityLabel("Dial")
-            .accessibilityValue(EditControl.text(control, recipe))
-            .accessibilityAdjustableAction { direction in
-                nudge(direction == .increment ? 1 : -1)
-                dragging = false
-            }
+            .accessibilityValue(EditControl.text(control, targetRecipe))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
                 ForEach(isVideo ? EditControl.basic : adjustPage.controls) { c in cell(c) }
             }
@@ -1315,14 +1501,14 @@ struct PhotoEditorView: View {
     }
 
     private var autoSharpenOn: Bool {
-        guard let auto = autoSharpen, recipe.sharpen > 0 else { return false }
-        return recipe.sharpenRadius == auto.radius && recipe.sharpenMasking == auto.masking
+        guard let auto = autoSharpen, targetRecipe.sharpen > 0 else { return false }
+        return targetRecipe.sharpenRadius == auto.radius && targetRecipe.sharpenMasking == auto.masking
     }
 
     private var autoSharpenButton: some View {
         Button {
             guard let auto = autoSharpen else { return }
-            commit { r in
+            targetCommit { r in
                 r.sharpenRadius = auto.radius
                 r.sharpenMasking = auto.masking
                 if r.sharpen == 0 { r.sharpen = 40 }
@@ -1364,7 +1550,7 @@ struct PhotoEditorView: View {
         autoSharpen = found
         autoSharpenRaw = raw
         // Sharpen was turned up while the photo was still being read: only values nobody touched change.
-        if recipe.sharpen > 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, recipe.sharpen != initial.sharpen {
+        if currentLayer == nil, recipe.sharpen > 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, recipe.sharpen != initial.sharpen {
             recipe.sharpenRadius = found.radius
             recipe.sharpenMasking = found.masking
         }
@@ -1372,7 +1558,7 @@ struct PhotoEditorView: View {
 
     private func cell(_ c: EditControl) -> some View {
         let selected = control == c
-        let changed = recipe[keyPath: c.keyPath] != c.neutral && !(c == .strength && recipe.look == nil)
+        let changed = targetRecipe[keyPath: c.keyPath] != c.neutral && !(c == .strength && targetRecipe.look == nil)
         return Button {
             withAnimation(.snappy) { control = c }
         } label: {
@@ -1388,7 +1574,7 @@ struct PhotoEditorView: View {
                     .textCase(.uppercase)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                Text(c == .strength && recipe.look == nil ? "--" : c.text(recipe[keyPath: c.keyPath]))
+                Text(c == .strength && targetRecipe.look == nil ? "--" : c.text(targetRecipe[keyPath: c.keyPath]))
                     .font(.subheadline.weight(.bold))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -1401,26 +1587,24 @@ struct PhotoEditorView: View {
                 .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(c.title) \(c.text(recipe[keyPath: c.keyPath]))")
+        .accessibilityLabel("\(c.title) \(c.text(targetRecipe[keyPath: c.keyPath]))")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func nudge(_ n: Int) {
-        if control == .strength, recipe.look == nil { return }
+        if control == .strength, targetRecipe.look == nil { return }
         let kp = control.keyPath
-        let r = control.range
-        let new = min(r.upperBound, max(r.lowerBound, ((recipe[keyPath: kp] / control.step).rounded() + Double(n)) * control.step))
-        let snapped = (new * 100).rounded() / 100
-        guard snapped != recipe[keyPath: kp] else { return }
+        let snapped = SettingDetents.value(targetRecipe[keyPath: kp], clicks: n, step: control.step, range: control.range)
+        guard snapped != targetRecipe[keyPath: kp] else { return }
         if !dragging { push(); dragging = true }
-        var next = recipe
+        var next = targetRecipe
         next[keyPath: kp] = snapped
         // The first step of Sharpen starts from the values read from the photo.
-        if control == .sharpen, recipe.sharpen == 0, recipe.sharpenRadius == 1, recipe.sharpenMasking == 0, let auto = autoSharpen {
+        if control == .sharpen, targetRecipe.sharpen == 0, targetRecipe.sharpenRadius == 1, targetRecipe.sharpenMasking == 0, let auto = autoSharpen {
             next.sharpenRadius = auto.radius
             next.sharpenMasking = auto.masking
         }
-        recipe = next
+        recipe.changeTarget(scopedTools ? layerID : nil) { $0 = next }
     }
 
     // MARK: Frame and signature
@@ -1668,9 +1852,10 @@ struct PhotoEditorView: View {
         defer { exporting = false }
         do {
             let o = options
-            let file = try await library.exportEdit(of: shot, recipe: recipe, options: o)
+            let snapshot = recipe
+            let file = try await library.exportEdit(of: shot, recipe: snapshot, options: o)
             try await MediaLibrary.addToPhotos(file, video: false)
-            exported = file
+            if snapshot == recipe && o == options { exported = file }
             note = o.size == .full ? "Saved to Photos" : "Saved to Photos · \(o.size.rawValue)"
         } catch {
             note = error.localizedDescription
@@ -1869,7 +2054,11 @@ struct PhotoEditorView: View {
     /// The photo or the clip's first frame through each effect.
     private func renderLightThumbs() async {
         guard let small else { return }
-        for kind in LightEffect.Kind.allCases {
+        for kind in effectPage.wrappedValue.kinds where lightThumbs[kind] == nil {
+            while previewTask != nil && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            guard !Task.isCancelled else { return }
             let image = await Task.detached(priority: .utility) { () -> UIImage? in
                 var light = LightEffect(kind)
                 light.amount = 80
@@ -1877,15 +2066,16 @@ struct PhotoEditorView: View {
                 return PhotoRenderer.cgImage(LightRenderer.apply([light], to: small)).map(UIImage.init(cgImage:))
             }.value
             guard !Task.isCancelled else { return }
+            guard self.small === small else { return }
             lightThumbs[kind] = image
         }
     }
 
     // MARK: Color (8 bands × hue / saturation / luminance, same ring)
 
-    private var mono: Bool { recipe.mix?.gray != nil }
+    private var mono: Bool { targetRecipe.mix?.gray != nil }
     /// Black and white keeps one value per colour: how bright it becomes.
-    private var mixValue: Double { recipe.mix?.gray?[band.rawValue] ?? (recipe.mix ?? ColorMix())[band, part] }
+    private var mixValue: Double { targetRecipe.mix?.gray?[band.rawValue] ?? (targetRecipe.mix ?? ColorMix())[band, part] }
 
     private var colorPanel: some View {
         VStack(spacing: 8) {
@@ -1902,7 +2092,7 @@ struct PhotoEditorView: View {
                             .overlay(alignment: .bottom) {
                                 Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                                     .offset(y: 9)
-                                    .opacity((recipe.mix?.changed(b) ?? false) ? 1 : 0)
+                                    .opacity((targetRecipe.mix?.changed(b) ?? false) ? 1 : 0)
                             }
                             .frame(maxWidth: .infinity, minHeight: 40)
                     }
@@ -1927,7 +2117,7 @@ struct PhotoEditorView: View {
                 .frame(width: 150, alignment: .leading)
                 Spacer()
                 Button {
-                    commit { r in
+                    targetCommit { r in
                         var mix = r.mix ?? ColorMix()
                         mix.gray = mix.gray == nil ? [Double](repeating: 0, count: 8) : nil
                         r.mix = mix.isNeutral ? nil : mix
@@ -1940,34 +2130,24 @@ struct PhotoEditorView: View {
                 .tint(mono ? Color.accentColor : Color.secondary)
                 .accessibilityAddTraits(mono ? .isSelected : [])
                 Button {
-                    commit { $0.mix = nil }
+                    targetCommit { $0.mix = nil }
                 } label: {
                     Label("Reset", systemImage: "arrow.counterclockwise").font(.caption.weight(.semibold))
                 }
                 .accessibilityLabel("Reset Colors")
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(recipe.mix?.isNeutral ?? true)
+                .disabled(targetRecipe.mix?.isNeutral ?? true)
             }
-            FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 34, detents: true, onEnd: {
-                accumulated = 0
-                dragging = false
-            }) { delta in
-                accumulated += delta
-                let travel = 27.0 / 600.0
-                while accumulated >= travel / 2 { accumulated -= travel; nudgeMix(1) }
-                while accumulated <= -travel / 2 { accumulated += travel; nudgeMix(-1) }
-            }
+            FocusRing(enabled: true, nearLabel: "", farLabel: "", height: 34,
+                      onEnd: { dragging = false }, onStep: { nudgeMix($0) })
+            .id("\(band.rawValue)-\(part.rawValue)-\(mono)-\(layerID?.uuidString ?? "global")")
             .accessibilityLabel("Color dial")
-            .accessibilityValue("\(band.name) \(part.rawValue) \(Int(mixValue))")
-            .accessibilityAdjustableAction { direction in
-                nudgeMix(direction == .increment ? 1 : -1)
-                dragging = false
-            }
+            .accessibilityValue("\(band.name) \(part.rawValue) \(Int(mixValue.rounded()))")
             HStack(spacing: 5) {
                 ForEach(ColorMix.Part.allCases) { p in
                     let on = part == p && !mono
-                    let v = mono ? 0 : (recipe.mix ?? ColorMix())[band, p]
+                    let v = mono ? 0 : (targetRecipe.mix ?? ColorMix())[band, p]
                     Button {
                         withAnimation(.snappy) { part = p }
                     } label: {
@@ -2003,12 +2183,12 @@ struct PhotoEditorView: View {
     }
 
     private func nudgeMix(_ n: Int) {
-        var mix = recipe.mix ?? ColorMix()
-        let new = min(100, max(-100, mixValue + Double(n) * 2))
+        var mix = targetRecipe.mix ?? ColorMix()
+        let new = SettingDetents.value(mixValue, clicks: n, step: 1, range: -100...100)
         guard new != mixValue else { return }
         if !dragging { push(); dragging = true }
         if mono { mix.gray?[band.rawValue] = new } else { mix[band, part] = new }
-        recipe.mix = mix.isNeutral ? nil : mix
+        recipe.changeTarget(scopedTools ? layerID : nil) { $0.mix = mix.isNeutral ? nil : mix }
     }
 
     // MARK: Trim (video)
@@ -2071,7 +2251,7 @@ struct PhotoEditorView: View {
         if info.size != .zero { parts.append("\(Int(info.size.width))×\(Int(info.size.height))") }
         if info.fps > 0 { parts.append(String(format: "%.0f fps", info.fps)) }
         parts.append(info.hasAudio ? "with sound" : "no sound")
-        if info.isHDR { parts.append("HDR") }
+        parts.append(info.isHDR ? "HDR → SDR Rec.709" : "Output SDR Rec.709")
         return parts.joined(separator: " · ")
     }
 
@@ -2144,7 +2324,7 @@ struct PhotoEditorView: View {
             do {
                 let file = try await library.exportVideo(of: shot, recipe: r, options: o) { progress = $0 }
                 try await MediaLibrary.addToPhotos(file, video: true)
-                exported = file
+                if recipe == r && videoOptions.size == o.size && videoOptions.format == o.format && videoOptions.removeLocation == o.removeLocation { exported = file }
                 note = "Saved to Photos"
             } catch is CancellationError {
                 note = "Export cancelled"
@@ -2398,8 +2578,14 @@ struct PhotoEditorView: View {
         let isRaw = raw != nil
         let needOriginal = isRaw && originalRAW == nil
         let (big, tiny, original, defaults, scale) = await Task.detached(priority: .userInitiated) {
-            let src = PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600, develop: settings)
-            let thumb = src.map { $0.transformed(by: CGAffineTransform(scaleX: 0.125,y: 0.125)) }
+            var src = PhotoRenderer.source(url, raw: isRaw, maxPixels: 1600, develop: settings)
+            // Resolve the lazy RAW graph once, preserving linear highlights for further edits.
+            if isRaw, let input = src, let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+               let pixels = PhotoRenderer.context.createCGImage(input, from: input.extent, format: .RGBAh, colorSpace: space) {
+                src = CIImage(cgImage: pixels)
+            }
+            let reduced = src.map { $0.transformed(by: CGAffineTransform(scaleX: 0.125,y: 0.125)) }
+            let thumb = reduced.flatMap { PhotoRenderer.cgImage($0) }.map { CIImage(cgImage: $0) } ?? reduced
             let reference = needOriginal && settings != RawDevelopment()
                 ? PhotoRenderer.source(url,raw: true,maxPixels:1600) : src
             let unedited = (!isRaw || needOriginal) ? reference.flatMap { PhotoRenderer.cgImage($0) } : nil
@@ -2423,59 +2609,87 @@ struct PhotoEditorView: View {
         }
         failed = false
         base = big
+        draftBase = big.transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
+        lightThumbs.removeAll()
+        thumbVersion += 1
         small = tiny
         shrink = scale
         if let original {
             before = UIImage(cgImage:original)
             if isRaw { originalRAW = before }
         } else { before = originalRAW }
-        render()
+        render(refine: true)
         if tab == .skin { showFace() }
         await renderThumbs(fresh: true)
     }
 
-    /// Draws the photo again. One picture at a time, each with the newest settings and shown at once, so
-    /// it follows a finger that keeps moving; what changed meanwhile is drawn right after.
-    private func render() {
+    /// Draws the photo again. One picture at a time, each with the newest settings, so it follows a finger
+    /// that keeps moving: a half-size draft first, the sharp one once the finger rests.
+    private func render(refine: Bool = false) {
         if isVideo {
             if tab == .crop { renderCrop() }
             refreshPlayer()
             return
         }
+        guard base != nil else { return }
         generation += 1
+        refineTask?.cancel()
+        let quick = !refine && (tab == .looks || tab == .effect || tab == .adjust || tab == .color || tab == .grade || tab == .curve || (tab == .mask && currentLayer != nil))
+        if quick {
+            let token = generation
+            refineTask = Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled, token == generation else { return }
+                render(refine: true)
+            }
+        }
+        wantsDraft = quick
+        previewPending = true
         guard previewTask == nil else { return }
         previewTask = Task {
-            var drawn: Int?
-            while !Task.isCancelled, drawn != generation {
-                drawn = generation
-                await renderOnce()
-            }
-            // Cancelled: the page has closed, and a newer one may be drawing.
+            await drainPreview()
             if !Task.isCancelled { previewTask = nil }
         }
     }
 
-    private func renderOnce() async {
-        guard let base else { return }
-        let r = recipe
-        let mask = visibleMask
-        let graph = showGraph && mask == nil
-        let scale = shrink
-        let cube = await looks.cube(for: r.look)
-        let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
-            let needsSubject = mask == .subject || r.regions[PhotoRegion.subject.rawValue] != nil
-            let missing = needsSubject && PhotoRenderer.regionMask(.subject,in:base) == nil
-            let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,shrink:scale)
-            let cg = PhotoRenderer.cgImage(result)
-            let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
-            return (cg,chart,missing,r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false)
-        }.value
-        // Another photo or development was opened meanwhile.
-        guard !Task.isCancelled, base === self.base, let output else { return }
-        if missing { note = "No subject detected. Reset Subject before exporting." }
-        if faceless, tab == .skin { note = "No face found" }
-        if let chart { stats = chart }
-        after = UIImage(cgImage:output)
+    @State private var wantsDraft = false
+
+    private func drainPreview() async {
+        while previewPending, !Task.isCancelled, let source = self.base {
+            previewPending = false
+            let g = generation
+            let draft = wantsDraft && draftBase != nil
+            let base = draft ? (draftBase ?? source) : source
+            let r = recipe
+            let mask = visibleMask, gradient = visibleGradient
+            let graph = !draft && showGraph && mask == nil && gradient == nil
+            let scale = shrink * (draft ? 0.5 : 1)
+            let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled, g == generation else { continue }
+            if r.look?.hasPrefix("cam:") == true && r.strength > 0 && cube == nil {
+                note = EditError.missingCameraLook.localizedDescription
+            }
+            let (output, chart, missing, faceless) = await Task.detached(priority: .userInitiated) {
+                let missing: Bool
+                if let mask {
+                    if let selection = PhotoRenderer.regionMask(mask,in:base) {
+                        let bytes = PhotoRenderer.sample(selection,limit:96).3
+                        missing = !stride(from:0,to:bytes.count,by:4).contains { bytes[$0] > 12 }
+                    } else { missing = true }
+                } else { missing = false }
+                let result = PhotoRenderer.apply(r,to:base,cube:cube,overlay:mask,gradientOverlay:gradient,shrink:scale)
+                let cg = PhotoRenderer.cgImage(result)
+                let chart = graph ? cg.map { ChannelStats(PhotoRenderer.sample(CIImage(cgImage:$0),limit:512).3) } : nil
+                return (cg,chart,missing,!draft && (r.skin.map { !$0.isIdle && !SkinRenderer.hasFace(base) } ?? false))
+            }.value
+            guard !Task.isCancelled, self.base === source, let output else { continue }
+            // Allow intermediate frames while dragging, never after switching looks.
+            guard g == generation || (previewPending && r.look == recipe.look && mask == visibleMask && gradient == visibleGradient) else { continue }
+            emptyMask = missing
+            if faceless, tab == .skin { note = "No face found" }
+            if let chart { stats = chart }
+            after = UIImage(cgImage:output)
+        }
     }
 
     /// The preview with its frame and signature (same renderer as the export, at preview size). Like
@@ -2513,9 +2727,10 @@ struct PhotoEditorView: View {
     /// Small pictures of this photo through the looks of the open group, each shown as soon as it is ready.
     private func renderThumbs(fresh: Bool = false) async {
         guard let small else { return }
-        if fresh { currentThumbs = [] }
+        if fresh { currentThumbs = []; thumbs.removeAll(keepingCapacity: true) }
         thumbRun += 1
         let run = thumbRun
+        guard tab == .looks else { return }
         var items: [(String, PhotoRecipe)] = [("original", PhotoRecipe())]
         func add(_ id: String, _ strength: Double) {
             var r = PhotoRecipe()
@@ -2530,11 +2745,18 @@ struct PhotoEditorView: View {
             cameraLooks.forEach { add($0.id, 1) }
         }
         let still = !isVideo
+        if let selected = recipe.look, let i = items.firstIndex(where: { $0.0 == selected }) {
+            items.insert(items.remove(at: i), at: 0)
+        }
         for (id, r) in items where !currentThumbs.contains(id) {
-            // The large picture goes first.
-            while previewTask != nil, run == thumbRun, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(40)) }
+            guard !Task.isCancelled, run == thumbRun else { return }
+            while previewTask != nil && run == thumbRun && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
             guard !Task.isCancelled, run == thumbRun else { return }
             let cube = await looks.cube(for: r.look)
+            guard !Task.isCancelled, run == thumbRun else { return }
+            if r.look?.hasPrefix("cam:") == true && cube == nil { continue }
             let image = await Task.detached(priority: .utility) { PhotoRenderer.cgImage(PhotoRenderer.apply(r, to: small, cube: cube, photo: still, shrink: 0.05)).map(UIImage.init(cgImage:)) }.value
             guard !Task.isCancelled, run == thumbRun else { return }
             thumbs[id] = image
@@ -2552,11 +2774,11 @@ struct PhotoEditorView: View {
                     r.strength = 1
                 } else {
                     let raw = r.useRaw
-                    let local = r.regions
+                    let local = r.regions, layers = r.gradients
                     let start = r.trimStart, end = r.trimEnd, clip = r.clip
                     r = entry.recipe
                     r.useRaw = raw
-                    r.regions = local
+                    r.regions = local; r.gradients = layers
                     r.trimStart = start
                     r.trimEnd = end
                     r.clip = clip

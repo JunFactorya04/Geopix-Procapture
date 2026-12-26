@@ -337,6 +337,7 @@ final class MediaLibrary {
             let raw = shot.hasRaw && (!shot.hasJPEG || (shot.edit?.useRaw ?? copied.useRaw))
             var pasted = copied.forPaste(raw: raw)
             pasted.regions = shot.edit?.regions ?? [:]
+            pasted.gradients = shot.edit?.gradients ?? []
             let value: PhotoRecipe? = pasted.isNeutral && !raw ? nil : pasted
             guard shot.edit != value else { continue }
             changes.append(EditChange(id:shot.id,before:shot.edit,after:value))

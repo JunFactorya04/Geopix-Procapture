@@ -192,6 +192,7 @@ struct SequenceCard: View {
             HStack(alignment: .top) {
                 Text(phase.title).font(.subheadline.weight(.bold)).foregroundStyle(phase.color)
                 Spacer()
+                RunSourceButton()
                 if paused {
                     Chip(text: "Paused", tone: .orange)
                 } else if running {
