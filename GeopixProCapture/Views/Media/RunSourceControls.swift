@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// Which originals a timelapse brings into the Library, small enough for the one-screen Timelapse page.
+struct RunSourceButton: View {
+    @AppStorage("run.originals") private var format = ""
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Label(format.isEmpty ? "Off" : format, systemImage: "square.and.arrow.down.on.square")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 64, minHeight: 24)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(format.isEmpty ? Color.secondary : Color.accentColor)
+        .accessibilityLabel("Originals to Library")
+        .accessibilityValue(format.isEmpty ? "Off" : format)
+        .sheet(isPresented: $open) {
+            let log = TimelapseLog.shared
+            ScrollView { RunSourceControls(session: log.running ? log.currentSession : log.last).padding() }
+                .presentationDetents([.medium, .large])
+        }
+    }
+}
+
 struct RunSourceControls: View {
     var session: TimelapseSession?
     @AppStorage("run.originals") private var format = ""
@@ -11,16 +37,14 @@ struct RunSourceControls: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            Text("Timelapse photos").font(.headline)
+            Text("Originals to Library").font(.headline)
             Picker("Originals",selection:$format) {
-                Text("Preview only").tag("")
+                Text("Off").tag("")
                 Text("JPEG").tag("JPEG")
                 Text("RAW").tag("RAW")
             }.pickerStyle(.segmented).disabled(sync.busy)
             if !format.isEmpty {
                 Toggle("Fetch during shooting",isOn:$during).disabled(sync.busy)
-                Text(during ? "Every 12 received photos, then check again at Stop. Transfers may slow Live View." : "Fetch originals after Stop. Keep the camera connected.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if let session {
                 Text("\(session.info.camera) · \(session.count) previews · \(session.info.imported?.count ?? 0) originals")

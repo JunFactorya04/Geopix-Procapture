@@ -195,7 +195,7 @@ final class DemoUITests: XCTestCase {
     /// Media › Photo opens straight in the editor: pick a camera look, switch photo, and the edit is kept.
     func testMediaEditPageKeepsEdits() {
         app.tabBars.buttons["Media"].tap()
-        let edit = app.navigationBars.buttons["Photo"]
+        let edit = app.segmentedControls.buttons["Photo"]
         XCTAssertTrue(edit.waitForExistence(timeout: 10), "Media has a Photo page")
         choose(edit)
         let group = app.buttons["Street looks"]
@@ -270,7 +270,7 @@ final class DemoUITests: XCTestCase {
         kept.tap()
         XCTAssertTrue(look.waitForExistence(timeout: 10), "and opens on that look again")
         XCTAssertTrue(look.isSelected)
-        app.navigationBars.buttons["Library"].tap()
+        app.segmentedControls.buttons["Library"].tap()
         XCTAssertTrue(app.buttons["Import photos"].waitForExistence(timeout: 5))
     }
 
@@ -325,7 +325,7 @@ final class DemoUITests: XCTestCase {
     /// Media › Video: faster, upright and faded, then exported; the edit stays on the clip.
     func testVideoPageSpeedCropSound() {
         app.tabBars.buttons["Media"].tap()
-        let page = app.navigationBars.buttons["Video"]
+        let page = app.segmentedControls.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10), "Media has a Video page")
         choose(page)
         let speed = app.buttons["Speed"]
@@ -377,7 +377,7 @@ final class DemoUITests: XCTestCase {
         app.launchArguments += ["-demoTimelineEdit", "Timeline"]
         app.launch()
         app.tabBars.buttons["Media"].tap()
-        let page = app.navigationBars.buttons["Video"]
+        let page = app.segmentedControls.buttons["Video"]
         XCTAssertTrue(page.waitForExistence(timeout: 10))
         choose(page)
         let cut = app.buttons["Transition 1, Dissolve"]

@@ -1467,8 +1467,13 @@ extension MediaLibrary {
 
     /// Give each job its own temporary directory so a new export cannot unlink a pending save.
     nonisolated static func exportFile(_ name: String) throws -> URL {
-        let exports = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let all = FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
+        // Films are large: what was made hours ago is saved or given up.
+        for old in (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            let made = (try? old.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            if let made, made < Date(timeIntervalSinceNow: -6 * 3600) { try? FileManager.default.removeItem(at: old) }
+        }
+        let exports = all.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
         return exports.appendingPathComponent(name)
     }

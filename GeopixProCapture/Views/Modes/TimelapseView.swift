@@ -59,10 +59,6 @@ struct TimelapseSections: View {
 
         if box.mode == "TIMELAPSE" {
             Section { SequenceCard(plan: plan).plainListRow() }
-            Section {
-                RunSourceControls(session: TimelapseLog.shared.running ? TimelapseLog.shared.currentSession : TimelapseLog.shared.last)
-                    .padding(12).card().plainListRow()
-            }
         } else {
             Section { HeadCard(section: section, showsNote: false).plainListRow() }
         }
@@ -196,6 +192,7 @@ struct SequenceCard: View {
             HStack(alignment: .top) {
                 Text(phase.title).font(.subheadline.weight(.bold)).foregroundStyle(phase.color)
                 Spacer()
+                RunSourceButton()
                 if paused {
                     Chip(text: "Paused", tone: .orange)
                 } else if running {

@@ -1052,8 +1052,7 @@ struct PhotoEditorView: View {
         ScrollView {
             VStack(spacing:6) {
                 if let layer = currentLayer {
-                    Text(layer.enabled ? "Drag orange to move, white to resize or rotate." : "Layer disabled")
-                        .font(.caption2)
+                    if !layer.enabled { Text("Layer disabled").font(.caption2) }
                     HStack {
                         Button("Adjust layer") { tab = .adjust }
                         Button("Color layer") { tab = .color }

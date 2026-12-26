@@ -106,8 +106,6 @@ struct MediaView: View {
                 }
             } header: {
                 Text("Create a video")
-            } footer: {
-                Text("Select a sequence, then adjust timing, exposure and colour.")
             }
             if !log.finished.isEmpty {
                 Section("Recorded sessions") {

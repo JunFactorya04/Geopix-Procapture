@@ -528,8 +528,8 @@ enum TimelapseOriginals {
                     return facts
                 }.value
             }
-            guard let facts else { throw EditError.unreadable }
-            out.append((file, small, facts))
+            // One photo that cannot be read does not cost the whole video.
+            if let facts { out.append((file, small, facts)) }
             progress(n + 1)
         }
         return out
